@@ -48,9 +48,11 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 Tests : `apple1_terminal_smoke`, `debugger_steps_smoke` §5b et §7,
 `debug_seams_smoke` §4b, `command_port_smoke` §10.
 
-**Non vu à l'écran** : l'écran Apple-1 du bureau a été rebranché sur le modèle
-sans être regardé. Le modèle est testé ; le rendu ImGui qui le consomme ne l'est
-pas.
+**Vu à l'écran, sans interaction** : l'écran Apple-1 du bureau, rebranché sur le modèle,
+affiche l'invite du Monitor, le curseur et les points de rafraîchissement comme
+avant (une capture de la fenêtre, POM1 lancé en arrière-plan). La séquence
+d'allumage, la frappe et le défilement n'ont pas été regardés à l'écran ; ils
+sont testés dans le modèle.
 
 **Cliquet** : `controller_lines` 3442 → 3502, l'orchestration du Step Back
 (restauration, deux rejeux, retour arrière en cas d'échec).
