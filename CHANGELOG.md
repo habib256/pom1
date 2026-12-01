@@ -19,10 +19,19 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
   toujours.
 - **La touche RESET est dans le movie.** C'est une entrée comme une autre :
   l'enregistrement note le cycle et le vecteur, le rejeu la presse au même
-  cycle. Un longplay peut traverser un reset. Le reset MATÉRIEL (remise sous
-  tension, qui resème la RAM) n'est pas une entrée et ferme toujours le movie.
-- **Un movie se ferme proprement quand la machine change sous lui.** Un reset
-  matériel, un chargement de programme ou de snapshot, une édition mémoire, un changement
+  cycle. Un longplay peut traverser un reset.
+- **Le reset MATÉRIEL aussi traverse le movie** (format v3). Une remise sous
+  tension resème la RAM, la DRAM du GEN2 et son verrou depuis le hasard de
+  l'hôte : la « represser » au rejeu donnerait une autre machine. Le movie
+  embarque donc la machine telle qu'elle en SORT (un snapshot, ~115 Ko par
+  reset) et le rejeu la restaure au même cycle. Chaque reset note combien de
+  touches l'ont précédé : une touche et un reset peuvent partager un cycle, et
+  la touche d'avant est effacée, pas celle d'après. Les fichiers v1 et v2 se
+  lisent toujours. Pinné par `input_movie_smoke` §6d (bruit RAM activé ; le
+  même movie avec le reset « repressé », ou la touche déplacée après lui,
+  diverge).
+- **Un movie se ferme proprement quand la machine change sous lui.** Un
+  chargement de programme ou de snapshot, une édition mémoire, un changement
   de carte, un saut : rien de cela n'est dans un movie, et le rejeu finissait
   « DIVERGED » sans dire pourquoi. L'enregistrement est maintenant clos à
   l'instant d'avant, gardé, rejouable, et la raison est affichée. Un rejeu

@@ -224,7 +224,7 @@ void EmulationController::hardReset(bool animateBoot)
 {
     stopCpu();
     std::lock_guard<PriorityMutex> lock(stateMutex);
-    movieMachineChanged("a hard reset");
+    movies_->beforePowerCycle();
 
     // Explicitly unplug the A1-SID card across the hardReset window:
     // setSIDEnabled(false) removes the SID from the audio mixer's source
@@ -253,7 +253,6 @@ void EmulationController::hardReset(bool animateBoot)
     cpu->hardReset();
     cpu->start();
     runRequested.store(true);
-
     if (sidWasPlugged) memory->setSIDEnabled(true);
     pom1::MachineCoordinator::markAttachedCardsReset(*memory);
     pom1::MachineCoordinator::activateResetCards(*memory);
@@ -264,6 +263,7 @@ void EmulationController::hardReset(bool animateBoot)
         else
             screen->clear();        // DevBench: skip the ~3 s power-on scenario
     }
+    movies_->powerCycled();     // a recording carries the machine this left
     publisher.publish(*memory, *cpu, runRequested.load());
     wakeCv.notify_all();
 }
