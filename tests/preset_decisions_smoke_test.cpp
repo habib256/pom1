@@ -331,6 +331,25 @@ int main()
         assert(!pendingWozRunStillHolds(armed, now, plugged));
     }
 
+    // PendingPresetSwitch: a preset picked inside a frame is taken once, by
+    // the frame loop; the last request wins and a bad index is not recorded.
+    {
+        using pom1::presets::PendingPresetSwitch;
+        constexpr auto folded = [] {
+            PendingPresetSwitch q;
+            q.request(3); q.request(-1); q.request(7);
+            const int first = q.take();
+            return first == 7 && q.take() == -1;
+        }();
+        static_assert(folded, "");
+        PendingPresetSwitch q;
+        assert(q.take() == -1);
+        volatile int a = 3, b = 7;
+        q.request(a); q.request(-1); q.request(b);
+        assert(q.take() == 7);
+        assert(q.take() == -1);
+    }
+
     // PendingWozRun::tick: the frame loop's verdict. The stamp is taken on the
     // first frame that sees a new deadline; nothing is typed before the
     // deadline, after a load, or once the card is gone.

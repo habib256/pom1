@@ -590,6 +590,29 @@ static void saveLearnedAudioPeriod(uint32_t frames)
         pom1::log().warn("Audio", error);
 }
 
+/// --record-wav: starts the take, and publishes it when the scope that owns
+/// the device ends — on every exit path of both drivers.
+struct WavTake {
+    AudioDevice& device;
+    WavTake(AudioDevice& d, const std::string& path) : device(d)
+    {
+        if (path.empty()) return;
+        std::string error;
+        if (device.startRecording(path, error)) pom1::log().info("Audio", "--record-wav -> " + path);
+        else                                    pom1::log().error("Audio", "--record-wav: " + error);
+    }
+    ~WavTake()
+    {
+        if (!device.isRecording()) return;
+        std::string error;
+        const uint64_t frames = device.recordedFrames();
+        if (device.stopRecording(error))
+            pom1::log().info("Audio", "--record-wav: " + std::to_string(frames) + " frames written");
+        else
+            pom1::log().error("Audio", "--record-wav: " + error);
+    }
+};
+
 /// maintain() plus the ladder's persistence, for both loops that own a device.
 [[maybe_unused]] static void maintainAudio(AudioDevice& device, uint32_t& savedPeriod)
 {
@@ -871,6 +894,7 @@ static int runHeadless(pom1::CliPlan& plan)
     AudioDevice audio(/*initializeHardware=*/true,
                       plan.audioLatencyMs ? *plan.audioLatencyMs : 0);
     audio.restoreLearnedPeriod(loadLearnedAudioPeriod());
+    WavTake wavTake(audio, plan.recordWavPath);
 
     // A run bounded in CYCLES is a measurement, and a measurement must not
     // depend on the host. It used to: the emulation thread started the CPU at
@@ -1570,6 +1594,7 @@ int main(int argc, char* argv[])
     AudioDevice audioDevice(/*initializeHardware=*/true,
                             plan.audioLatencyMs ? *plan.audioLatencyMs : 0);
     audioDevice.restoreLearnedPeriod(loadLearnedAudioPeriod());
+    WavTake wavTake(audioDevice, plan.recordWavPath);
     [[maybe_unused]] uint32_t savedAudioPeriod = audioDevice.learnedPeriodFrames();
     MainWindow_ImGui mainWindow(&audioDevice);
     // Before anything renders: the first render() frame loads ini/ui.settings
@@ -1589,6 +1614,8 @@ int main(int argc, char* argv[])
     }
     if (!plan.saveTapePath.empty())
         mainWindow.setSaveTapePath(plan.saveTapePath, plan.saveTapeProfile);
+    if (!plan.symbolsPath.empty())
+        mainWindow.loadSymbols(plan.symbolsPath);
     if (plan.cpuMax)
         mainWindow.setCpuMaxSpeedOnBoot(true);
     if (plan.fullscreen)

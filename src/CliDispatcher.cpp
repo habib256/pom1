@@ -5,6 +5,7 @@
 // phase split and the verb → method map.
 
 #include <algorithm>   // std::any_of (see runDeferredActions)
+#include "DebugSession.h"
 #include "CliDispatcher.h"
 #include "Utf8Path.h"
 
@@ -307,6 +308,8 @@ constexpr CliFlagHelp kCliFlagHelp[] = {
     {'A', "--movie-frames <dir>",               "With --movie-play: one PNG per video frame (TMS9918 or GEN2) into <dir>."},
     {'A', "--tape <path>",                      "Preload a cassette and auto-Play (.aci .wav .aiff .ogg .mp3 .flac)."},
     {'A', "--save-tape <path>",                 "Dump the deck on clean shutdown."},
+    {'A', "--record-wav <path>",                "Record what the machine plays to a WAV, written on exit."},
+    {'A', "--symbols <path>",                   "Load a label file for the disassembler and the debugger (GUI)."},
     {'A', "--save-tape-format <aci|wav|aiff>",  "Format for --save-tape."},
     {'A', "--save-tape-profile <auto|computer|phone>", "WAV/AIFF rendering (auto: aiff=phone)."},
     {'A', "--cpu-max",                          "Pin execution speed to 1 000 000 cycles/frame."},
@@ -446,6 +449,16 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& cleanExitOut)
             if (!needArg(i, "--tape")) return std::nullopt;
             plan.initialTapePath = argv[++i];
             plan.initialTapeAutoPlay = true;
+            continue;
+        }
+        if (arg == "--record-wav") {
+            if (!needArg(i, "--record-wav")) return std::nullopt;
+            plan.recordWavPath = argv[++i];
+            continue;
+        }
+        if (arg == "--symbols") {
+            if (!needArg(i, "--symbols")) return std::nullopt;
+            plan.symbolsPath = argv[++i];
             continue;
         }
         if (arg == "--save-tape") {
@@ -1039,10 +1052,46 @@ void runDeferredActions(const std::vector<CliAction>& actions,
             return x.kind == CliAction::Kind::Step;
         });
 
+    // Cross-development: `--snapshot-load S --load A:f --run X` patches a
+    // program INTO a restored machine. After a snapshot, a load must not reset
+    // (that would throw the snapshot away) and a run must not either (registers
+    // and stack are the snapshot's); and the machine is HELD from the restore to
+    // the last verb, so it never executes a half-patched program.
+    bool restored = false, ranAfterRestore = false;
+    const auto loadsLater = [&actions](const CliAction* from) {
+        return std::any_of(from + 1, actions.data() + actions.size(), [](const CliAction& x) {
+            return x.kind == CliAction::Kind::Load || x.kind == CliAction::Kind::Run;
+        });
+    };
+
     for (const auto& a : actions) {
         switch (a.kind) {
-            case CliAction::Kind::Load:      runLoad(a, emu, !planSteps); break;
-            case CliAction::Kind::Run:       if (planSteps)
+            case CliAction::Kind::Load:
+                if (restored && !pom1::isHexDumpPath(a.pathS)) {
+                    std::string err;
+                    if (emu.loadBinaryToRam(a.pathS, static_cast<uint16_t>(a.addressI), err))
+                        pom1::log().info("CLI", "--load " + a.pathS + " patched into the restored machine");
+                    else
+                        pom1::log().error("CLI", "--load " + a.pathS + ": " + err);
+                    break;
+                }
+                if (restored)
+                    pom1::log().warn("CLI", "--load " + a.pathS + ": a hex dump resets the machine; "
+                                            "the snapshot loaded before it is gone");
+                restored = false;
+                runLoad(a, emu, !planSteps);
+                break;
+            case CliAction::Kind::Run:       if (restored) {
+                                                 ranAfterRestore = true;
+                                                 if (planSteps) {
+                                                     pom1::debug::Command pc;
+                                                     pc.verb = pom1::debug::Verb::SetPc;
+                                                     pc.bp.address = static_cast<uint16_t>(a.addressI);
+                                                     emu.debugCommand(pc);
+                                                 } else {
+                                                     emu.runFromAsync(static_cast<uint16_t>(a.addressI));
+                                                 }
+                                             } else if (planSteps)
                                                  emu.jumpToPaused(static_cast<uint16_t>(a.addressI));
                                              else
                                                  emu.jumpTo(static_cast<uint16_t>(a.addressI));
@@ -1082,14 +1131,19 @@ void runDeferredActions(const std::vector<CliAction>& actions,
             }
             case CliAction::Kind::SnapshotLoad: {
                 std::string err;
-                if (emu.loadSnapshot(a.pathS, err))
+                // Held BEFORE the restore: a machine left running between the
+                // restore and the patch executes the snapshot's program meanwhile.
+                const bool hold = loadsLater(&a);
+                if (hold) emu.stopCpu();
+                if (emu.loadSnapshot(a.pathS, err)) {
                     pom1::log().info("CLI", "--snapshot-load <- " + a.pathS);
-                else
+                    if (hold) { emu.stopCpu(); restored = true; }
+                } else
                     pom1::log().error("CLI", "--snapshot-load '" + a.pathS + "': " + err);
                 break;
             }
             case CliAction::Kind::Break: {
-                emu.setCpuBreakpoint(static_cast<uint16_t>(a.addressI));
+                emu.debugCommand(pom1::debug::breakAt(static_cast<uint16_t>(a.addressI)));
                 std::ostringstream ss;
                 ss << "--break $" << std::hex << std::uppercase
                    << std::setfill('0') << std::setw(4) << a.addressI
@@ -1099,6 +1153,8 @@ void runDeferredActions(const std::vector<CliAction>& actions,
             }
         }
     }
+    // Patched but never told where to run: resume where the snapshot was.
+    if (restored && !ranAfterRestore && !planSteps) emu.startCpu();
 }
 
 } // namespace pom1

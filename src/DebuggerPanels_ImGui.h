@@ -1,0 +1,89 @@
+// Pom1 Apple 1 Emulator
+// Copyright (C) 2000-2026 Verhille Arnaud
+//
+// DebuggerPanels_ImGui — the debugger's windows, drawn.
+//
+// Draws and wires; decides nothing. What a breakpoint is, when a Step Over
+// ends, which rows a listing shows and what a watch prints live in three pure
+// headers with their own tests (DebugSession.h, DisasmListing.h, WatchList.h).
+// Kept out of MainWindow_ImGui on purpose: that class is fourteen TUs already.
+
+#ifndef POM1_DEBUGGER_PANELS_IMGUI_H
+#define POM1_DEBUGGER_PANELS_IMGUI_H
+
+#include "DebugSession.h"
+#include "WatchList.h"
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+class EmulationController;
+struct EmulationSnapshot;
+
+namespace pom1 {
+
+class SymbolTable;
+
+class DebuggerPanels_ImGui {
+public:
+    struct Host {
+        EmulationController*     emulation = nullptr;
+        const EmulationSnapshot* snapshot = nullptr;
+        const SymbolTable*       symbols = nullptr;
+        /// Continue / Step Over / Step Out / Run-to, through the main window so
+        /// its own mirrors (step mode, deferred runs) follow.
+        std::function<void(debug::Verb, uint16_t)> go;
+        std::function<void(const std::string&)> status;
+    };
+
+    /// Inside the CPU Debug Console: why the machine stopped, Step Over / Out,
+    /// the cycle stopwatch, breakpoints and watchpoints.
+    void renderStopBanner(const Host& host);
+    void renderStepButtons(const Host& host);
+    void renderBreakpoints(const Host& host);
+
+    void renderWatchWindow(bool* open, const Host& host);
+    void renderListingWindow(bool* open, const Host& host);
+    void renderProfilerWindow(bool* open, const Host& host);
+
+    /// The watch list's settings form (ini/ui.settings, key `debug_watch`).
+    std::string watchText() const { return watch_.text(); }
+    void setWatchText(const std::string& text) { watch_.parse(text); }
+    /// True once after the list was edited: the owner saves the settings.
+    bool takeWatchDirty() { const bool d = watchDirty_; watchDirty_ = false; return d; }
+
+    /// Scroll the listing to an address (the profiler and the watch use it).
+    void showInListing(uint16_t address) { listingFollowPc_ = false; listingAnchor_ = address; }
+
+private:
+    WatchList watch_;
+    bool      watchDirty_ = false;
+    char      watchAddr_[8] = "";
+    int       watchFormat_ = 0;
+
+    char bpAddr_[8] = "";
+    int  bpCond_ = 0;
+    char bpValue_[4] = "";
+    int  bpIgnore_ = 0;
+    char wpAddr_[8] = "";
+    bool wpRead_ = false, wpWrite_ = true, wpUseValue_ = false;
+    char wpValue_[4] = "";
+
+    uint64_t cycleMark_ = 0;
+
+    bool     listingFollowPc_ = true;
+    uint16_t listingAnchor_ = 0;
+    char     listingGoto_[8] = "";
+
+    double                 reportAt_ = -1.0;
+    std::vector<uint32_t>  visits_;
+    std::vector<uint64_t>  cycles_;
+    std::vector<debug::Regs> history_;
+    std::vector<uint16_t>  hottest_;
+};
+
+} // namespace pom1
+
+#endif // POM1_DEBUGGER_PANELS_IMGUI_H

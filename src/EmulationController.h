@@ -39,6 +39,7 @@
 #include "DisplayDevice.h"
 #include "Tms9918Diagnostics.h"
 #include "RealtimeDiagnostics.h"
+namespace pom1::debug { struct Command; struct State; struct Regs; class Session; }
 #if POM1_REALTIME_DIAGNOSTICS
 #include <chrono>
 #endif
@@ -228,15 +229,15 @@ public:
     // Debug: dump the CPU's PC ring buffer to the log on demand.
     void dumpCpuPcTrace(const char* tag);
 
-    // PC-matched halt for headless/scripted debugging — see M6502::setBreakpoint.
-    // Single-PC by design; the CPU stops itself when it next reaches `address`,
-    // and `isCpuBreakpointTripped()` flips true. Continuing requires either a
-    // manual `stepCpu()` past the address followed by `startCpu()`, or
-    // `clearCpuBreakpoint()` + `startCpu()`.
-    void     setCpuBreakpoint(uint16_t address);
-    void     clearCpuBreakpoint();
-    bool     hasCpuBreakpoint() const;
-    uint16_t getCpuBreakpoint() const;
+    // The debugger (DebugSession.h): breakpoints with owners and conditions,
+    // Step Over / Step Out / Run-to on the EMULATION thread, value conditions on
+    // watchpoints, profile and history. One structured command in, one state
+    // out — a new debugger feature is a Verb, not a method here.
+    void              debugCommand(const pom1::debug::Command& command);
+    pom1::debug::State debugState() const;
+    /// Copies of what is armed; a null pointer skips that part.
+    void debugReport(std::vector<uint32_t>* visits, std::vector<uint64_t>* cycles,
+                     std::vector<pom1::debug::Regs>* history) const;
     bool     isCpuBreakpointTripped() const;
 
     // Memory watchpoints — halt after an instruction reads/writes `address`.
@@ -253,12 +254,6 @@ public:
     bool     isCpuWatchpointTripped() const;
     uint16_t getCpuWatchAddress() const;
     bool     getCpuWatchIsWrite() const;
-
-    // Step over: single-step, but if the instruction at PC is a JSR, run until
-    // it returns (PC == JSR+3) under a cycle cap. Honours watchpoints; the
-    // user breakpoint is temporarily borrowed for the return target, so a
-    // breakpoint *inside* the stepped-over subroutine is skipped this step.
-    void     stepOverCpu();
 
     void queueKey(char key);
     /// True while keystrokes queued via queueKey() are still pending delivery to
@@ -739,6 +734,9 @@ private:
     void drainKeyboard();
     void finishMoviePlayback();
     void publishMovieStatus();
+    std::unique_ptr<pom1::debug::Session> debug_;
+    static bool debugHook(void* self, uint16_t pc, int lastCycles, bool interruptEntered);
+    bool debugStoppedAfterSlice();
     std::atomic<int> executionSpeedCyclesPerFrame { POM1_CPU_CYCLES_PER_FRAME_1X_60HZ };
     /// Dernière vitesse utilisée pour le budget temps réel (réinitialise le budget si elle change).
     int cycleBudgetAnchorCpf = -1;

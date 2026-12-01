@@ -60,6 +60,13 @@ public:
 
     virtual void mixSources(float* output, int frameCount) = 0;
     virtual void copyRealtimeDiagnostics(RealtimeDiagnostics& out) const = 0;
+
+    /// The master stage (AudioMix.h): one mute and one volume for everything
+    /// the machine plays. A service with no output has nothing to mute.
+    virtual void  setMasterMuted(bool) {}
+    virtual bool  masterMuted() const { return false; }
+    virtual void  setMasterVolume(float) {}
+    virtual float masterVolume() const { return 1.0f; }
 };
 
 /// In-memory double: registers sources and hands back silence. No device, no

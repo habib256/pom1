@@ -67,6 +67,7 @@ public:
     /// Drop any user/program labels and restore just the built-in Apple-1
     /// defaults. Called before merging a freshly-loaded program's sibling
     /// label file so symbols from a previous program don't linger.
+    const pom1::SymbolTable& symbolTable() const { return symbols; }
     void resetSymbolsToDefaults() {
         symbols.clear();
         symbols.loadApple1Defaults();

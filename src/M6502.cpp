@@ -19,6 +19,7 @@
 #include "M6502.h"
 #include "Logger.h"
 #include "SnapshotIO.h"
+#include <cstdio>
 #include <algorithm>
 #include <sstream>
 #include <iomanip>
@@ -1445,6 +1446,14 @@ int M6502::run(int maxCycles)
             running.store(0, std::memory_order_relaxed);
             break;
         }
+        if (debugHook_ && debugHook_(debugContext_, programCounter, cycles, pendingInterruptCycles_ > 0)) {
+            char line[40];
+            std::snprintf(line, sizeof line, "breakpoint hit at $%04X", static_cast<unsigned>(programCounter));
+            pom1::log().warn("CPU", line);
+            breakpointTripped = true;
+            running.store(0, std::memory_order_relaxed);
+            break;
+        }
         executeInstruction();
         cyclesExecuted += cycles;
 
@@ -1453,13 +1462,7 @@ int M6502::run(int maxCycles)
         // path). Halt *after* it so the caller can inspect the result — the
         // EmulationController parks the thread and the UI reads watchHit().
         if (memory->isWatchpointTripped()) {
-            const Memory::WatchHit& wh = memory->watchHit();
-            std::ostringstream oss;
-            oss << "watchpoint hit: " << (wh.write ? "write" : "read") << " $"
-                << std::hex << std::uppercase << std::setfill('0')
-                << std::setw(4) << static_cast<int>(wh.address)
-                << " at PC $" << std::setw(4) << static_cast<int>(programCounter);
-            pom1::log().warn("CPU", oss.str());
+            // (Logged by the controller, once it knows the stop is real.)
             running.store(0, std::memory_order_relaxed);
             break;
         }

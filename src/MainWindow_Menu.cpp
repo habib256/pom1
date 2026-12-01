@@ -192,6 +192,20 @@ void MainWindow_ImGui::renderMenuBar()
             if (ImGui::MenuItem("Display Options")) {
                 configScreen();
             }
+            // Master stage (AudioMix.h): everything the machine plays — the
+            // A1-SID, the cassette, the editors' previews — through one gain.
+            if (injectedAudio_) {
+                bool muted = injectedAudio_->masterMuted();
+                if (ImGui::MenuItem("Mute Sound", nullptr, &muted)) {
+                    injectedAudio_->setMasterMuted(muted);
+                    saveUiSettings();
+                }
+                float volume = injectedAudio_->masterVolume() * 100.0f;
+                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+                if (ImGui::SliderFloat("Volume", &volume, 0.0f, 200.0f, "%.0f %%"))
+                    injectedAudio_->setMasterVolume(volume / 100.0f);
+                if (ImGui::IsItemDeactivatedAfterEdit()) saveUiSettings();
+            }
             if (ImGui::MenuItem("CRT Effects (sliders)...", nullptr,
                                 &showCrtSettings)) {}
             if (ImGui::IsItemHovered())
@@ -380,6 +394,9 @@ void MainWindow_ImGui::renderMenuBar()
 #endif
             ImGui::Separator();
             ImGui::MenuItem("Memory Viewer", shortcutLabel(GLFW_KEY_F1), &showMemoryViewer);
+            ImGui::MenuItem("Watch", nullptr, &showWatch);
+            ImGui::MenuItem("Disassembly", nullptr, &showDisassembly);
+            ImGui::MenuItem("Profiler", nullptr, &showProfiler);
             ImGui::MenuItem("Memory Map Grid", shortcutLabel(GLFW_KEY_F2), &showMemoryMapGrid);
             ImGui::MenuItem("Memory Map Bar", nullptr, &showMemoryBar);
             ImGui::MenuItem("Memory Map Bar (Horizontal)", nullptr, &showMemoryBarH);
@@ -902,7 +919,7 @@ void MainWindow_ImGui::renderMenuBar()
                 if (!entry) return;
                 std::snprintf(ramLabel, sizeof(ramLabel), "%d KB RAM", entry->ramKB);
                 if (ImGui::MenuItem(entry->name, ramLabel))
-                    applyMachineConfig(i);
+                    requestPreset(i);
             };
             // Re-open the full-screen boot profile chooser mid-session — a
             // one-click way back to "pick a machine / language / editor" without
@@ -1889,7 +1906,7 @@ void MainWindow_ImGui::runPaletteEntry(const pom1::palette::Entry& e)
             runShortcutCommand(pom1::shortcuts::kBindings[e.index].command);
         break;
     case Kind::Preset:
-        applyMachineConfig(e.index);
+        requestPreset(e.index);
         break;
     }
     showCommandPalette = false;

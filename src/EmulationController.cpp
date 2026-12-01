@@ -22,6 +22,7 @@
 #include "TMS9918.h"
 #include "TelemetryPort.h"   // complete type for memory->getTelemetryPort()
 #include "CassetteDevice.h"  // complete type for memory->getCassetteDevice()
+#include "DebugSession.h"
 #include "HostPacing.h"
 #include "Logger.h"
 #include "ThreadGuard.h"
@@ -72,6 +73,8 @@ EmulationController::EmulationController(DisplayDevice* screenWidget,
     memory = std::make_unique<Memory>(initializeAudioHardware,
                                       pom1::ResourceLocator::defaultLocator(), audio);
     cpu = std::make_unique<M6502>(memory.get());
+    debug_ = std::make_unique<pom1::debug::Session>();
+    publisher.cycleCounter = &emulatedCycles_;
 
     memory->setDisplayDevice(screen);
     memory->setCpuForIrq(cpu.get());
@@ -172,6 +175,7 @@ void EmulationController::stopCpu()
     {
         std::lock_guard<PriorityMutex> lock(stateMutex);
         cpu->stop();
+        debug_->cancelTransient();   // a Step Over / Out in flight ends with the machine
         publisher.publish(*memory, *cpu, runRequested.load());
     }
     wakeCv.notify_all();
@@ -277,57 +281,6 @@ void EmulationController::stepCpu(uint64_t count)
     }
 }
 
-void EmulationController::stepOverCpu()
-{
-    stopCpu();
-    std::lock_guard<PriorityMutex> lock(stateMutex);
-
-    // Peek the opcode through memRead (NOT the raw mem[] mirror) so bus-only
-    // executable ROMs like CFFA1 firmware ($9000-$AFDF) are read correctly.
-    // Done BEFORE clearWatchTrip() so a read-watch on PC fired by this peek is
-    // immediately wiped and never shows as a spurious watchpoint hit.
-    const uint8_t opcode = memory->memRead(cpu->getProgramCounter());
-    memory->clearWatchTrip();
-
-    if (opcode != 0x20) {           // not JSR → ordinary single step
-        cpu->step();
-        emulatedCycles_ += static_cast<uint64_t>(cpu->getLastInstructionCycles());
-        publisher.publish(*memory, *cpu, runRequested.load());
-        return;
-    }
-
-    // JSR: run until the return address (PC+3), borrowing the single hardware
-    // breakpoint for the target and restoring the user's afterwards. Capped so
-    // a non-returning / very long subroutine can't wedge the UI thread; we also
-    // drain any queued keystrokes up front so stepping over a routine that
-    // consumes an already-typed key can complete (a routine blocking on input
-    // typed LATER still can't progress here — the keyboard isn't drained inside
-    // the loop — so it gives up at the cap; use plain Step for those).
-    drainKeyboard();
-    const uint16_t ret = static_cast<uint16_t>(cpu->getProgramCounter() + 3);
-    const bool     hadUserBp = cpu->hasBreakpoint();
-    const uint16_t userBp    = cpu->getBreakpoint();
-
-    cpu->setBreakpoint(ret);
-    cpu->start();
-    constexpr uint64_t kStepOverMaxCycles = 5'000'000;    // bound the UI-thread hold
-    uint64_t done = 0;
-    while (done < kStepOverMaxCycles) {
-        const int actual = runCpuCounted(kMaxSliceCycles);
-        done += static_cast<uint64_t>(actual > 0 ? actual : 0);
-        if (cpu->isBreakpointTripped()) break;     // returned to `ret`
-        if (memory->isWatchpointTripped()) break;  // watch fired inside the sub
-        if (actual <= 0) break;                     // CPU jammed
-    }
-
-    // Restore the user breakpoint (setBreakpoint/clearBreakpoint both clear the
-    // trip latch, so the temporary `ret` halt never shows as a user breakpoint).
-    if (hadUserBp) cpu->setBreakpoint(userBp);
-    else           cpu->clearBreakpoint();
-
-    publisher.publish(*memory, *cpu, runRequested.load());
-}
-
 void EmulationController::runCyclesSync(uint64_t cycles)
 {
     stopCpu();                               // pause the async emulation thread
@@ -407,28 +360,103 @@ void EmulationController::dumpCpuPcTrace(const char* tag)
     cpu->dumpPcTrace(tag);
 }
 
-void EmulationController::setCpuBreakpoint(uint16_t address)
+// ── Debugger ───────────────────────────────────────────────────────────────
+// The decisions are DebugSession.h; this is the wiring. Memory is peeked through
+// the flat mirror, which has no side effects. [F] A bus-only ROM (the CFFA1
+// firmware) is not in that mirror, so a Step Over inside it tracks the wrong
+// opcodes. Settled by: a side-effect-free bus read, which Memory does not have.
+namespace {
+pom1::debug::Regs regsOf(const M6502& cpu)
 {
-    std::lock_guard<PriorityMutex> lock(stateMutex);
-    cpu->setBreakpoint(address);
+    return {cpu.getProgramCounter(), cpu.getAccumulator(), cpu.getXRegister(),
+            cpu.getYRegister(), cpu.getStackPointer(), cpu.getStatusRegister()};
+}
 }
 
-void EmulationController::clearCpuBreakpoint()
+bool EmulationController::debugHook(void* self, uint16_t, int lastCycles, bool interruptEntered)
 {
-    std::lock_guard<PriorityMutex> lock(stateMutex);
-    cpu->clearBreakpoint();
+    auto& e = *static_cast<EmulationController*>(self);
+    const uint8_t* ram = e.memory->getMemoryPointer();
+    return e.debug_->offer(regsOf(*e.cpu), lastCycles, interruptEntered,
+                           [ram](uint16_t a) { return ram[a]; });
 }
 
-bool EmulationController::hasCpuBreakpoint() const
+void EmulationController::debugCommand(const pom1::debug::Command& command)
 {
-    std::lock_guard<PriorityMutex> lock(stateMutex);
-    return cpu->hasBreakpoint();
+    using Action = pom1::debug::Session::Action;
+    const bool resumes = pom1::debug::resumes(command.verb);
+    if (resumes) stopCpu();
+    bool run = false;
+    {
+        std::lock_guard<PriorityMutex> lock(stateMutex);
+        const uint8_t* ram = memory->getMemoryPointer();
+        // The opcode through memRead, not the mirror: it decides the path.
+        const uint8_t opcode = resumes ? memory->memRead(cpu->getProgramCounter()) : 0;
+        if (resumes) memory->clearWatchTrip();
+        switch (debug_->apply(command, regsOf(*cpu), opcode, [ram](uint16_t a) { return ram[a]; })) {
+        case Action::Run:  run = true; break;
+        case Action::SetPc: if (!runRequested.load()) cpu->setProgramCounter(command.bp.address); break;
+        case Action::SingleStep:
+            cpu->step();
+            emulatedCycles_ += static_cast<uint64_t>(cpu->getLastInstructionCycles());
+            break;
+        case Action::None: break;
+        }
+        cpu->setDebugHook(debug_->armed() ? &EmulationController::debugHook : nullptr, this);
+        publisher.publish(*memory, *cpu, runRequested.load());
+    }
+    if (run && deterministic_) {
+        // No thread will run it: finish the step here, bounded.
+        std::lock_guard<PriorityMutex> lock(stateMutex);
+        cpu->start();
+        for (uint64_t done = 0; done < 5'000'000 && !debugStoppedAfterSlice();) {
+            const int actual = runCpuCounted(kMaxSliceCycles);
+            if (actual <= 0) { debugStoppedAfterSlice(); break; }
+            done += static_cast<uint64_t>(actual);
+        }
+        debug_->cancelTransient();
+        publisher.publish(*memory, *cpu, runRequested.load());
+    } else if (run) {
+        startCpu();
+    }
 }
 
-uint16_t EmulationController::getCpuBreakpoint() const
+// After a slice: did the machine stop itself? A watchpoint that carries a value
+// condition stops only when the byte there equals it — decided here, so the
+// frozen Memory facade learns nothing new.
+bool EmulationController::debugStoppedAfterSlice()
+{
+    const bool watchStops = memory->isWatchpointTripped() &&
+        debug_->watchStops(memory->watchHit().address,
+                           memory->getMemoryPointer()[memory->watchHit().address]);
+    if (memory->isWatchpointTripped() && !watchStops) memory->clearWatchTrip();
+    if (!cpu->isBreakpointTripped() && !watchStops) return false;
+    if (watchStops) {
+        debug_->cancelTransient();                      // a step in flight ends here
+        char line[64];
+        std::snprintf(line, sizeof line, "watchpoint hit: %s $%04X at PC $%04X",
+                      memory->watchHit().write ? "write" : "read",
+                      static_cast<unsigned>(memory->watchHit().address),
+                      static_cast<unsigned>(cpu->getProgramCounter()));
+        pom1::log().warn("CPU", line);
+    }
+    cpu->setDebugHook(debug_->armed() ? &EmulationController::debugHook : nullptr, this);
+    return true;
+}
+
+pom1::debug::State EmulationController::debugState() const
 {
     std::lock_guard<PriorityMutex> lock(stateMutex);
-    return cpu->getBreakpoint();
+    return debug_->state();
+}
+
+void EmulationController::debugReport(std::vector<uint32_t>* visits, std::vector<uint64_t>* cycles,
+                                      std::vector<pom1::debug::Regs>* history) const
+{
+    std::lock_guard<PriorityMutex> lock(stateMutex);
+    if (visits)  *visits  = debug_->visits();
+    if (cycles)  *cycles  = debug_->cycles();
+    if (history) *history = debug_->history();
 }
 
 bool EmulationController::isCpuBreakpointTripped() const
@@ -893,9 +921,7 @@ void EmulationController::runEmulationSlice(double elapsedSeconds)
                 // Resume (breakpoint: step past then run; watchpoint: just run,
                 // since the access already executed and the latch is cleared
                 // above on the next slice).
-                if (cpu->isBreakpointTripped() || memory->isWatchpointTripped()) {
-                    runRequested.store(false);
-                }
+                if (debugStoppedAfterSlice()) runRequested.store(false);
             }
             else if (sidLivePreview_.load(std::memory_order_relaxed)
                      && (memory->isSIDEnabled() || memory->isSIDSpecialEditionEnabled())) {

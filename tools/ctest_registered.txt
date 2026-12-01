@@ -182,3 +182,7 @@ host_pacing_law
 audio_device_policy_smoke
 audio_device_reopen_smoke
 sid_ring_lead
+audio_mix_law
+debug_seams_smoke
+debugger_steps_smoke
+wav_recorder_smoke

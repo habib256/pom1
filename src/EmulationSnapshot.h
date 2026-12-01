@@ -39,6 +39,7 @@ struct EmulationSnapshot
     uint8_t yRegister = 0;
     uint8_t stackPointer = 0;
     uint8_t statusRegister = 0;
+    uint64_t emulatedCycles = 0;     // every cycle the CPU has run (the debugger's stopwatch)
     bool cpuRunning = false;
     bool keyReady = false;
     char lastKey = 0;

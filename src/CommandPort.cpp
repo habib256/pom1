@@ -4,6 +4,7 @@
 // CommandPort — implementation. Rationale, protocol and threading rules are in
 // CommandPort.h; the verb reference is doc/COMMAND_PORT.md.
 
+#include "DebugSession.h"
 #include "CommandPort.h"
 
 #include "CliDispatcher.h"
@@ -389,7 +390,7 @@ std::string CommandPort::execute(const std::string& line)
         uint32_t addr = 0;
         if (words.size() < 2 || !parseAddress(words[1], addr))
             return "ERR usage: break <addr>";
-        emu_.setCpuBreakpoint(static_cast<uint16_t>(addr));
+        emu_.debugCommand(pom1::debug::breakAt(static_cast<uint16_t>(addr)));
         return "OK";
     }
 

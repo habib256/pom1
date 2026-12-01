@@ -22,6 +22,7 @@
 //   8. hardening: an HTTP request line is recognised (the socket loop hangs
 //      up on it), and snapshot-save refuses anything but a *.snap.
 
+#include "DebugSession.h"
 #include "CommandPort.h"
 #include "EmulationController.h"
 #include "EmulationSnapshot.h"
@@ -235,8 +236,8 @@ int main()
         const std::string loaded = port.execute("load 0300 " + bin);
         if (!isOk(loaded)) std::fprintf(stderr, "  load: %s\n", loaded.c_str());
         assert(isOk(loaded));
-        assert(emu.hasCpuBreakpoint() && emu.getCpuBreakpoint() == 0x0300);
-        emu.clearCpuBreakpoint();
+        assert(emu.debugState().at(0x0300) != nullptr);
+        emu.debugCommand(pom1::debug::clearOwned(pom1::debug::Owner::User));
 
         // snapshot-save leaves one file and no temporary; saving again over it
         // still leaves one loadable file; a load moves the program stamp.

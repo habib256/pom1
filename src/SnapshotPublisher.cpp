@@ -76,6 +76,7 @@ void SnapshotPublisher::publish(Memory& mem, const M6502& cpu, bool cpuRunning)
                         rom + halfOff, CodeTank::kHalfSize);
     }
     snapshot.programCounter = cpu.getProgramCounter();
+    if (cycleCounter) snapshot.emulatedCycles = *cycleCounter;
     snapshot.accumulator    = cpu.getAccumulator();
     snapshot.xRegister      = cpu.getXRegister();
     snapshot.yRegister      = cpu.getYRegister();
