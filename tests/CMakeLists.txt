@@ -161,6 +161,7 @@ set(POM1_TEST_CORE_FILES
     ${CMAKE_SOURCE_DIR}/src/PR40Printer.cpp
     ${CMAKE_SOURCE_DIR}/src/GT6144.cpp
     ${CMAKE_SOURCE_DIR}/src/Gen2VideoScanner.cpp
+    ${CMAKE_SOURCE_DIR}/src/Apple1Terminal.cpp
 )
 
 add_library(pom1_test_devices OBJECT ${POM1_TEST_CORE_FILES})
@@ -3436,3 +3437,10 @@ pom1_add_smoke_test(test_audio_mix_law audio_mix_law_test.cpp audio_mix_law TIME
 # pushes into, the cycle-to-sample clock, and a take recorded through the real
 # AudioDevice::mixSources -- post-master, so a muted machine records silence.
 pom1_add_smoke_test(test_wav_recorder wav_recorder_smoke_test.cpp wav_recorder_smoke TIMEOUT 10)
+
+# apple1_terminal_smoke -- the Apple-1 terminal section as a model (the 40x24
+# grid, its scroll, the cursor, the power-on sequence, the snapshot layout, the
+# 280x192 rasteriser), out of Screen_ImGui, which no test binary links. The
+# first step of the libretro core: a frontend with no ImGui can show the screen.
+pom1_add_smoke_test(test_apple1_terminal apple1_terminal_smoke_test.cpp apple1_terminal_smoke
+    TIMEOUT 10 ARGS "${CMAKE_SOURCE_DIR}")

@@ -186,3 +186,4 @@ audio_mix_law
 debug_seams_smoke
 debugger_steps_smoke
 wav_recorder_smoke
+apple1_terminal_smoke

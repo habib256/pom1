@@ -10,6 +10,51 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 
 ## [Unreleased]
 
+### Débogueur, suite, et le terminal sorti de l'interface
+
+- **Carte de chaleur en lecture et écriture.** Les accès bus du CPU passent par
+  `M6502::busRead` / `busWrite`, qui comptent par adresse quand la carte est
+  armée (Profiler ▸ Heat, couche execute / read / write). Les cycles factices
+  NMOS ne sont pas comptés. La façade `Memory` n'a pas bougé ; désarmé, c'est
+  une branche prédite par accès (`klaus_6502_functional` : 0,61 s avant et après).
+- **Trace continue** (Profiler ▸ Trace) : chaque instruction exécutée et ses
+  registres dans `logs/pom1-trace.txt`. Le fil d'émulation ne fait qu'empiler ;
+  le fichier est écrit par le fil d'interface, hors de `stateMutex`. Ce qui
+  déborde de la file est abandonné et compté, la machine n'est jamais retenue.
+- **Step Back** (`src/StepBack.h`) : une instruction en arrière. La dernière
+  trame du rewind est restaurée et la machine rejouée deux fois — pour compter
+  les instructions jusqu'à « maintenant », puis pour s'arrêter une avant. On
+  compte des instructions et non des cycles, ce qui rend l'arrêt exact malgré les
+  vols de cycles du rafraîchissement DRAM. **Refusé, avec la raison**, quand le
+  rejeu aurait un effet hors de la machine ou ne serait pas reproductible :
+  microSD, CFFA1, IEC, Wi-Fi, Terminal Card, RTC, PR-40, cassette en mouvement,
+  movie, télémétrie, touche tapée depuis la trame. Demande le rewind activé.
+- **Canal de contrôle** : `continue`, `stepover`, `stepout`, `runto <adr>`. Les
+  trois derniers répondent quand le pas s'est arrêté (5 s au plus).
+- **Une « limite connue » qui n'en était pas une** : j'avais écrit que Step Over
+  suivait de mauvais opcodes dans le firmware CFFA1, lu hors du miroir de la
+  RAM. Faux : `Memory::loadCFFA1Rom` recopie la ROM dans l'image de 64 Ko que le
+  débogueur lit. Rien à corriger ; le commentaire le dit maintenant.
+- **Le terminal Apple-1 est sorti de `Screen_ImGui`** (`src/Apple1Terminal.{h,cpp}`,
+  sans ImGui ni GL) : grille 40×24, défilement, curseur, séquence d'allumage,
+  snapshot, rastérisation 280×192. `Screen_ImGui` en hérite et ne garde que le
+  dessin. C'est le premier pas du cœur libretro (`doc/LIBRETRO_FR.md`), et la
+  première fois que cette logique est dans un test. Le format de snapshot est
+  identique à l'octet. **Deux changements de comportement** : la séquence
+  d'allumage et le clignotement comptent des trames à 60 Hz au lieu de secondes
+  murales (même durée, 1,5 s + 1,5 s, 1 Hz) ; et les `@` du motif d'allumage
+  clignotent même quand le curseur est masqué.
+
+Tests : `apple1_terminal_smoke`, `debugger_steps_smoke` §5b et §7,
+`debug_seams_smoke` §4b, `command_port_smoke` §10.
+
+**Non vu à l'écran** : l'écran Apple-1 du bureau a été rebranché sur le modèle
+sans être regardé. Le modèle est testé ; le rendu ImGui qui le consomme ne l'est
+pas.
+
+**Cliquet** : `controller_lines` 3442 → 3502, l'orchestration du Step Back
+(restauration, deux rejeux, retour arrière en cas d'échec).
+
 ### Repris de POM2 — lot C : le débogueur, et trois brouillons audio finis
 
 - **Points d'arrêt multiples, avec propriétaire et conditions** (`src/DebugSession.h`,

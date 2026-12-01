@@ -84,14 +84,12 @@ Livré (`CHANGELOG.md`). Reste ce qu'aucun test ne peut faire :
 
 ### Lot C — débogueur
 
-Livré (`CHANGELOG.md`) : points d'arrêt multiples, Step Over / Out / Run-to sur le fil d'émulation, Watch, compteur de cycles, listing, profileur et historique, cross-développement en ligne de commande. Reste :
+Livré (`CHANGELOG.md`). Reste :
 
-- [ ] **Essayer les fenêtres du débogueur à la main** `[S · solid]` — Watch, Disassembly, Profiler, la zone des points d'arrêt, Settings ▸ Mute / Volume : compilées, logique testée, jamais affichées. Vérifier la mise en page au zoom 100 % et 150 %, la molette du listing, les menus contextuels.
-- [ ] **Step Over / Out / Run-to par le canal de contrôle** `[S · solid]` — `debugCommand` les exécute déjà sur une machine déterministe ; il manque les verbes `stepover`, `stepout`, `runto` dans `CommandPort.cpp`.
-- [ ] **Lecture sans effet de bord du bus** `[S · nice]` — le suivi de pile lit le miroir plat de la RAM : dans une ROM hors miroir (firmware CFFA1) Step Over suit de mauvais opcodes. Demande une lecture de bus sans effet de bord, que `Memory` (façade gelée) n'a pas.
-- [ ] **Memory Heatmap en lecture et écriture** `[M · nice]` — la chaleur d'EXÉCUTION par page est livrée (Profiler ▸ Heat). Lecture et écriture par octet demandent un crochet sur chaque accès bus : +1 sur la façade `Memory`, ou 70 sites dans `M6502.cpp`. À justifier avant de coder ; exclure les accès factices NMOS (`inDummyAccess()`).
-- [ ] **Trace d'instructions en continu vers un fichier** `[M · nice]` — l'historique garde 256 instructions et s'enregistre à la demande. Une trace continue demande un tampon vidé hors de `stateMutex`.
-- [ ] **Step Back par le rewind** `[L · nice]` — le plus coûteux : barrières à poser sur toute E/S hôte (Terminal Card, Wi-Fi, écritures microSD/CFFA1/IEC, RTC, cassette, télémétrie), son coupé pendant le rejeu, interaction avec le re-recording des movies.
+- [ ] **Essayer les fenêtres du débogueur à la main** `[S · solid]` — Watch, Disassembly, Profiler (points chauds, chaleur, trace, historique), la zone des points d'arrêt, Step Back, Settings ▸ Mute / Volume : compilées, logique testée, jamais affichées. Vérifier la mise en page au zoom 100 % et 150 %, la molette du listing, les menus contextuels.
+- [ ] **Step Back à travers les E/S hôte** `[L · nice]` — livré en version qui REFUSE (`src/StepBack.h`) : microSD, CFFA1, IEC, Wi-Fi, Terminal Card, RTC, PR-40, cassette en mouvement, movie, télémétrie, touche tapée depuis la trame. Le lever demande des barrières par carte et le rejeu des touches. L'A1-SID rejoue jusqu'à un quart de seconde de son à chaque pas en arrière.
+- [ ] **Carte de chaleur par octet** `[S · nice]` — lecture, écriture et exécution sont comptées par adresse, mais affichées par page (16×16). Une grille 256×256 demande une texture (`PomRenderer`).
+- [ ] **Trace d'instructions en headless** `[S · nice]` — la trace continue est vidée par la fenêtre Profiler ; un `--trace <fichier>` demande le même vidage dans la boucle headless.
 
 ### Lot D — movies et snapshots
 
@@ -148,7 +146,7 @@ agrégés). *Réactiver si* : le besoin concret apparaît, et il doit être nomm
 
 Le travail qu'on peut réellement terminer, par ordre de rendement.
 
-- [ ] **Movies : finir l'export longplay** `[M · solid]` — l'issue #40 est close : re-record par le rewind, reprise d'un rejeu, `--movie-play` (code de sortie = verdict) et `--movie-frames` (PNG par trame, TMS9918 ou GEN2) existent (`input_movie_smoke`, `movie_play_cli`). Reste : (1) le son — le mixeur n'a pas de sortie fichier ; un WAV aligné sur les trames ; (2) les trames de l'écran texte Apple-1, qui n'a de rendu que dans l'UI (`Screen_ImGui`) ; (3) un snapshot chargé pendant un enregistrement ne porte pas l'horloge du movie — aujourd'hui divergence déclarée ; (4) les resets pendant l'enregistrement pourraient devenir des événements du movie plutôt qu'une divergence.
+- [ ] **Movies : finir l'export longplay** `[M · solid]` — l'issue #40 est close : re-record par le rewind, reprise d'un rejeu, `--movie-play` (code de sortie = verdict) et `--movie-frames` (PNG par trame, TMS9918 ou GEN2) existent (`input_movie_smoke`, `movie_play_cli`). Reste : (1) le son — le mixeur n'a pas de sortie fichier ; un WAV aligné sur les trames ; (2) les trames de l'écran texte Apple-1 — le rasteriseur existe hors de l'UI (`pom1::Apple1Terminal::render`), il reste à le brancher sur `--movie-frames` ; (3) un snapshot chargé pendant un enregistrement ne porte pas l'horloge du movie — aujourd'hui divergence déclarée ; (4) les resets pendant l'enregistrement pourraient devenir des événements du movie plutôt qu'une divergence.
 - [ ] **Donner un second observable aux micro-tests** `[M · solid]` — `tools/test_lib_micro.py` ne lit qu'une boîte aux lettres en RAM, donc il ne peut rien dire des bibliothèques dont l'effet est un affichage ou une écriture sans relecture : `text40/`, `apple1/print*`, `gt6144/`. POM1 capture déjà le texte de l'écran en headless (`headless display capture:` dans le journal, et le verbe `screen` du canal de contrôle). Exposer cette capture au harnais — un en-tête `EXPECT-SCREEN:` — rendrait ces trois-là testables ; c'est ce qui manque pour finir l'item « dix micro-tests ».
 - [ ] **Trancher le sort de `dev/lib/gt6144/`** `[S · nice]` — son propre en-tête dit *« STATUS: not yet adopted — both demos still carry inline copies; migrate them onto this module or retire it »*. Deux ans que le module attend son premier consommateur. Migrer `gt6144_demo_hello` et `gt6144_demo_life` dessus, ou le retirer — mais pas le laisser en dette.
 - [ ] **Corriger la dérive de `sdcard/TMS/DIAPO#060300`** `[S · solid]` — l'artefact livré fait 580 octets, une reconstruction depuis `sketchs/tms9918/tool_diapo/` en produit 600. Le binaire embarqué n'a pas été bâti depuis la source présente. Rebâtir et recommiter, ou retrouver pourquoi la source a divergé — mais les deux ne peuvent pas rester en désaccord.
@@ -167,7 +165,7 @@ isolément.
 - [ ] **Ajouter les variables chaîne au BASIC natif** `[L · nice]` — descripteurs ptr+len, heap, runtime chaîne, expressions typées et tests de pression mémoire.
 - [ ] **Ajouter un périphérique SpeakJet/TTS optionnel** `[M · nice]` — router l’UART vers un backend TTS injecté sans dupliquer 6522/6551 ni rendre le service obligatoire.
 - [ ] **Étendre le débogage source au C et au WASM** `[M · solid]` — transporter les `.dbg` via cl65/cc65 web et prendre en charge plusieurs points d’arrêt.
-- [ ] **Cœur libretro** `[L · solid]` — aucun cœur Apple-1 dédié chez libretro. Carte de la frontière, deux écrans composés en une image, chantiers et règles : [`doc/LIBRETRO_FR.md`](doc/LIBRETRO_FR.md). Premier pas : sortir le terminal de `Screen_ImGui`. Licence des ROM Apple à trancher avec libretro avant la soumission.
+- [ ] **Cœur libretro** `[L · solid]` — aucun cœur Apple-1 dédié chez libretro. Carte de la frontière, deux écrans composés en une image, chantiers et règles : [`doc/LIBRETRO_FR.md`](doc/LIBRETRO_FR.md). Premier pas fait : le terminal est sorti de `Screen_ImGui` (`pom1::Apple1Terminal`). Suivant : brancher le headless et `--movie-frames` dessus, puis la vraie bibliothèque du cœur. Licence des ROM Apple à trancher avec libretro avant la soumission.
 
 > **La paire est livrée.** `--cmd-port` pilote POM1 de l'extérieur, `--preset-file`
 > le configure de l'extérieur : une machine définie par l'utilisateur, validée

@@ -15,8 +15,6 @@
 
 namespace {
 
-constexpr int kCharmapGlyphCount = 128;
-constexpr int kCharmapBytesPerGlyph = 8;
 /** 5 colonnes × 8 lignes dans la ROM (ligne 7 = descentes y, g, p, q, j, …). */
 constexpr int kCharmapVisibleRows = 8;
 constexpr int kCharmapVisibleCols = 5;   // nominal font width — drives the geometry
@@ -30,11 +28,7 @@ constexpr int kCharmapGlyphBits = 6;
 
 }
 
-Screen_ImGui::Screen_ImGui()
-{
-    loadCharmap();
-    initializeScreen();
-}
+Screen_ImGui::Screen_ImGui() = default;   // the model loads the charmap and powers on
 
 Screen_ImGui::~Screen_ImGui()
 {
@@ -62,56 +56,11 @@ void Screen_ImGui::buildScreenFramebuffer(const std::array<char, BUFFER_SIZE>& g
     auto* r = pom1::renderer();
     if (!r) return;          // headless / pre-init — caller falls back to per-cell
 
-    const size_t fbCount = static_cast<size_t>(kFbWidth) * kFbHeight;
-    if (screenFb.size() != fbCount) screenFb.assign(fbCount, 0u);
-    else                            std::fill(screenFb.begin(), screenFb.end(), 0u);
-
-    const uint32_t on = IM_COL32(255, 255, 255, 255);
-    for (int cy = 0; cy < SCREEN_HEIGHT; ++cy) {
-        for (int cx = 0; cx < SCREEN_WIDTH; ++cx) {
-            const unsigned char c = static_cast<unsigned char>(grid[cy * SCREEN_WIDTH + cx]);
-            if (c == 0) continue;
-            const unsigned char gi = static_cast<unsigned char>(c & 0x7F);
-            if (gi >= charmapGlyphs.size()) continue;
-            const auto& glyph = charmapGlyphs[gi];
-            const int baseX = cx * kNativeCellW + kGlyphXOffset;
-            const int baseY = cy * kNativeCellH;
-            for (int row = 0; row < kCharmapVisibleRows; ++row) {
-                const unsigned char bits = glyph[row];
-                if (!bits) continue;
-                uint32_t* dst = screenFb.data()
-                              + static_cast<size_t>(baseY + row) * kFbWidth + baseX;
-                for (int col = 0; col < kCharmapGlyphBits; ++col) {
-                    const unsigned char mask = static_cast<unsigned char>(1u << (col + 1));
-                    if (bits & mask) dst[col] = on;
-                }
-            }
-        }
-    }
-
-    // DRAM refresh crosstalk dots, native-resolution port of the
-    // drawCRTRefreshDots overlay (see there for the silicon layout). Baked
-    // into the framebuffer ONLY on the shader-CRT path, so the dots ride the
-    // same barrel/scanline/mask warp as the glyphs instead of floating flat
-    // above the curved image. Only the 24 active rows fit the 280×192 raster —
-    // the 4 blanking rows (1 top + 3 bottom) live in the overscan outside the
-    // framebuffer and are cropped here. Intensity is encoded in RGB (not
-    // alpha) because the CRT shader samples .rgb and ignores source alpha.
-    if (bakeRefreshDots) {
-        const uint32_t dim = IM_COL32(33, 33, 33, 255);  // ≈ the overlay's 33/255 alpha
-        constexpr int kShift = 2;   // ≈ the overlay's 6-display-px upward shift at typical zoom
-        for (int rr = 1; rr <= SCREEN_HEIGHT; ++rr) {
-            const int cy = rr * kNativeCellH - kShift;   // dash centre (char-row bottom edge)
-            for (int i = 0; i < 20; ++i) {
-                const int cx = (2 * i + 1) * kNativeCellW;   // char right edge, every 2 chars
-                for (int py = cy - 1; py <= cy; ++py) {      // 1×2-dot dash, right-anchored
-                    if (py < 0 || py >= kFbHeight || cx < 1) continue;
-                    uint32_t& p = screenFb[static_cast<size_t>(py) * kFbWidth + (cx - 1)];
-                    if (p == 0) p = dim;   // never darken a lit glyph dot
-                }
-            }
-        }
-    }
+    // White, opaque dots on a transparent field; the refresh dots only on the
+    // shader-CRT path, so they ride the same barrel/scanline/mask warp as the
+    // glyphs instead of floating flat above the curved image.
+    screenFb.resize(static_cast<size_t>(kFbWidth) * kFbHeight);
+    rasterize(grid, glyphs(), screenFb.data(), bakeRefreshDots);
     screenFbDotsBaked = bakeRefreshDots;
 
     // Filter::Nearest matches the GEN2/TMS9918/GT-6144 framebuffers: crisp
@@ -133,59 +82,10 @@ ImVec2 Screen_ImGui::computeApple1CellDimensions(ImVec2 charSize)
     return ImVec2(cellWidth, cellHeight);
 }
 
-bool Screen_ImGui::loadCharmap()
-{
-    // One search order for POM1's data, in one place (ResourceLocator.h) —
-    // this used to climb one level while the ROM loader climbed another.
-    const pom1::ResourceLocator res = pom1::ResourceLocator::defaultLocator();
-    std::ifstream file;
-    for (const char* rel : {"roms/charmap.rom", "charmap.rom"}) {
-        const std::filesystem::path found = res.find(rel);
-        if (found.empty()) continue;
-        file.open(found, std::ios::binary);
-        if (file.is_open()) break;
-    }
-
-    if (!file.is_open()) {
-        charmapLoaded = false;
-        charmapGlyphs.clear();
-        return false;
-    }
-
-    file.seekg(0, std::ios::end);
-    const std::streamsize fileSize = file.tellg();
-    file.seekg(0, std::ios::beg);
-
-    const std::streamsize expectedSize = kCharmapGlyphCount * kCharmapBytesPerGlyph;
-    if (fileSize < expectedSize) {
-        charmapLoaded = false;
-        charmapGlyphs.clear();
-        return false;
-    }
-
-    std::vector<unsigned char> bytes(static_cast<size_t>(expectedSize), 0);
-    file.read(reinterpret_cast<char*>(bytes.data()), expectedSize);
-    if (!file) {
-        charmapLoaded = false;
-        charmapGlyphs.clear();
-        return false;
-    }
-
-    charmapGlyphs.resize(kCharmapGlyphCount);
-    for (int glyphIndex = 0; glyphIndex < kCharmapGlyphCount; ++glyphIndex) {
-        std::copy_n(bytes.begin() + glyphIndex * kCharmapBytesPerGlyph,
-                    kCharmapBytesPerGlyph,
-                    charmapGlyphs[glyphIndex].begin());
-    }
-
-    charmapLoaded = true;
-    return true;
-}
-
 void Screen_ImGui::drawCharmapGlyph(ImDrawList* drawList, float x, float y, float cellWidth, float cellHeight,
                                     unsigned char glyphIndex, ImU32 color, bool crispGlow) const
 {
-    if (!charmapLoaded || glyphIndex >= charmapGlyphs.size()) {
+    if (!charmapLoaded() || glyphIndex >= glyphs().size()) {
         return;
     }
 
@@ -240,7 +140,7 @@ void Screen_ImGui::drawCharmapGlyph(ImDrawList* drawList, float x, float y, floa
     glowF.w *= glowAlpha;
     const ImU32 glowColor = ImGui::ColorConvertFloat4ToU32(glowF);
 
-    const auto& glyph = charmapGlyphs[glyphIndex];
+    const auto& glyph = glyphs()[glyphIndex];
     for (int row = 0; row < kCharmapVisibleRows; ++row) {
         const unsigned char bits = glyph[row];
         for (int col = 0; col < kCharmapGlyphBits; ++col) {
@@ -257,62 +157,6 @@ void Screen_ImGui::drawCharmapGlyph(ImDrawList* drawList, float x, float y, floa
             drawList->AddRectFilled(ImVec2(px, py), ImVec2(px + pixelW, py + pixelH), color, rounding);
         }
     }
-}
-
-void Screen_ImGui::initializeScreen()
-{
-    // Real Apple-1 power-on screen pattern — empirical observation by
-    // Claudio Parmigiani (P-LAB, long-time Original Apple-1 restorer):
-    // the Signetics 2504 dynamic shift registers always settle into the
-    // same alternating state, producing "_@_@_@..." on every line with
-    // all '@' glyphs blinking in phase at the NE555 cursor rate until
-    // CLRSCR wipes the registers. Never random — always this exact
-    // pattern on every real machine he's worked on since 2010.
-    //
-    // Lock bufferMutex: reachable via resetDisplay() → hardReset() on the
-    // emulation thread (TerminalCard telnet hard-reset), concurrently with the
-    // UI thread's render() copy of screenBuffer. Matches clear()/scrollUp()/etc.
-    // The constructor path is pre-thread so the lock is uncontended there.
-    std::lock_guard<std::mutex> lock(bufferMutex);
-    screenBuffer.resize(BUFFER_SIZE);
-    topRow = 0;
-    cursorX = 0;
-    cursorY = 0;
-    for (int i = 0; i < BUFFER_SIZE; ++i) {
-        const int col = i % SCREEN_WIDTH;
-        screenBuffer[i] = (col & 1) ? '@' : '_';
-    }
-    garbageClearTimer = GARBAGE_DURATION;
-    blackScreenTimer = -1.0f;
-    dirty = true;
-}
-
-void Screen_ImGui::autoClearAndWelcome()
-{
-    std::lock_guard<std::mutex> lock(bufferMutex);
-    std::fill(screenBuffer.begin(), screenBuffer.end(), ' ');
-    topRow = 0;
-
-    if (showBanner) {
-        std::string welcome = "APPLE I -- POM1 EMULATOR";
-        int startX = (SCREEN_WIDTH - (int)welcome.length()) / 2;
-        for (size_t i = 0; i < welcome.length() && startX + (int)i < SCREEN_WIDTH; ++i)
-            screenBuffer[bufferIndex(0, startX + (int)i)] = welcome[i];
-
-        std::string version = "Version " POM1_VERSION_STRING;
-        startX = (SCREEN_WIDTH - (int)version.length()) / 2;
-        for (size_t i = 0; i < version.length() && startX + (int)i < SCREEN_WIDTH; ++i)
-            screenBuffer[bufferIndex(1, startX + (int)i)] = version[i];
-
-        screenBuffer[bufferIndex(3, 0)] = '\\';
-        cursorX = 0;
-        cursorY = 4;
-    } else {
-        screenBuffer[bufferIndex(0, 0)] = '\\';
-        cursorX = 0;
-        cursorY = 1;
-    }
-    dirty = true;
 }
 
 void Screen_ImGui::drawCRTBackdrop(float x0, float y0, float x1, float y1, bool charmapDisplay)
@@ -503,38 +347,15 @@ void Screen_ImGui::drawCRTScanlines(float x0, float y0, float x1, float y1, bool
 
 void Screen_ImGui::render()
 {
-    // Update blink timer
-    float dt = ImGui::GetIO().DeltaTime;
-    blinkTimer = fmod(blinkTimer + dt, 1.0f);    // ~1 Hz (real Apple-1 NE555 ≈ 2 Hz)
-    blinkOn = showCursor && (blinkTimer < 0.5f);
+    // The model's clock: blink and the power-on sequence count 60 Hz frames.
+    advanceSeconds(static_cast<double>(ImGui::GetIO().DeltaTime));
 
-    // Boot sequence: garbage → black screen → welcome
-    if (garbageClearTimer > 0.0f) {
-        garbageClearTimer -= dt;
-        if (garbageClearTimer <= 0.0f) {
-            garbageClearTimer = -1.0f;
-            // Phase 2: clear to black
-            {
-                std::lock_guard<std::mutex> lock(bufferMutex);
-                clearUnlocked();
-            }
-            blackScreenTimer = BLACK_SCREEN_DURATION;
-        }
-    } else if (blackScreenTimer > 0.0f) {
-        blackScreenTimer -= dt;
-        if (blackScreenTimer <= 0.0f) {
-            blackScreenTimer = -1.0f;
-            // Phase 3: show welcome + prompt
-            autoClearAndWelcome();
-        }
-    }
-
-    dirty = false;
+    takeDirty();
 
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4, 4));
 
-    const bool useCharmapRenderer = charmapLoaded &&
+    const bool useCharmapRenderer = charmapLoaded() &&
         characterRenderMode == CharacterRenderMode::Apple1Charmap;
 
     ImVec4 textColor;
@@ -637,22 +458,6 @@ void Screen_ImGui::render()
     const ImVec2 drawMin(std::floor(rasterMin.x + 0.5f), std::floor(rasterMin.y + 0.5f));
     const ImVec2 drawSize(std::floor(screenSize.x + 0.5f), std::floor(screenSize.y + 0.5f));
 
-    std::vector<char> renderBuffer;
-    int renderTopRow = 0;
-    int renderCursorX = 0;
-    int renderCursorY = 0;
-    {
-        std::lock_guard<std::mutex> lock(bufferMutex);
-        renderBuffer = screenBuffer;
-        renderTopRow = topRow;
-        renderCursorX = cursorX;
-        renderCursorY = cursorY;
-    }
-
-    auto renderBufferIndex = [&](int logicalY, int x) {
-        return ((renderTopRow + logicalY) % SCREEN_HEIGHT) * SCREEN_WIDTH + x;
-    };
-
     // Universal shader CRT post-process (GEN2/TMS-style scanlines, phosphor,
     // shadow mask, barrel …). When it is active it re-creates the whole CRT
     // look on the GPU from the framebuffer, so the built-in ImGui overlays
@@ -679,28 +484,11 @@ void Screen_ImGui::render()
         const float scaledCellW = cellWidth * scale * layoutScale;
         const float scaledCellH = cellHeight * scale * layoutScale;
         const float textScale = scale * layoutScale;
-        // During the power-on pattern phase, every '@' blinks in phase with the
-        // cursor clock (shift-register initial state described by C. Parmigiani).
-        // The cursor itself is not yet active — CLRSCR hasn't wiped the registers
-        // to place the lonely '@' at (0,0), so suppress the per-cell cursor override.
-        const bool inPowerOnPhase = (garbageClearTimer > 0.0f);
 
         // Build the "effective" character grid (apply cursor override + power-on
         // pattern) — this is what the screen would show. Comparing it against
         // last frame tells us whether the native framebuffer needs re-rasterising.
-        std::array<char, BUFFER_SIZE> effective{};
-        for (int y = 0; y < SCREEN_HEIGHT; ++y) {
-            for (int x = 0; x < SCREEN_WIDTH; ++x) {
-                unsigned char c = static_cast<unsigned char>(renderBuffer[renderBufferIndex(y, x)]);
-                if (!inPowerOnPhase && blinkOn && x == renderCursorX && y == renderCursorY) {
-                    c = '@';
-                }
-                if (inPowerOnPhase && !blinkOn && c == '@') {
-                    c = ' ';
-                }
-                effective[y * SCREEN_WIDTH + x] = static_cast<char>(c);
-            }
-        }
+        const Grid effective = effectiveGrid(showCursor);
 
         // On the shader-CRT path the DRAM refresh dots are baked into the
         // native framebuffer (so they warp with the glyphs) instead of being
@@ -849,156 +637,8 @@ void Screen_ImGui::render()
     ImGui::PopStyleVar(2);
 }
 
-void Screen_ImGui::writeChar(char c)
-{
-    std::lock_guard<std::mutex> lock(bufferMutex);
-    writeCharUnlocked(c);
-}
-
-void Screen_ImGui::writeCharUnlocked(char c)
-{
-    // During the power-on pattern and CLRSCR phases, the real Apple-1 shift
-    // registers are not yet accepting CPU output (the 6502 hasn't been reset
-    // or is still stabilising). Drop anything the CPU prints so it cannot
-    // overwrite the "_@_@_@..." pattern or the lonely blinking '@'. The '\'
-    // of the Woz Monitor prompt is re-injected at the welcome phase.
-    if (garbageClearTimer > 0.0f || blackScreenTimer > 0.0f) {
-        return;
-    }
-    // Real Apple-1 display (Signetics 2513 char ROM + 74LS-based counter logic):
-    //   $8D (CR) — hardware newline. $8A (LF) — no glyph, no cursor action: silently
-    //   dropped. Same for other control codes ($01-$1F minus CR). Treating LF as a
-    //   newline here would double-count every CRLF pair emitted by the microSD ROM
-    //   when it prints file contents (observed: extra blank line after HELP output,
-    //   confirmed against Claudio Parmigiani's real Apple-1 photo 2026-04-15).
-    //   $08 (BS) is one of those dropped control codes and NOT a destructive
-    //   backspace: the terminal section is a shift-register display whose 74LS
-    //   counters only advance, wrap, scroll and CR — there is no cursor-left and
-    //   no way to blank a cell already shifted in (github #38). Erasing on screen
-    //   is a thing no Apple-1 could do. Both line editors stay correct without it:
-    //   the Woz Monitor's backspace char is '_' ($DF), which it ECHOes as a
-    //   visible glyph before doing BACKSPACE:DEY on the input index, and
-    //   Applesoft Lite's Ctrl-H edits its buffer while the screen keeps the text.
-    if (c == '\r') {
-        newLineUnlocked();
-    } else if (static_cast<unsigned char>(c) >= 0x20) {
-        unsigned char glyphCode = static_cast<unsigned char>(c) & 0x7F;
-        // Apple-1 display fold: the Signetics 2513 char ROM has only 64 glyphs
-        // addressable via 6 bits. The Woz schematic drops bit 5 whenever bit 6
-        // is set, so $60-$7F fold down to $40-$5F — lowercase letters render as
-        // uppercase, {|}~DEL as [\]^_. Confirmed against Claudio Parmigiani's
-        // real Apple-1 photo 2026-04-15 of HELP LS (source file LS.TXT is mixed
-        // case but the real display shows all caps).
-        if (glyphCode & 0x40) glyphCode &= 0xDF;
-        if (cursorX >= SCREEN_WIDTH) newLineUnlocked();
-        screenBuffer[bufferIndex(cursorY, cursorX)] = static_cast<char>(glyphCode);
-        cursorX++;
-    }
-    dirty = true;
-}
-
-void Screen_ImGui::clear()
-{
-    std::lock_guard<std::mutex> lock(bufferMutex);
-    clearUnlocked();
-}
-
-// ── Snapshot hooks ──────────────────────────────────────────────────────────
-// Capture the text grid (content + scroll + cursor) so rewind / save-state
-// restore the *visible* Apple-1 screen, not just RAM. Transient render state
-// (atlas, blink, boot phases) is intentionally left out.
-void Screen_ImGui::serialize(pom1::SnapshotWriter& w) const
-{
-    std::lock_guard<std::mutex> lock(bufferMutex);
-    w.writeU16(static_cast<uint16_t>(topRow));
-    w.writeU16(static_cast<uint16_t>(cursorX));
-    w.writeU16(static_cast<uint16_t>(cursorY));
-    w.writeU16(static_cast<uint16_t>(screenBuffer.size()));
-    if (!screenBuffer.empty())
-        w.writeBytes(screenBuffer.data(), screenBuffer.size());
-}
-
 void Screen_ImGui::deserialize(pom1::SnapshotReader& r)
 {
-    std::lock_guard<std::mutex> lock(bufferMutex);
-    topRow  = static_cast<int>(r.readU16());
-    cursorX = static_cast<int>(r.readU16());
-    cursorY = static_cast<int>(r.readU16());
-    const uint16_t n = r.readU16();
-    if (n > 0 && static_cast<std::size_t>(n) == screenBuffer.size()) {
-        r.readBytes(screenBuffer.data(), n);
-    } else if (n > 0) {
-        // Size mismatch (foreign build) — consume the bytes to stay in sync.
-        std::vector<char> tmp(n);
-        r.readBytes(tmp.data(), n);
-    }
-    // Defensive clamp so a corrupt blob can't drive bufferIndex() out of range.
-    if (topRow  < 0 || topRow  >= SCREEN_HEIGHT) topRow  = 0;
-    if (cursorX < 0 || cursorX >= SCREEN_WIDTH)  cursorX = 0;
-    if (cursorY < 0 || cursorY >= SCREEN_HEIGHT) cursorY = 0;
-    // Force a fresh render of the restored grid; cancel any boot-phase overlay.
-    dirty                = true;
-    screenFbContentValid = false;
-    garbageClearTimer = -1.0f;
-    blackScreenTimer  = -1.0f;
+    pom1::Apple1Terminal::deserialize(r);
+    screenFbContentValid = false;     // force a fresh render of the restored grid
 }
-
-void Screen_ImGui::resetDisplay()
-{
-    initializeScreen(); // garbage screen with auto-clear timer
-}
-
-void Screen_ImGui::clearUnlocked()
-{
-    std::fill(screenBuffer.begin(), screenBuffer.end(), ' ');
-    topRow = 0;
-    cursorX = 0;
-    cursorY = 0;
-    dirty = true;
-}
-
-void Screen_ImGui::setCursorPosition(int x, int y)
-{
-    std::lock_guard<std::mutex> lock(bufferMutex);
-    setCursorPositionUnlocked(x, y);
-}
-
-void Screen_ImGui::setCursorPositionUnlocked(int x, int y)
-{
-    cursorX = (x >= 0 && x < SCREEN_WIDTH) ? x : 0;
-    cursorY = (y >= 0 && y < SCREEN_HEIGHT) ? y : 0;
-    dirty = true;
-}
-
-void Screen_ImGui::scrollUp()
-{
-    std::lock_guard<std::mutex> lock(bufferMutex);
-    scrollUpUnlocked();
-}
-
-void Screen_ImGui::scrollUpUnlocked()
-{
-    // Clear the row that is about to become the new bottom line
-    int newBottomRow = topRow; // current top becomes the recycled bottom
-    for (int x = 0; x < SCREEN_WIDTH; ++x)
-        screenBuffer[newBottomRow * SCREEN_WIDTH + x] = ' ';
-    topRow = (topRow + 1) % SCREEN_HEIGHT;
-    dirty = true;
-}
-
-void Screen_ImGui::newLine()
-{
-    std::lock_guard<std::mutex> lock(bufferMutex);
-    newLineUnlocked();
-}
-
-void Screen_ImGui::newLineUnlocked()
-{
-    cursorX = 0;
-    cursorY++;
-    if (cursorY >= SCREEN_HEIGHT) {
-        scrollUpUnlocked();
-        cursorY = SCREEN_HEIGHT - 1;
-    }
-}
-
