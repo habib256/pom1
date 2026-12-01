@@ -1616,6 +1616,7 @@ int main(int argc, char* argv[])
         mainWindow.setSaveTapePath(plan.saveTapePath, plan.saveTapeProfile);
     if (!plan.symbolsPath.empty())
         mainWindow.loadSymbols(plan.symbolsPath);
+    mainWindow.showWindowsAtStart(plan.showWindows);
     if (plan.cpuMax)
         mainWindow.setCpuMaxSpeedOnBoot(true);
     if (plan.fullscreen)

@@ -1161,12 +1161,21 @@ void MainWindow_ImGui::debugGo(pom1::debug::Verb verb, uint16_t address)
     cpuRunning = uiSnapshot.cpuRunning;
 }
 
+void MainWindow_ImGui::beforeFrame()
+{
+    if (const int i = pendingPreset_.take(); i >= 0) applyMachineConfig(i);
+    if (showAtStart_.empty() || ImGui::GetFrameCount() <= 30) return;   // --show: once the layout settled
+    for (const WindowDescriptor& w : windowRegistry())
+        for (const std::string& wanted : showAtStart_)
+            if (pom1::palette::sameIgnoringCase(w.key, wanted)) this->*(w.show) = true;
+    showAtStart_.clear();
+}
+
 void MainWindow_ImGui::loadSymbols(const std::string& path)
 {
     std::string error;
     const int added = memoryViewer->loadSymbolsFile(path, error);
-    if (error.empty()) pom1::log().info("CLI", "--symbols " + path + ": " + std::to_string(added) + " labels");
-    else               pom1::log().error("CLI", "--symbols " + error);
+    pom1::log().info("CLI", "--symbols " + path + ": " + (error.empty() ? std::to_string(added) + " labels" : error));
 }
 
 pom1::DebuggerPanels_ImGui::Host MainWindow_ImGui::debugHost()

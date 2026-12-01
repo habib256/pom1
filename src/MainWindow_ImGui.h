@@ -69,7 +69,7 @@ public:
     ~MainWindow_ImGui();
 
     void render();
-    void beforeFrame() { if (const int i = pendingPreset_.take(); i >= 0) applyMachineConfig(i); }
+    void beforeFrame();
     // Adaptive-UI throttle (P2-D): true while something on screen genuinely
     // needs full frame rate — pending Apple-1 output, an animating card
     // framebuffer window, the CRT shader's phosphor decay, a status-bar
@@ -124,6 +124,7 @@ public:
     void setInitialTapeAutoPlay(bool play)    { initialTapeAutoPlay = play; }
     void setSaveTapePath(std::string path, pom1::TapeExportProfile p) { saveTapePath = std::move(path); saveTapeProfile = p; }
     void loadSymbols(const std::string& path);   // --symbols
+    void showWindowsAtStart(std::vector<std::string> keys) { showAtStart_ = std::move(keys); }   // --show
     // --cpu-max: boot with executionSpeed pinned at 1 000 000 cycles/frame
     // (MAX button in the UI). Scripted runs that drive the ACI through
     // telnet otherwise wait ~30 s of wallclock per tape at the 1× default.
@@ -924,6 +925,7 @@ private:
     // A preset picked from inside a frame is applied by the frame loop, before NewFrame.
     void requestPreset(int i) { pendingPreset_.request(i); }
     pom1::presets::PendingPresetSwitch pendingPreset_;
+    std::vector<std::string> showAtStart_;
     // ── Command palette (F9) ──────────────────────────────────────────────
     // Derived, never declared: its entries are built each frame from
     // windowRegistry(), pom1::shortcuts::kBindings and kMachinePresets[], so a

@@ -496,7 +496,7 @@ void EmulationController::drainKeyboard()
         });
         break;
     default:
-        keyboard.drainTo(*memory, [this](char) { ++keysDelivered_; });
+        keyboard.drainTo(*memory, [this](char k) { ++keysDelivered_; debug_->noteKey(emulatedCycles_, k); });
     }
 }
 

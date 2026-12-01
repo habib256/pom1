@@ -303,6 +303,22 @@ int main()
         assert(again->programCounter == here->programCounter &&
                again->emulatedCycles == here->emulatedCycles && again->memory == here->memory);
 
+        // A key typed since the frame is replayed at the cycle it arrived at:
+        // stepping back across it lands on the same machine, key included.
+        emu->queueKey('A');
+        emu->deliverQueuedKeys();
+        const auto typed = snap(*emu);
+        assert(typed->keyReady && "the key is in the machine");
+        emu->stepCpu(2);
+        go(*emu, Verb::StepBack);
+        go(*emu, Verb::StepBack);
+        if (emu->debugState().note) std::printf("    note: %s\n", emu->debugState().note);
+        const auto retyped = snap(*emu);
+        assert(emu->debugState().note == nullptr);
+        assert(retyped->emulatedCycles == typed->emulatedCycles && retyped->keyReady &&
+               retyped->lastKey == typed->lastKey && retyped->memory == typed->memory);
+        std::printf("    a key typed since the frame was replayed at its cycle\n");
+
         // A user breakpoint between the frame and now does not stop the replay.
         emu->debugCommand(breakAt(0x0400));
         emu->stepCpu(1);

@@ -264,7 +264,6 @@ void DebuggerPanels_ImGui::renderBreakpoints(const Host& host)
 
 void DebuggerPanels_ImGui::renderWatchWindow(bool* open, const Host& host)
 {
-    ImGui::SetNextWindowSize(ImVec2(em(22.0f), em(16.0f)), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Watch", open)) { ImGui::End(); return; }
     const uint8_t* memory = host.snapshot->memory.data();
     watch_.refresh(memory);
@@ -314,7 +313,6 @@ void DebuggerPanels_ImGui::renderWatchWindow(bool* open, const Host& host)
 
 void DebuggerPanels_ImGui::renderListingWindow(bool* open, const Host& host)
 {
-    ImGui::SetNextWindowSize(ImVec2(em(30.0f), em(26.0f)), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Disassembly", open)) { ImGui::End(); return; }
     const EmulationSnapshot& snap = *host.snapshot;
     const uint8_t* memory = snap.memory.data();
@@ -426,7 +424,6 @@ void DebuggerPanels_ImGui::drainTrace(const Host& host)
 
 void DebuggerPanels_ImGui::renderProfilerWindow(bool* open, const Host& host)
 {
-    ImGui::SetNextWindowSize(ImVec2(em(30.0f), em(28.0f)), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Profiler", open)) { ImGui::End(); return; }
     const debug::State st = host.emulation->debugState();
 

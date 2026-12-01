@@ -68,6 +68,15 @@ inline constexpr char lowerAscii(char c)
     return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
 }
 
+/// "debugger" names the window "Debugger": ASCII case is not part of a name.
+inline constexpr bool sameIgnoringCase(std::string_view a, std::string_view b)
+{
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (lowerAscii(a[i]) != lowerAscii(b[i])) return false;
+    return true;
+}
+
 /// True at the start of a word: the first character, or one that follows a
 /// separator. "P-LAB Wi-Fi Modem" makes W, F and M word starts, which is what
 /// lets "wfm" find it.

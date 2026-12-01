@@ -5,6 +5,7 @@
 // renderers: the menu bar, the toolbar, and the bottom status bar.
 // Extracted from MainWindow_ImGui.cpp to keep the original .cpp manageable.
 
+#include "MasterAudioMenu_ImGui.h"
 #include "MainWindow_ImGui.h"
 #include "MainWindow_Internal.h"
 #include "ShortcutTable.h"
@@ -192,20 +193,8 @@ void MainWindow_ImGui::renderMenuBar()
             if (ImGui::MenuItem("Display Options")) {
                 configScreen();
             }
-            // Master stage (AudioMix.h): everything the machine plays — the
-            // A1-SID, the cassette, the editors' previews — through one gain.
-            if (injectedAudio_) {
-                bool muted = injectedAudio_->masterMuted();
-                if (ImGui::MenuItem("Mute Sound", nullptr, &muted)) {
-                    injectedAudio_->setMasterMuted(muted);
-                    saveUiSettings();
-                }
-                float volume = injectedAudio_->masterVolume() * 100.0f;
-                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
-                if (ImGui::SliderFloat("Volume", &volume, 0.0f, 200.0f, "%.0f %%"))
-                    injectedAudio_->setMasterVolume(volume / 100.0f);
-                if (ImGui::IsItemDeactivatedAfterEdit()) saveUiSettings();
-            }
+            // Master stage: everything the machine plays, through one gain.
+            if (injectedAudio_ && pom1::drawMasterAudioMenu(*injectedAudio_)) saveUiSettings();
             if (ImGui::MenuItem("CRT Effects (sliders)...", nullptr,
                                 &showCrtSettings)) {}
             if (ImGui::IsItemHovered())

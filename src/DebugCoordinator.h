@@ -36,6 +36,7 @@
 #include "StepBack.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <mutex>
 #include <string>
@@ -113,6 +114,15 @@ public:
         return true;
     }
 
+    /// A key just reached the machine at `cycle` (stateMutex held). Step Back
+    /// replays the recent ones at the cycle they arrived at.
+    void noteKey(uint64_t cycle, char key)
+    {
+        keys_[keyHead_ % kKeyLog] = {cycle, key};
+        ++keyHead_;
+        if (keyCount_ < kKeyLog) ++keyCount_;
+    }
+
     /// A Stop, a reset, a load: a Step Over / Out in flight ends with the machine.
     void cancelTransient() { session_.cancelTransient(); }
 
@@ -169,7 +179,13 @@ private:
                 }
         }
         in.rewindRecording = e_.rewindEnabled_.load();
-        in.keysSinceFrame  = in.frameBeforeNow && stamp.keys != e_.keysDelivered_;
+        // Keys delivered since the frame are not in it: they are replayed, if
+        // every one of them is still remembered.
+        const uint64_t typed = in.frameBeforeNow ? e_.keysDelivered_ - stamp.keys : 0;
+        in.keysForgotten = typed > keyCount_;
+        std::vector<Key> keys;
+        for (uint64_t i = 0; !in.keysForgotten && i < typed; ++i)
+            keys.push_back(keys_[(keyHead_ - typed + i) % kKeyLog]);
         in.movieActive     = e_.movie_.state() != movie::Session::State::Idle;
         in.tapeMoving      = e_.memory->getCassetteDevice().isPlaybackActive();
         in.telemetryArmed  = e_.memory->isTelemetryEnabled();
@@ -178,19 +194,32 @@ private:
 
         const std::vector<uint8_t> present = e_.memory->saveSnapshotToBuffer(e_.cpu.get());
         const uint64_t presentKeys = e_.keysDelivered_;
-        // Replay `frame -> now`. True when it ended exactly on `now`.
+        // Replay `frame -> now`, typing each key at its cycle. True when it
+        // ended exactly on `now`; `typedNow` is how many keys went in.
+        std::size_t typedNow = 0;
+        const auto type = [&](const Key& k) {
+            e_.memory->setKeyPressed(k.key);
+            ++e_.keysDelivered_;
+            ++typedNow;
+        };
         const auto replay = [&](bool stopArmed, uint64_t stopAt) {
             e_.rewindRestoreFrame(pos);
+            typedNow = 0;
             session_.beginReplay(stopArmed, stopAt);
             e_.cpu->setDebugHook(&DebugCoordinator::hook, this);
             e_.cpu->start();
             while (e_.emulatedCycles_ < now && !e_.cpu->isBreakpointTripped()) {
+                while (typedNow < keys.size() && keys[typedNow].cycle <= e_.emulatedCycles_)
+                    type(keys[typedNow]);
                 e_.memory->clearWatchTrip();       // a watchpoint must not stop a replay
-                const uint64_t left = now - e_.emulatedCycles_;
+                const uint64_t until = typedNow < keys.size() ? std::min(now, keys[typedNow].cycle) : now;
+                const uint64_t left = until - e_.emulatedCycles_;
                 if (e_.runCpuCounted(static_cast<int>(std::min<uint64_t>(
                         left, static_cast<uint64_t>(kSliceCycles)))) <= 0)
                     break;
             }
+            if (!e_.cpu->isBreakpointTripped())
+                while (typedNow < keys.size()) type(keys[typedNow]);   // keys that arrived AT `now`
             e_.memory->clearWatchTrip();
             return e_.emulatedCycles_ == now;
         };
@@ -199,6 +228,11 @@ private:
         if (landed && instructions > 0) {
             replay(true, instructions - 1);
             session_.endReplay();
+            // A key that arrived after the instant stepped back to is typed
+            // again: back in the queue, and out of the log until it lands.
+            for (std::size_t k = typedNow; k < keys.size(); ++k) e_.keyboard.queueKey(keys[k].key);
+            keyHead_ -= keys.size() - typedNow;
+            keyCount_ -= keys.size() - typedNow;
             // The frames after `pos` describe a future this machine no longer has.
             e_.rewindGeneration_.fetch_add(1);
             RewindLock rlock(e_.rewindMutex);
@@ -216,6 +250,13 @@ private:
     // A synchronous step or a replay runs in slices of this many cycles: short
     // enough that a stop is noticed promptly, long enough to cost nothing.
     static constexpr int kSliceCycles = 6000;
+
+    // The last keys delivered, with the cycle each arrived at. [F] 64 is a
+    // judgement: a rewind frame is at most a quarter of a second old.
+    struct Key { uint64_t cycle = 0; char key = 0; };
+    static constexpr std::size_t kKeyLog = 64;
+    std::array<Key, kKeyLog> keys_{};
+    std::size_t keyHead_ = 0, keyCount_ = 0;
 
     EmulationController& e_;
     debug::Session session_;

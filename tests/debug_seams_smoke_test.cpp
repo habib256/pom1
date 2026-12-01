@@ -188,7 +188,7 @@ void stepBackRules()
     };
     assert(refused([](StepBackInputs& in) { in.rewindRecording = false; }));
     assert(refused([](StepBackInputs& in) { in.frameBeforeNow = false; }));
-    assert(refused([](StepBackInputs& in) { in.keysSinceFrame = true; }));
+    assert(refused([](StepBackInputs& in) { in.keysForgotten = true; }));
     assert(refused([](StepBackInputs& in) { in.movieActive = true; }));
     assert(refused([](StepBackInputs& in) { in.tapeMoving = true; }));
     assert(refused([](StepBackInputs& in) { in.telemetryArmed = true; }));

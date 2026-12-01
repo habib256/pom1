@@ -11,7 +11,8 @@
 //
 //   * a card that talks to the host — sockets, files, the wall clock — would
 //     send its bytes twice or read different ones;
-//   * a key typed since the frame is not in the frame and is not replayed;
+//   * keys typed since the frame are REPLAYED at the cycle they arrived at
+//     (the coordinator remembers the last few); more than it remembers refuses;
 //   * a movie owns the timeline while it records or plays;
 //   * a moving tape is a stream whose position the snapshot does not carry.
 //
@@ -32,7 +33,7 @@ namespace pom1::debug {
 struct StepBackInputs {
     bool    rewindRecording = false;   // the timeline is being captured
     bool    frameBeforeNow = false;    // a frame older than the current cycle exists
-    bool    keysSinceFrame = false;    // a key reached the machine since that frame
+    bool    keysForgotten = false;     // keys typed since that frame, more than are remembered
     bool    movieActive = false;       // an input movie records or plays
     bool    tapeMoving = false;        // cassette playing or recording
     bool    telemetryArmed = false;    // the lock-step side channel
@@ -60,7 +61,7 @@ inline const char* stepBackRefusal(const StepBackInputs& in)
     for (const Barrier& b : kBarriers)
         if (in.cards.contains(b.card)) return b.why;
     if (!in.frameBeforeNow) return "No rewind frame before this instruction yet: run a little first";
-    if (in.keysSinceFrame)  return "A key was typed since the last rewind frame: Step Back cannot replay it";
+    if (in.keysForgotten)   return "Too many keys were typed since the last rewind frame for Step Back to replay them";
     return nullptr;
 }
 
