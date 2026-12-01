@@ -153,6 +153,7 @@ struct CliPlan {
     // tunes how long the loaded program runs before the capture.
     std::string                        dumpGen2Path;
     std::string                        dumpTmsPath;
+    std::string                        dumpTextPath;   // --dump-text-frame: the 40x24 terminal
     int                                dumpAfterCycles = 0;   // --dump-after-cycles N: run exactly N emulated cycles before the capture (deterministic, host-independent regression); 0 = fall back to wall-clock --dump-settle-ms
     int                                dumpSettleMs = 1000;
     // --exit-after-cycles N: headless run budget — run exactly N emulated cycles

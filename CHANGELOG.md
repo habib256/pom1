@@ -10,6 +10,32 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 
 ## [Unreleased]
 
+### Limites levées après le lot C
+
+- **Step Back rejoue les touches.** Il refusait dès qu'une touche avait été
+  tapée depuis la dernière trame du rewind. Le coordinateur retient maintenant
+  les 64 dernières touches avec leur cycle d'arrivée et les retape au même
+  cycle pendant le rejeu ; une touche arrivée après l'instant rejoint est remise
+  dans la file.
+- **Le headless a un vrai écran.** Son afficheur est un `pom1::Apple1Terminal`
+  (il ne gardait qu'un flux de caractères). `--dump-text-frame <png>` capture
+  l'écran texte en 280×192, et `--movie-frames` produit les trames d'une machine
+  sans carte graphique au lieu de refuser. Test `text_frame_dump`.
+- **`--show <fenêtre>`** ouvre une fenêtre au démarrage par sa clé de registre.
+- **Watch, Disassembly et Profiler ont un emplacement d'ancrage** (à droite, à
+  droite, en bas à côté du débogueur). Ils s'ouvraient empilés au même endroit
+  et imposaient leur taille, ce que les règles de l'interface interdisent.
+  Trouvé en regardant enfin ces fenêtres : POM1 lancé en arrière-plan avec
+  `--show`, capture de sa seule fenêtre, aucune interaction.
+- **Mute / Volume** : les deux lignes de menu sont un widget portable
+  (`src/MasterAudioMenu_ImGui.h`).
+
+**Toujours ouvert**, et inscrit au TODO : Step Back avec une carte qui parle à
+l'hôte ; le son du SID rejoué pendant un pas en arrière ; la carte de chaleur par
+octet ; la trace d'instructions en headless ; le preset changé par le DevBench en
+pleine trame. **Vu sans interaction seulement** : aucun bouton des nouvelles
+fenêtres n'a été cliqué.
+
 ### Débogueur, suite, et le terminal sorti de l'interface
 
 - **Carte de chaleur en lecture et écriture.** Les accès bus du CPU passent par

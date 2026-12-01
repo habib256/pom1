@@ -301,6 +301,7 @@ constexpr CliFlagHelp kCliFlagHelp[] = {
     {'A', "--telemetry-log <path>",             "Dev-only: tee the telemetry frame stream to a file."},
     {'A', "--dump-gen2-frame <path>",           "Headless: write the GEN2 HGR framebuffer to a PNG, then exit."},
     {'A', "--dump-tms-frame <path>",            "Headless: same for the TMS9918 framebuffer."},
+    {'A', "--dump-text-frame <path>",           "Headless: same for the Apple-1 text screen (280x192)."},
     {'A', "--dump-after-cycles <N>",            "Deterministic settle before a --dump-*-frame capture."},
     {'A', "--dump-settle-ms <N>",               "Wall-clock settle before a --dump-*-frame capture (default 1000)."},
     {'A', "--exit-after-cycles <N>",            "Headless: run exactly N emulated cycles after the deferred verbs, then exit 0."},
@@ -553,6 +554,12 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& cleanExitOut)
             if (!needArg(i, "--dump-gen2-frame")) return std::nullopt;
             plan.dumpGen2Path = argv[++i];
             plan.headless = true;   // a frame capture is a headless one-shot
+            continue;
+        }
+        if (arg == "--dump-text-frame") {
+            if (!needArg(i, "--dump-text-frame")) return std::nullopt;
+            plan.dumpTextPath = argv[++i];
+            plan.headless = true;
             continue;
         }
         if (arg == "--dump-tms-frame") {

@@ -7,6 +7,7 @@
 #include <vector>
 #include <mutex>
 #include <GLFW/glfw3.h>
+#include "Apple1Terminal.h"
 #include "POM1Build.h"
 #include "Utf8Path.h"
 #include "AtomicFile.h"
@@ -635,12 +636,32 @@ struct WavTake {
 static std::atomic<bool> g_headlessStop{false};
 static void pom1_headless_signal_handler(int) { g_headlessStop.store(true); }
 
-class HeadlessDisplayCapture final : public DisplayDevice {
+// The headless machine's display: the same terminal model the desktop draws
+// (Apple1Terminal — grid, scroll, rasteriser), plus the raw character stream
+// the scripting channel waits on. It starts already switched on: the power-on
+// pattern drops what the CPU prints, and a headless run has no frames to wait.
+class HeadlessDisplayCapture final : public pom1::Apple1Terminal {
 public:
+    HeadlessDisplayCapture()
+    {
+        setPhase(Phase{});
+        Apple1Terminal::clear();
+    }
+
     void onChar(char c) override
     {
+        Apple1Terminal::onChar(c);
         std::lock_guard<std::mutex> lock(mutex_);
         if (text_.size() < 65536) text_.push_back(c);
+    }
+
+    /// The screen as a 280x192 opaque picture: white dots on black, no cursor.
+    std::vector<uint32_t> picture() const
+    {
+        std::vector<uint32_t> px(static_cast<size_t>(kRasterWidth) * kRasterHeight);
+        render(px.data(), /*showCursor=*/false);
+        for (uint32_t& p : px) if (p == kDotOff) p = 0xFF000000u;
+        return px;
     }
 
     /// Everything the machine has written to $D012 this session, verbatim
@@ -790,7 +811,8 @@ static void runCyclesWithTimedPastes(EmulationController& emu, uint64_t totalCyc
 // else GEN2) to DIR/frame_NNNNNN.png: `ffmpeg -framerate 60000/1001 -i
 // DIR/frame_%06d.png` makes the longplay's picture.
 // Returns the process exit code: 0 verified, 1 diverged, 2 unusable.
-static int playMovieHeadless(EmulationController& emu, const pom1::CliPlan& plan)
+static int playMovieHeadless(EmulationController& emu, const pom1::CliPlan& plan,
+                             const HeadlessDisplayCapture& display)
 {
     std::vector<uint8_t> bytes;
     std::string err;
@@ -808,15 +830,13 @@ static int playMovieHeadless(EmulationController& emu, const pom1::CliPlan& plan
     // The snapshot is ~260 KB: on the heap, and reused for every frame.
     auto snap = std::make_unique<EmulationSnapshot>();
     emu.copySnapshot(*snap);
-    enum class Source { None, Tms, Gen2 } source = Source::None;
+    // A machine with no graphics card shows its text screen: that is the frame.
+    enum class Source { None, Tms, Gen2, Text } source = Source::None;
+    std::vector<uint32_t> textFrame;
     if (!plan.movieFramesDir.empty()) {
         if (snap->cards.contains(pom1::CardId::Tms9918)) source = Source::Tms;
         else if (snap->gen2Enabled) source = Source::Gen2;
-        else {
-            pom1::log().error("Movie", "--movie-frames: the movie's machine has no TMS9918 "
-                                       "or GEN2 card to capture");
-            return 2;
-        }
+        else source = Source::Text;
         std::error_code ec;
         std::filesystem::create_directories(pom1::fsPath(plan.movieFramesDir), ec);
     }
@@ -844,6 +864,11 @@ static int playMovieHeadless(EmulationController& emu, const pom1::CliPlan& plan
             rgba = snap->tms9918.framebuffer.data();
             w = TMS9918::kFullWidth;
             h = TMS9918::kFullHeight;
+        } else if (source == Source::Text) {
+            textFrame = display.picture();
+            rgba = textFrame.data();
+            w = pom1::Apple1Terminal::kRasterWidth;
+            h = pom1::Apple1Terminal::kRasterHeight;
         } else {
             gen2->render(snap->memory.data(), snap->gen2DisplayState, snap->gen2FrameStartState,
                         snap->gen2VideoEvents,
@@ -905,7 +930,8 @@ static int runHeadless(pom1::CliPlan& plan)
     // Monitor's boot, the program and every --paste are all counted inside the
     // budget. Not for the two channels that steer a LIVE machine: --cmd-port
     // and the telemetry port's lock-step.
-    const bool dumping = !plan.dumpGen2Path.empty() || !plan.dumpTmsPath.empty();
+    const bool dumping = !plan.dumpGen2Path.empty() || !plan.dumpTmsPath.empty() ||
+                         !plan.dumpTextPath.empty();
     const bool cycleBounded = !plan.moviePlayPath.empty() || (dumping
         ? (plan.dumpAfterCycles > 0 || !plan.timedPastes.empty())
         : plan.exitAfterCycles > 0);
@@ -1081,7 +1107,7 @@ static int runHeadless(pom1::CliPlan& plan)
     // Input-movie replay (--movie-play): the movie brings its own machine
     // state and its own budget, so it runs instead of the captures below.
     if (!plan.moviePlayPath.empty()) {
-        const int rc = playMovieHeadless(emu, plan);
+        const int rc = playMovieHeadless(emu, plan, display);
         saveTapeOnExit(emu, plan);
         return rc;
     }
@@ -1092,7 +1118,7 @@ static int runHeadless(pom1::CliPlan& plan)
     // uses (GraphicsCard::render / the TMS9918 progressive raster), so a headless
     // capture is pixel-identical to the GUI — the basis for automated graphics
     // regression (golden-image diff). The logged FNV hash is a file-free golden.
-    if (!plan.dumpGen2Path.empty() || !plan.dumpTmsPath.empty()) {
+    if (dumping) {
         // Settle the frame: deterministic (run exactly N emulated cycles —
         // host-independent) when --dump-after-cycles is given, else a wall-clock
         // sleep. The cycle path is the one to use for golden-image regression.
@@ -1141,6 +1167,11 @@ static int runHeadless(pom1::CliPlan& plan)
         if (!plan.dumpTmsPath.empty()) {
             ok &= dumpRgbaPng("TMS9918", plan.dumpTmsPath, snap.tms9918.framebuffer.data(),
                               TMS9918::kFullWidth, TMS9918::kFullHeight);
+        }
+        if (!plan.dumpTextPath.empty()) {
+            const std::vector<uint32_t> px = display.picture();
+            ok &= dumpRgbaPng("TEXT", plan.dumpTextPath, px.data(),
+                              pom1::Apple1Terminal::kRasterWidth, pom1::Apple1Terminal::kRasterHeight);
         }
         saveTapeOnExit(emu, plan);
         return ok ? 0 : 1;

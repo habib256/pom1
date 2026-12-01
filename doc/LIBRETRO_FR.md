@@ -111,7 +111,7 @@ Hybride (défaut)        Côte à côte          Haut / bas      Un seul écran
 | Besoin libretro | Ce que POM1 offre | Verdict |
 |---|---|---|
 | `retro_run` : une trame, puis rendre la main | `EmulationController` en `ExecutionMode::Deterministic` : le fil d'émulation reste garé, seul `runCyclesSync(cycles)` avance le CPU, et les touches en file partent en tête de tranche | **Prêt** (le fil garé existe quand même, voir « Fils ») |
-| Image du **terminal** | `pom1::Apple1Terminal` : grille 40×24, défilement, curseur, séquence de démarrage, rastérisation 280×192, sans ImGui. Le headless utilise encore `HeadlessDisplayCapture` (texte brut, `src/main_imgui.cpp`) | **Prêt** côté modèle |
+| Image du **terminal** | `pom1::Apple1Terminal` : grille 40×24, défilement, curseur, séquence de démarrage, rastérisation 280×192, sans ImGui. Le headless l'utilise (`--dump-text-frame`) | **Prêt** |
 | Image **GEN2** | `GraphicsCard::render(mémoire, latch, journal)` rastérise 280×192 sur CPU, à partir du journal de `Gen2VideoScanner`. `--dump-gen2-frame` le prouve au pixel | **Prêt**. Le `Gen2FieldPacer` du bureau ne sert pas : une trame libretro = un champ |
 | Image **TMS9918** | `TMS9918::renderToBufferWithBorder` (288×216) et le framebuffer progressif, sur CPU. `--dump-tms-frame` le prouve | **Prêt** |
 | Image **GT-6144** | `GT6144::renderToBuffer` (64×96) | **Prêt** (agrandissement dans la composition) |
@@ -153,9 +153,8 @@ tension, `serialize` / `deserialize` et la rastérisation CPU 280×192 en blanc.
   besoin à travers une restauration (run-ahead) la porte lui-même par `phase()` /
   `setPhase()`.
 
-Reste, côté bureau : le headless et `--movie-frames` n'utilisent pas encore ce modèle.
-`HeadlessDisplayCapture` (`src/main_imgui.cpp`) peut devenir un `Apple1Terminal`, ce qui
-donne une capture `--dump-text-frame` et les trames texte d'un longplay.
+Le headless l'utilise : son afficheur est un `Apple1Terminal` déjà allumé,
+`--dump-text-frame` en tire un PNG et `--movie-frames` les trames texte d'un longplay.
 
 ### Une vraie bibliothèque du cœur
 

@@ -2273,6 +2273,19 @@ if(Python3_FOUND)
     set_tests_properties(gfx_regress_gen2_testcard PROPERTIES
                          TIMEOUT 120 SKIP_RETURN_CODE 77)
 
+    # ── text_frame_dump — the Apple-1 text screen, with no window ────────────
+    # --dump-text-frame rasterises the headless machine's terminal (the same
+    # pom1::Apple1Terminal the desktop screen draws) to 280x192 after a counted
+    # number of cycles: the bare Apple-1 parked at the Monitor prompt. The hash
+    # is the picture; it moves when the charmap, the rasteriser or the boot does.
+    add_test(NAME text_frame_dump
+             COMMAND "$<TARGET_FILE:pom1_imgui>" --preset 3
+                     --dump-text-frame "${CMAKE_BINARY_DIR}/text_frame_dump.png"
+                     --dump-after-cycles 3000000
+             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(text_frame_dump PROPERTIES TIMEOUT 60
+                         PASS_REGULAR_EXPRESSION "TEXT frame 280x192 hash=0x22e6dc24c3ced536")
+
     # ── headless_preset_matrix — boot every preset with no display ────────────
     # The widest test in the suite for its cost: every preset first runs a
     # loaded three-byte loop for exactly one cycle with zero UI frames, then
