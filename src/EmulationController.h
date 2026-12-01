@@ -39,7 +39,8 @@
 #include "DisplayDevice.h"
 #include "Tms9918Diagnostics.h"
 #include "RealtimeDiagnostics.h"
-namespace pom1::debug { struct Command; struct State; struct Report; class Session; }
+namespace pom1::debug { struct Command; struct State; struct Report; }
+namespace pom1 { class DebugCoordinator; }
 #if POM1_REALTIME_DIAGNOSTICS
 #include <chrono>
 #endif
@@ -733,10 +734,8 @@ private:
     void drainKeyboard();
     void finishMoviePlayback();
     void publishMovieStatus();
-    std::unique_ptr<pom1::debug::Session> debug_;
-    static bool debugHook(void* self, uint16_t pc, int lastCycles, bool interruptEntered);
-    bool debugStoppedAfterSlice();
-    void debugStepBack();
+    std::unique_ptr<pom1::DebugCoordinator> debug_;
+    friend class pom1::DebugCoordinator;   // carries debugger decisions out (DebugCoordinator.h)
     std::atomic<int> executionSpeedCyclesPerFrame { POM1_CPU_CYCLES_PER_FRAME_1X_60HZ };
     /// Dernière vitesse utilisée pour le budget temps réel (réinitialise le budget si elle change).
     int cycleBudgetAnchorCpf = -1;

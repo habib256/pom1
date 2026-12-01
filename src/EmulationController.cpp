@@ -22,8 +22,7 @@
 #include "TMS9918.h"
 #include "TelemetryPort.h"   // complete type for memory->getTelemetryPort()
 #include "CassetteDevice.h"  // complete type for memory->getCassetteDevice()
-#include "DebugSession.h"
-#include "StepBack.h"
+#include "DebugCoordinator.h"
 #include "HostPacing.h"
 #include "Logger.h"
 #include "ThreadGuard.h"
@@ -74,7 +73,7 @@ EmulationController::EmulationController(DisplayDevice* screenWidget,
     memory = std::make_unique<Memory>(initializeAudioHardware,
                                       pom1::ResourceLocator::defaultLocator(), audio);
     cpu = std::make_unique<M6502>(memory.get());
-    debug_ = std::make_unique<pom1::debug::Session>();
+    debug_ = std::make_unique<pom1::DebugCoordinator>(*this);
     publisher.cycleCounter = &emulatedCycles_;
 
     memory->setDisplayDevice(screen);
@@ -362,150 +361,8 @@ void EmulationController::dumpCpuPcTrace(const char* tag)
 }
 
 // ── Debugger ───────────────────────────────────────────────────────────────
-// The decisions are DebugSession.h; this is the wiring. Code and stack are
-// peeked through the flat 64 KB image, which has no side effects. Every card
-// that serves executable ROM mirrors it there (CFFA1: Memory::loadCFFA1Rom), so
-// what the debugger reads is what the CPU fetches.
-namespace {
-pom1::debug::Regs regsOf(const M6502& cpu)
-{
-    return {cpu.getProgramCounter(), cpu.getAccumulator(), cpu.getXRegister(),
-            cpu.getYRegister(), cpu.getStackPointer(), cpu.getStatusRegister()};
-}
-auto peekOf(const Memory& memory)
-{
-    const uint8_t* ram = memory.getMemoryPointer();
-    return [ram](uint16_t a) { return ram[a]; };
-}
-}
-
-bool EmulationController::debugHook(void* self, uint16_t, int lastCycles, bool interruptEntered)
-{
-    auto& e = *static_cast<EmulationController*>(self);
-    return e.debug_->offer(regsOf(*e.cpu), lastCycles, interruptEntered, peekOf(*e.memory));
-}
-
-void EmulationController::debugCommand(const pom1::debug::Command& command)
-{
-    using Action = pom1::debug::Session::Action;
-    const bool resumes = pom1::debug::resumes(command.verb);
-    if (resumes || command.verb == pom1::debug::Verb::StepBack) stopCpu();
-    bool run = false;
-    {
-        std::lock_guard<PriorityMutex> lock(stateMutex);
-        const auto peek = peekOf(*memory);
-        if (resumes) memory->clearWatchTrip();
-        switch (debug_->apply(command, regsOf(*cpu), peek(cpu->getProgramCounter()), peek)) {
-        case Action::Run:  run = true; break;
-        case Action::SetPc: if (!runRequested.load()) cpu->setProgramCounter(command.bp.address); break;
-        case Action::SingleStep:
-            cpu->step();
-            emulatedCycles_ += static_cast<uint64_t>(cpu->getLastInstructionCycles());
-            break;
-        case Action::StepBack: debugStepBack(); break;
-        case Action::None: break;
-        }
-        cpu->setDebugHook(debug_->armed() ? &EmulationController::debugHook : nullptr, this);
-        cpu->setHeatCounters(debug_->heatCounters());
-        publisher.publish(*memory, *cpu, runRequested.load());
-    }
-    if (run && deterministic_) {
-        // No thread will run it: finish the step here, bounded.
-        std::lock_guard<PriorityMutex> lock(stateMutex);
-        cpu->start();
-        for (uint64_t done = 0; done < 5'000'000 && !debugStoppedAfterSlice();) {
-            const int actual = runCpuCounted(kMaxSliceCycles);
-            if (actual <= 0) { debugStoppedAfterSlice(); break; }
-            done += static_cast<uint64_t>(actual);
-        }
-        debug_->cancelTransient();
-        publisher.publish(*memory, *cpu, runRequested.load());
-    } else if (run) {
-        startCpu();
-    }
-}
-
-// One instruction backwards (StepBack.h): restore the latest rewind frame before
-// "now", replay to count the instructions up to now, restore again and stop
-// one short. REQUIRES stateMutex held and the CPU stopped. A refusal, or a
-// replay that does not land back on "now", leaves the machine where it was.
-void EmulationController::debugStepBack()
-{
-    const uint64_t now = emulatedCycles_;
-    std::size_t pos = 0;
-    pom1::TimelineStamp stamp;
-    pom1::debug::StepBackInputs in;
-    {
-        std::lock_guard<pom1::RankedMutex<pom1::LockRank::Rewind>> rlock(rewindMutex);
-        for (std::size_t i = rewindBuffer.frameCount(); i-- > 0 && !in.frameBeforeNow;)
-            if (rewindBuffer.stampAt(i).cycles < now) {
-                pos = i; stamp = rewindBuffer.stampAt(i); in.frameBeforeNow = true;
-            }
-    }
-    in.rewindRecording = rewindEnabled_.load();
-    in.keysSinceFrame  = in.frameBeforeNow && stamp.keys != keysDelivered_;
-    in.movieActive     = movie_.state() != pom1::movie::Session::State::Idle;
-    in.tapeMoving      = memory->getCassetteDevice().isPlaybackActive();
-    in.telemetryArmed  = memory->isTelemetryEnabled();
-    in.cards           = memory->enabledCards();
-    if (const char* why = pom1::debug::stepBackRefusal(in)) { debug_->setNote(why); return; }
-
-    const std::vector<uint8_t> present = memory->saveSnapshotToBuffer(cpu.get());
-    const uint64_t presentKeys = keysDelivered_;
-    // Replay `frame -> now`. True when it ended exactly on `now`.
-    const auto replay = [&](bool stopArmed, uint64_t stopAt) {
-        rewindRestoreFrame(pos);
-        debug_->beginReplay(stopArmed, stopAt);
-        cpu->setDebugHook(&EmulationController::debugHook, this);
-        cpu->start();
-        while (emulatedCycles_ < now && !cpu->isBreakpointTripped()) {
-            memory->clearWatchTrip();          // a watchpoint must not stop a replay
-            if (runCpuCounted(static_cast<int>(std::min<uint64_t>(now - emulatedCycles_, kMaxSliceCycles))) <= 0) break;
-        }
-        memory->clearWatchTrip();
-        return emulatedCycles_ == now;
-    };
-    const bool landed = replay(false, 0);
-    const uint64_t instructions = debug_->endReplay();
-    if (landed && instructions > 0) {
-        replay(true, instructions - 1);
-        debug_->endReplay();
-        // The frames after `pos` describe a future this machine no longer has.
-        rewindGeneration_.fetch_add(1);
-        std::lock_guard<pom1::RankedMutex<pom1::LockRank::Rewind>> rlock(rewindMutex);
-        rewindBuffer.truncateAfter(pos);
-        publishRewindStatusLocked();
-        return;
-    }
-    std::string err;
-    memory->loadSnapshotFromBuffer(present, err, cpu.get());
-    emulatedCycles_ = now;
-    keysDelivered_ = presentKeys;
-    debug_->setNote("Step Back: the replay did not reproduce this instant - nothing was changed");
-}
-
-// After a slice: did the machine stop itself? A watchpoint that carries a value
-// condition stops only when the byte there equals it — decided here, so the
-// frozen Memory facade learns nothing new.
-bool EmulationController::debugStoppedAfterSlice()
-{
-    const bool watchStops = memory->isWatchpointTripped() &&
-        debug_->watchStops(memory->watchHit().address,
-                           memory->getMemoryPointer()[memory->watchHit().address]);
-    if (memory->isWatchpointTripped() && !watchStops) memory->clearWatchTrip();
-    if (!cpu->isBreakpointTripped() && !watchStops) return false;
-    if (watchStops) {
-        debug_->cancelTransient();                      // a step in flight ends here
-        char line[64];
-        std::snprintf(line, sizeof line, "watchpoint hit: %s $%04X at PC $%04X",
-                      memory->watchHit().write ? "write" : "read",
-                      static_cast<unsigned>(memory->watchHit().address),
-                      static_cast<unsigned>(cpu->getProgramCounter()));
-        pom1::log().warn("CPU", line);
-    }
-    cpu->setDebugHook(debug_->armed() ? &EmulationController::debugHook : nullptr, this);
-    return true;
-}
+// Three entry points; the work is DebugCoordinator.h, the decisions DebugSession.h.
+void EmulationController::debugCommand(const pom1::debug::Command& command) { debug_->command(command); }
 
 pom1::debug::State EmulationController::debugState() const
 {
@@ -516,7 +373,7 @@ pom1::debug::State EmulationController::debugState() const
 void EmulationController::debugReport(pom1::debug::Report& report)
 {
     std::lock_guard<PriorityMutex> lock(stateMutex);
-    debug_->fill(report);
+    debug_->report(report);
 }
 
 bool EmulationController::isCpuBreakpointTripped() const
@@ -981,7 +838,7 @@ void EmulationController::runEmulationSlice(double elapsedSeconds)
                 // Resume (breakpoint: step past then run; watchpoint: just run,
                 // since the access already executed and the latch is cleared
                 // above on the next slice).
-                if (debugStoppedAfterSlice()) runRequested.store(false);
+                if (debug_->stoppedAfterSlice()) runRequested.store(false);
             }
             else if (sidLivePreview_.load(std::memory_order_relaxed)
                      && (memory->isSIDEnabled() || memory->isSIDSpecialEditionEnabled())) {

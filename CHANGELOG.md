@@ -54,8 +54,12 @@ avant (une capture de la fenêtre, POM1 lancé en arrière-plan). La séquence
 d'allumage, la frappe et le défilement n'ont pas été regardés à l'écran ; ils
 sont testés dans le modèle.
 
-**Cliquet** : `controller_lines` 3442 → 3502, l'orchestration du Step Back
-(restauration, deux rejeux, retour arrière en cas d'échec).
+**Le contrôleur est scindé** : l'orchestration du débogueur (commande, Step
+Back, arrêt après une tranche) est sortie d'`EmulationController.cpp` dans
+`src/DebugCoordinator.h`, sur le modèle de POM2. Trois couches : `DebugSession.h`
+décide, `DebugCoordinator` agit sur la machine, le contrôleur garde trois relais.
+`controller_lines` descend de 3442 à **3358**, sous son niveau d'avant le lot C
+(3418) ; le plafond est abaissé d'autant.
 
 ### Repris de POM2 — lot C : le débogueur, et trois brouillons audio finis
 
