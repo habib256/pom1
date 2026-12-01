@@ -1,5 +1,6 @@
 #include "D64Image.h"
 #include "Utf8Path.h"
+#include "AtomicFile.h"
 
 #include "FileBytes.h"
 
@@ -102,21 +103,11 @@ bool D64Image::mount(const std::string& path) {
 
 bool D64Image::save() const {
     if (bytes_.empty() || path_.empty()) return false;
-    std::string tmp = path_ + ".tmp";
-    {
-        std::ofstream out(pom1::fsPath(tmp), std::ios::binary | std::ios::trunc);
-        if (!out) return false;
-        out.write(reinterpret_cast<const char*>(bytes_.data()),
-                  static_cast<std::streamsize>(bytes_.size()));
-        if (!out) return false;
-    }
+    // A temporary unique to this process, CLOSED before it is checked, then one
+    // rename (AtomicFile.h). The fixed `<image>.tmp` this replaces was shared by
+    // every POM1 holding the image, and was tested before its close.
     std::error_code ec;
-    std::filesystem::rename(pom1::fsPath(tmp), pom1::fsPath(path_), ec);
-    if (ec) {
-        std::filesystem::remove(pom1::fsPath(tmp), ec);
-        return false;
-    }
-    return true;
+    return pom1::writeFileAtomic(pom1::fsPath(path_), bytes_.data(), bytes_.size(), ec);
 }
 
 void D64Image::unmount() {

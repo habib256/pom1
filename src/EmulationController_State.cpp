@@ -16,15 +16,15 @@
 // constants and the emulation thread itself stay in EmulationController.cpp.
 
 #include "EmulationController.h"
-#include "Utf8Path.h"
+#include "AtomicFile.h"
+#include "MemoryRangeText.h"
+#include "FileBytes.h"
 #include "POM1Build.h"
 #include "RomLoader.h"
+#include "SnapshotIO.h"
 #include "Logger.h"
 
 #include <algorithm>
-#include <fstream>
-#include <iomanip>
-#include <sstream>
 
 bool EmulationController::loadBinaryToRam(const std::string& path, uint16_t address, std::string& error,
                                           bool pauseCpu)
@@ -88,7 +88,7 @@ bool EmulationController::loadHexDump(const std::string& path, uint16_t& startAd
     memory->configureResetVectors(addr);
     memory->setWriteInRom(prevWriteInRom);
     preferredSoftResetVector = addr;
-    cpu->hardReset();
+    cpu->hardResetForLoad();   // keeps the armed breakpoint
     if (startCpu) {
         cpu->start();
         runRequested.store(true);
@@ -127,7 +127,7 @@ bool EmulationController::loadBinary(const std::string& path, uint16_t startAddr
     preferredSoftResetVector = startAddress;
     // A different program now occupies these addresses (see programGeneration).
     programGeneration_.fetch_add(1, std::memory_order_relaxed);
-    cpu->hardReset();
+    cpu->hardResetForLoad();   // keeps the armed breakpoint
     if (startCpu) {
         cpu->start();
         runRequested.store(true);
@@ -142,49 +142,42 @@ bool EmulationController::loadBinary(const std::string& path, uint16_t startAddr
 
 bool EmulationController::saveMemoryRange(const std::string& path, uint16_t startAddress, uint16_t endAddress, bool binaryFormat, std::string& error)
 {
-    std::lock_guard<PriorityMutex> lock(stateMutex);
-    const uint8_t* memPtr = memory->getMemoryPointer();
-    std::ofstream file(pom1::fsPath(path), binaryFormat ? std::ios::binary : std::ios::out);
-    if (!file.is_open()) {
-        error = "Error: unable to write file";
-        return false;
+    // Copy under the lock, write outside it: a slow disk is not the machine's
+    // business, and must not park the emulation and the UI.
+    std::string bytes;
+    {
+        std::lock_guard<PriorityMutex> lock(stateMutex);
+        bytes = pom1::formatMemoryRange(memory->getMemoryPointer(), startAddress, endAddress, binaryFormat);
     }
-
-    if (binaryFormat) {
-        for (uint16_t a = startAddress; a <= endAddress; ++a) {
-            uint8_t b = memPtr[a];
-            file.write(reinterpret_cast<char*>(&b), 1);
-            if (a == 0xFFFF) break;
-        }
-    } else {
-        // Use a 32-bit counter so the `a += 16` step can never wrap the 16-bit
-        // address space: with a uint16_t counter, endAddress >= 0xFFF0 makes
-        // a==0xFFF0 step to 0x10000 -> wraps to 0, a <= endAddress stays true
-        // forever (infinite loop + unbounded file). The old `if (a + 16 < a)`
-        // guard was dead code (a + 16 promotes to int and never wraps).
-        for (uint32_t a = startAddress; a <= endAddress; a += 16) {
-            file << std::hex << std::uppercase << std::setfill('0')
-                 << std::setw(4) << a << ":";
-            uint32_t lineEnd = std::min(a + 16, (uint32_t)endAddress + 1);
-            for (uint32_t i = a; i < lineEnd; ++i) {
-                file << " " << std::setfill('0') << std::setw(2) << (int)memPtr[(uint16_t)i];
-            }
-            file << "\n";
-        }
-    }
-    return true;
+    return pom1::writeFileAtomic(path, bytes.data(), bytes.size(), error);
 }
 
 bool EmulationController::saveSnapshot(const std::string& path, std::string& error) const
 {
-    std::lock_guard<PriorityMutex> lock(stateMutex);
-    return memory->saveSnapshot(path, error, cpu.get());
+    // Copy under the lock, write outside it (see saveMemoryRange).
+    std::vector<uint8_t> buffer;
+    {
+        std::lock_guard<PriorityMutex> lock(stateMutex);
+        buffer = memory->saveSnapshotToBuffer(cpu.get());
+    }
+    if (buffer.empty()) {
+        error = "I/O error while writing snapshot";
+        return false;
+    }
+    return pom1::writeFileAtomic(path, buffer.data(), buffer.size(), error);
 }
 
 bool EmulationController::loadSnapshot(const std::string& path, std::string& error)
 {
+    // Read outside the lock, apply under it. Same gate as Memory::loadSnapshot:
+    // the bounded reader, then the validating buffer path.
+    std::vector<uint8_t> buffer;
+    if (!pom1::readFileBounded(path, pom1::kMaxSnapshotBytes, "snapshot", buffer, error))
+        return false;
     std::lock_guard<PriorityMutex> lock(stateMutex);
-    if (!memory->loadSnapshot(path, error, cpu.get())) return false;
+    if (!memory->loadSnapshotFromBuffer(buffer, error, cpu.get())) return false;
+    // Restored memory: the resident program is whatever the snapshot held.
+    programGeneration_.fetch_add(1, std::memory_order_relaxed);
     // Republish so the UI sees the new RAM/state immediately.
     publisher.publish(*memory, *cpu, runRequested.load());
     return true;

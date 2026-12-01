@@ -27,6 +27,8 @@
 #include "EmulationSnapshot.h"
 
 #include <cassert>
+#include <fstream>
+#include <filesystem>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -213,6 +215,43 @@ int main()
         assert(isErr(refused));
         assert(refused.find(".snap") != std::string::npos);
         std::puts("  [PASS] 8. HTTP request lines and non-.snap saves are refused");
+    }
+
+    // ── 9. a load keeps the breakpoint, and a snapshot is replaced whole ──
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / "pom1_cmdport_lot_a";
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir, ec);
+        const std::string bin  = (dir / "prog.bin").generic_u8string();
+        const std::string snap = (dir / "state.snap").generic_u8string();
+        { std::ofstream f(dir / "prog.bin", std::ios::binary); f << "\xEA\xEA\x60"; }
+
+        // `--break 0300 --load 0300:x.bin` used to run straight through: the
+        // load's reset dropped the breakpoint armed one action earlier.
+        assert(isOk(port.execute("stop")));
+        assert(isOk(port.execute("break 0300")));
+        const std::string loaded = port.execute("load 0300 " + bin);
+        if (!isOk(loaded)) std::fprintf(stderr, "  load: %s\n", loaded.c_str());
+        assert(isOk(loaded));
+        assert(emu.hasCpuBreakpoint() && emu.getCpuBreakpoint() == 0x0300);
+        emu.clearCpuBreakpoint();
+
+        // snapshot-save leaves one file and no temporary; saving again over it
+        // still leaves one loadable file; a load moves the program stamp.
+        assert(isOk(port.execute("stop")));
+        assert(isOk(port.execute("snapshot-save " + snap)));
+        assert(isOk(port.execute("snapshot-save " + snap)));
+        int entries = 0;
+        for (const auto& e : fs::directory_iterator(dir)) { (void)e; ++entries; }
+        assert(entries == 2 && "prog.bin and state.snap, no temporary left behind");
+        const uint64_t before = emu.programGeneration();
+        assert(isOk(port.execute("snapshot-load " + snap)));
+        assert(emu.programGeneration() != before);
+        assert(isErr(port.execute("snapshot-load " + (dir / "absent.snap").generic_u8string())));
+        fs::remove_all(dir, ec);
+        std::puts("  [PASS] 9. a load keeps the breakpoint; snapshots are replaced whole");
     }
 
     std::puts("command_port_smoke: all sections passed");

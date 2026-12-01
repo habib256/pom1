@@ -335,7 +335,8 @@ void MainWindow_ImGui::renderCrtSettingsWindow()
 
     ImGui::EndDisabled();
 
-    if (changed) saveUiSettings();
+    static pom1::layout::DeferredSave crtSave;   // once, when the drag ends
+    if (crtSave.due(changed, ImGui::IsAnyItemActive())) saveUiSettings();
 
     ImGui::End();
 }
@@ -455,7 +456,6 @@ void MainWindow_ImGui::renderMemoryConfigDialog()
             }
             if (cardPlugged(pom1::CardId::CodeTank)) {
                 showCodeTankLibrary = false;
-                codeTankPendingWozRunAt = 0.0;
                 emulation->setCardEnabled(pom1::CardId::CodeTank, false);
                 evicted.push_back("CodeTank");
             }

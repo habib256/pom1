@@ -3,7 +3,7 @@
 // See JukeBox.h for the card description and scope.
 
 #include "JukeBox.h"
-#include "Utf8Path.h"
+#include "AtomicFile.h"
 
 #include "FileBytes.h"
 #include "Logger.h"
@@ -55,6 +55,7 @@ void JukeBox::initBlankEeprom()
 
 void JukeBox::clearRom()
 {
+    flushPendingRom();   // the buffer and its path are about to go
     if (chipMode == ChipMode::EEPROM28C256) {
         initBlankEeprom();
     } else {
@@ -89,6 +90,7 @@ bool JukeBox::loadRomImage(const std::vector<uint8_t>& bytes,
         error = "Juke-Box ROM is empty: " + path;
         return false;
     }
+    flushPendingRom();   // pending guest writes belong to the OUTGOING image
     const size_t rawSize = bytes.size();
 
     if (chipMode == ChipMode::EEPROM28C256) {
@@ -237,7 +239,7 @@ void JukeBox::writeByte(uint16_t address, uint8_t value)
         ++eepromWritesTotal;          // the program cycle ran (even if same value)
         if (rom[off] != value) {      // only touch the backing file on a real change
             rom[off] = value;
-            flushRomToFile();
+            markRomDirty();
         }
         return;
     }
@@ -248,31 +250,49 @@ void JukeBox::writeByte(uint16_t address, uint8_t value)
     if (rom[off] == value) return;
     rom[off] = value;
     ++eepromWritesTotal;
-    flushRomToFile();
+    markRomDirty();
 }
 
 void JukeBox::advanceCycles(int cycles)
 {
-    if (writeBusyCycles > 0 && cycles > 0) {
+    if (cycles <= 0) return;
+    if (writeBusyCycles > 0) {
         writeBusyCycles = std::max(0, writeBusyCycles - cycles);
+    }
+    if (romDirty) {
+        flushDelayCycles -= cycles;
+        if (flushDelayCycles <= 0) flushPendingRom();
     }
 }
 
-void JukeBox::flushRomToFile() const
+JukeBox::~JukeBox()
 {
-    if (romPath.empty()) return;
-    // EEPROM mode only (writeByte early-exits otherwise). Writes are rare
-    // (user saves a BASIC program from the # prompt — once per save), so
-    // flushing the full 32 kB per write is cheap compared to the ~25 s the
-    // real 28c256 would take. Keeping the file closed between writes avoids
-    // holding an fstream open across the application lifetime.
-    std::ofstream out(pom1::fsPath(romPath), std::ios::binary | std::ios::trunc);
-    if (!out.is_open()) {
-        pom1::log().warn("JukeBox", "Cannot open ROM for write: " + romPath);
-        return;
+    flushPendingRom();
+}
+
+void JukeBox::markRomDirty()
+{
+    // ~1 s of emulated time after the LAST write (1 022 727 cycles/s): every
+    // further byte of the same save pushes the flush back.
+    romDirty = true;
+    flushDelayCycles = 1'000'000;
+}
+
+bool JukeBox::flushPendingRom()
+{
+    if (!romDirty) return true;
+    if (romPath.empty()) { romDirty = false; return true; }
+    // All or nothing (AtomicFile.h). This used to truncate the user's ROM in
+    // place on EVERY changed byte, with no error check: a crash or a full disk
+    // mid-save left 32 kB of something else under the same name.
+    std::string error;
+    if (!pom1::writeFileAtomic(romPath, rom.data(), rom.size(), error)) {
+        pom1::log().warn("JukeBox", error);
+        flushDelayCycles = 1'000'000;   // stay dirty, retry in a second
+        return false;
     }
-    out.write(reinterpret_cast<const char*>(rom.data()),
-              static_cast<std::streamsize>(rom.size()));
+    romDirty = false;
+    return true;
 }
 
 bool JukeBox::copyPage(uint8_t fromPage, uint8_t toPage, std::string& error)
@@ -310,18 +330,7 @@ bool JukeBox::saveRomFile(const std::string& path, std::string& error) const
         error = "No ROM file path set.";
         return false;
     }
-    std::ofstream out(pom1::fsPath(target), std::ios::binary | std::ios::trunc);
-    if (!out.is_open()) {
-        error = "Cannot open " + target + " for writing.";
-        return false;
-    }
-    out.write(reinterpret_cast<const char*>(rom.data()),
-              static_cast<std::streamsize>(rom.size()));
-    if (!out.good()) {
-        error = "Write to " + target + " failed.";
-        return false;
-    }
-    return true;
+    return pom1::writeFileAtomic(target, rom.data(), rom.size(), error);
 }
 
 void JukeBox::copySnapshot(Snapshot& out) const
@@ -354,6 +363,7 @@ void JukeBox::serialize(pom1::SnapshotWriter& w) const
 
 void JukeBox::deserialize(pom1::SnapshotReader& r)
 {
+    flushPendingRom();   // what the guest wrote before the restore still reaches its file
     // Clamp enums restored from a (possibly corrupt) snapshot to a known-good
     // default, mirroring IECCard/Drive1541::deserialize. Jumper/ChipMode are 0..1.
     { uint8_t v = r.readU8(); jumper   = (v <= 1) ? static_cast<Jumper>(v)   : Jumper::RAM16_ROM32; }

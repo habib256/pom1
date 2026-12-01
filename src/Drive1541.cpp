@@ -341,7 +341,14 @@ bool Drive1541::finalizeWriteChannel(Channel& ch) {
     }
     switch (image_.writeFileEx(nv, ch.buffer, D64Image::FileType::Prg)) {
     case D64Image::WriteResult::Ok:
-        image_.save();
+        // The file is in the in-memory image; `00, OK` is only true once the
+        // image is on the host disk too. A full or read-only host volume used
+        // to answer OK here and lose the program at the next mount.
+        // [B] 1541 User's Guide, appendix B: 25 = WRITE ERROR.
+        if (!image_.save()) {
+            setError(25, "WRITE ERROR");
+            return false;
+        }
         setError(0, "OK");
         return true;
     case D64Image::WriteResult::FileExists:

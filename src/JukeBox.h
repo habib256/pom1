@@ -95,6 +95,18 @@ public:
     static constexpr uint8_t  kProgramManagerSignature = 0xA5;
 
     JukeBox();
+    ~JukeBox();
+
+    // Write the EEPROM buffer back to `romPath` NOW if a guest write left it
+    // behind. The normal path is deferred: advanceCycles() flushes about one
+    // emulated second after the LAST write, so a 4 kB BASIC save is one file
+    // replacement, not four thousand truncate-and-rewrite passes over the
+    // user's only copy. Called before anything that changes the buffer or the
+    // path under it (load, clear, snapshot restore), on unplug, and at
+    // destruction. Returns false when the write failed; the buffer stays dirty
+    // and the next tick retries.
+    bool flushPendingRom();
+    bool hasPendingRomWrite() const { return romDirty; }
 
     // Reset any transient state. Does NOT wipe the ROM buffer or reset
     // romPath — matches real flash / EEPROM keeping contents across reset.
@@ -247,9 +259,9 @@ private:
     // access to us, so the address is guaranteed to sit inside the window.
     size_t fileOffsetForAddress(uint16_t address) const;
 
-    // Persist the full rom buffer to `romPath` (EEPROM mode only). No-op
-    // if romPath is empty. Called after every successful EEPROM write.
-    void flushRomToFile() const;
+    // An EEPROM write changed the buffer: the backing file is now behind.
+    // Arms the deferred flush below.
+    void markRomDirty();
 
     // Initialise the buffer for Flash mode (single blank page, $FF filled).
     void initBlankFlash();
@@ -272,6 +284,8 @@ private:
     bool        siliconStrictMode = false;
     int         writeCycleCpu     = 10228;  // 10 ms @ 1.022727 MHz
     int         writeBusyCycles   = 0;      // remaining busy cycles (decremented by advanceCycles)
+    bool        romDirty          = false;  // buffer ahead of romPath (see flushPendingRom)
+    int         flushDelayCycles  = 0;      // cycles left before the deferred flush
     uint64_t    eepromWritesTotal   = 0;
     uint64_t    eepromWritesDropped = 0;
 };

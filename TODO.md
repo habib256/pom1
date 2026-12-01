@@ -25,7 +25,7 @@ contribuer : [`CONTRIBUTING.md`](CONTRIBUTING.md). Invariants et pièges :
 
 ## Où en est le projet
 
-163 tests verts (~2 min en parallèle), deux oracles CPU cycle-exacts, quatre campagnes de
+165 tests verts (~2 min en parallèle), deux oracles CPU cycle-exacts, quatre campagnes de
 fuzzing dont deux ont trouvé de vrais défauts, ordre des verrous prouvé, cinq
 tiers de CI en warnings-as-errors. Un clone neuf compile et passe la suite.
 
@@ -70,15 +70,9 @@ avant de coder.
 
 ### Lot A — défauts de POM1 que POM2 a déjà corrigés chez lui
 
-- [ ] **Écritures de fichiers sûres** `[M · critical]` — un helper d'écriture atomique (temporaire unique par processus, fermeture vérifiée, rename ; modèle : `AtomicFileReplace.h` de POM2) appliqué partout où POM1 écrit le fichier d'un utilisateur. Lu : `D64Image::save` teste le flux avant sa fermeture et utilise un `.tmp` au nom fixe ; `Drive1541` ignore le retour de `save()` et répond `00, OK` sur un SAVE raté ; `JukeBox::flushRomToFile` tronque et réécrit la ROM de 32 Ko en place à chaque octet modifié, sans contrôle d'erreur ; `SnapshotWriter` tronque en place. Rapporté : `saveMemoryRange`, la sauvegarde de film (succès annoncé avant la fermeture, nom à la seconde qui écrase une prise).
-- [ ] **Plus d'E/S disque sous `stateMutex`** `[S · solid]` — lu : `EmulationController::saveSnapshot` / `loadSnapshot` gardent le verrou pendant la lecture ou l'écriture du fichier. Copier le tampon sous verrou, écrire hors verrou ; lire par `readFileBounded` hors verrou, appliquer sous verrou. Se limiter aux snapshots, à `saveMemoryRange` et au film : sortir `loadBinary`/`loadHexDump` du verrou coûterait une méthode publique sur `Memory`, qui est gelée.
-- [ ] **Un chargement n'efface plus le point d'arrêt ni la pile** `[S · solid]` — lu : `loadBinary` et `loadHexDump` appellent `cpu->hardReset()`, donc `--break 0300 --load 0300:x.bin` perd le point d'arrêt, et un `--load` après `--snapshot-load` remet registres et page de pile à zéro. Préalable du cross-développement en ligne de commande (lot C).
-- [ ] **Les éditions du Memory Viewer ne passent plus par le bus** `[S · solid]` — rapporté : elles vont par `memWrite`, donc taper une valeur sur `$D012`, `$C0xx` ou `$CC00/01` déclenche l'affichage, la bascule ACI ou le pointeur VRAM. Un seam pur « adresse réclamée par une carte branchée » sur `CardTypes`.
-- [ ] **Barrière d'exception sur les fils longue durée** `[S · solid]` — lu : le fil d'émulation, `CommandPort` et le résolveur du `WiFiModem` sont lancés nus ; un `bad_alloc` y finit en `std::terminate` sans une ligne dans `logs/pom1.log`. Modèle : `ThreadGuard.h` de POM2 (83 lignes) et son test.
-- [ ] **Changement de preset : filtrer les `DockId` orphelins** `[S · solid]` — rapporté : `applyMachineConfig` vide puis recharge l'ini en pleine trame, et une ligne `DockId=` dont le nœud n'existe plus mène ImGui à un déréférencement nul en Release. Latent : aucun des 13 `ini_defaults` n'en contient, un ini utilisateur peut. Filtre pur chaîne → chaîne dans `LayoutDecisions.h` (modèle : `dropDanglingDockIds`), puis `LoadIniSettingsFromMemory` ; idéalement, appliquer le preset entre deux trames.
-- [ ] **Revalider une action différée au moment où elle part** `[S · solid]` — rapporté : le `4000R` tapé 3 s après un Run CodeTank part même si un snapshot a été chargé entre-temps (les trois chemins de chargement de snapshot ne désarment pas la minuterie). Vérifier au tir que CodeTank est toujours branchée et qu'une « génération machine » n'a pas bougé.
-- [ ] **Une seule règle Silicon Strict** `[S · solid]` — rapporté : `gateStrictPlug()` est appelé pour GEN2, SID, SID-SE, TMS9918 et A1-IO, pas pour CFFA1, Juke-Box, microSD, IEC, CodeTank ni Wi-Fi ; en Strict, certaines cartes refusent et d'autres évincent sans rien dire. Déplacer le refus dans `setCardPlugged()`.
-- [ ] **Panneau CRT : ne plus réécrire `ui.settings` à chaque trame** `[S · nice]` — rapporté : `renderCrtSettingsWindow` sauvegarde dès que `changed`, donc pendant tout un glissement de slider, par troncature en place. Sauver sur `IsItemDeactivatedAfterEdit`, comme le fait déjà le slider de zoom. Au passage : l'infobulle « no effect on the macOS Metal backend » est périmée.
+Livré (`CHANGELOG.md`). Reste :
+
+- [ ] **Appliquer un preset entre deux trames** `[M · nice]` — le filtre des `DockId` orphelins est livré ; `applyMachineConfig` vide et recharge toujours l'ini en pleine trame (menu, palette, DevBench). Le mettre en file et l'exécuter avant `NewFrame`.
 
 ### Lot B — cadence audio
 
@@ -90,7 +84,7 @@ avant de coder.
 
 - [ ] **Fenêtre Watch** `[S · solid]` — une liste d'adresses suivies sans arrêter la machine (octet / mot / binaire, surlignage d'un changement). Seam pur `WatchList.h`, lit `uiSnapshot.memory`, aucune méthode de façade. Modèle : `DebuggerWatchList.h`.
 - [ ] **Compteur de cycles avec repère** `[S · solid]` — publier `emulatedCycles_` dans `EmulationSnapshot` (un champ, pas une méthode) et l'afficher avec un repère remis à zéro, pour mesurer une routine.
-- [ ] **Cross-développement en ligne de commande** `[M · solid]` — `--snapshot-load` puis `--load` puis `--run`, machine tenue entre les deux ; `--symbols`. Dépend du lot A (`hardReset`). `--symbols` vise le `MemoryViewer`, que le dispatcher ne doit pas atteindre : passer par la file des actions différées de l'UI. Modèle : `ProgramLoad.{h,cpp}`.
+- [ ] **Cross-développement en ligne de commande** `[M · solid]` — `--snapshot-load` puis `--load` puis `--run`, machine tenue entre les deux ; `--symbols`. Le point d'arrêt survit désormais à un chargement (lot A) ; reste le chargement sans reset des registres ni de la pile. `--symbols` vise le `MemoryViewer`, que le dispatcher ne doit pas atteindre : passer par la file des actions différées de l'UI. Modèle : `ProgramLoad.{h,cpp}`.
 - [ ] **Points d'arrêt multiples avec conditions** `[M · solid]` — plusieurs BP, condition sur un registre, sur la valeur lue ou écrite, N passages ignorés. **Remplacer** les cinq méthodes `*CpuBreakpoint` par une commande structurée : `controller_public_methods` ne doit pas monter. La condition sur la valeur d'un watchpoint s'évalue dans le contrôleur, `Memory` restant gelée. Libère au passage le DevBench, bâti autour d'un unique point d'arrêt partagé.
 - [ ] **Step Out, Run-to-cursor, Step Over correct** `[M · solid]` — sur le fil d'émulation, pas sur le fil UI sous `stateMutex` (jusqu'à 5 M de cycles aujourd'hui) ; le Step Over actuel suppose un retour à PC+3. Les cycles passent par `runCpuCounted()` ; aucun raccourci CTRL+lettre.
 - [ ] **Listing de désassemblage dans le débogueur** `[M · nice]` — gouttière, clic pour poser un point d'arrêt, « Run to here », « Set the PC here ». Extraire le rendu du `MemoryViewer`. Modèles : `DisasmListing`, `DebugAddressMenu.h`.

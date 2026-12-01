@@ -23,6 +23,7 @@
 #include "TelemetryPort.h"   // complete type for memory->getTelemetryPort()
 #include "CassetteDevice.h"  // complete type for memory->getCassetteDevice()
 #include "Logger.h"
+#include "ThreadGuard.h"
 
 #include <algorithm>
 #include <chrono>
@@ -94,7 +95,7 @@ EmulationController::EmulationController(DisplayDevice* screenWidget,
 
     runRequested.store(true);
 #if !POM1_IS_WASM
-    emulationThread = std::thread(&EmulationController::emulationLoop, this);
+    emulationThread = pom1::guardedThread("Emu", [this] { emulationLoop(); });
 #endif
 }
 

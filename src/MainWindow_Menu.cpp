@@ -36,6 +36,7 @@ void showHardwareTooltip(const char* text)
 void MainWindow_ImGui::renderMenuBar()
 {
         auto plugJukeBoxFromUi = [&]() {
+            if (gateStrictPlug(pom1::CardId::JukeBox, true)) return;   // Strict gates EVERY card
             jukeBoxChipMode = JukeBox::ChipMode::Flash;
             // The Juke-Box ROM window swallows CFFA1, microSD (and with it the
             // IEC add-on) and the A1-SID latch; the bus evicts them. CodeTank
@@ -54,6 +55,7 @@ void MainWindow_ImGui::renderMenuBar()
             setStatusMessage("P-LAB Juke-Box unplugged", 2.0f);
         };
         auto plugCodeTankFromUi = [&]() {
+            if (gateStrictPlug(pom1::CardId::CodeTank, true)) return;
             // CodeTank is a daughterboard of the TMS9918 Graphic Card — auto-
             // plug the host so the UI flags stay in sync with what Memory's
             // setCodeTankEnabled would do anyway. Also evict the Juke-Box
@@ -73,7 +75,6 @@ void MainWindow_ImGui::renderMenuBar()
         auto unplugCodeTankFromUi = [&]() {
             setCardPlugged(pom1::CardId::CodeTank, false);
             showCodeTankLibrary = false;
-            codeTankPendingWozRunAt = 0.0;
             setStatusMessage("P-LAB CodeTank unplugged", 2.0f);
         };
 
@@ -199,8 +200,7 @@ void MainWindow_ImGui::renderMenuBar()
                     "graphics cards (GEN2 HGR / TMS9918 / GT-6144): scanlines,\n"
                     "phosphor persistence + gamma, shadow mask, barrel, vignette\n"
                     "and brightness/contrast/saturation/hue. On by default;\n"
-                    "all settings are remembered across sessions.\n"
-                    "(OpenGL backend only; no effect on the macOS Metal backend.)");
+                    "all settings are remembered across sessions.");
             if (ImGui::MenuItem("Save UI Windows Layout")) {
                 savePresetLayout(activePresetIndex);
                 setStatusMessage("UI windows layout saved for this preset", 2.5f);
@@ -675,7 +675,8 @@ void MainWindow_ImGui::renderMenuBar()
             // fall cascade-drops the IEC daughterboard. All of that is the
             // bus's ruling, read back rather than restated here.
             bool cffa1 = cardPlugged(pom1::CardId::Cffa1);
-            if (ImGui::MenuItem("CFFA1 CompactFlash Card", nullptr, &cffa1))
+            if (ImGui::MenuItem("CFFA1 CompactFlash Card", nullptr, &cffa1) &&
+                !gateStrictPlug(pom1::CardId::Cffa1, cffa1))
                 setCardPlugged(pom1::CardId::Cffa1, cffa1);
             showHardwareTooltip(
                 "CFFA1 CompactFlash Card\n"
@@ -697,16 +698,14 @@ void MainWindow_ImGui::renderMenuBar()
                 "Plugging it unplugs CodeTank, CFFA1, microSD, Wi-Fi Modem, and A1-SID.\n"
                 "A1-AUDIO SE can coexist: it lives at $CC00-$CC1F, outside $CA00.");
             bool microSD = cardPlugged(pom1::CardId::MicroSD);
-            if (ImGui::MenuItem("P-LAB microSD Storage Card", nullptr, &microSD)) {
+            if (ImGui::MenuItem("P-LAB microSD Storage Card", nullptr, &microSD) &&
+                !gateStrictPlug(pom1::CardId::MicroSD, microSD)) {
                 // Evicts CFFA1 and the Juke-Box, and takes the CodeTank
                 // daughterboard with it ($6000-$7FFF Applesoft Lite overlap);
                 // unplugging cascade-drops the IEC add-on. The windows those
                 // cards own are the only thing left for the UI to close.
                 setCardPlugged(pom1::CardId::MicroSD, microSD);
-                if (!cardPlugged(pom1::CardId::CodeTank)) {
-                    showCodeTankLibrary = false;
-                    codeTankPendingWozRunAt = 0.0;
-                }
+                if (!cardPlugged(pom1::CardId::CodeTank)) showCodeTankLibrary = false;
             }
             showHardwareTooltip(
                 "P-LAB microSD Storage Card\n"
@@ -718,7 +717,8 @@ void MainWindow_ImGui::renderMenuBar()
                 bool iec = cardPlugged(pom1::CardId::Iec);
                 ImGui::BeginDisabled(!cardPlugged(pom1::CardId::MicroSD));
                 if (ImGui::MenuItem("P-LAB IEC Add-on (microSD daughterboard)",
-                                    nullptr, &iec))
+                                    nullptr, &iec) &&
+                    !gateStrictPlug(pom1::CardId::Iec, iec))
                     setCardPlugged(pom1::CardId::Iec, iec);   // cascade-plugs microSD
                 ImGui::EndDisabled();
                 showHardwareTooltip(
@@ -751,10 +751,7 @@ void MainWindow_ImGui::renderMenuBar()
                     // TMS9918, whose fall takes the CodeTank daughterboard with
                     // it. The bus rules; only the windows are ours.
                     setCardPlugged(pom1::CardId::SidSpecialEdition, sidSpecial);
-                    if (sidSpecial && !cardPlugged(pom1::CardId::CodeTank)) {
-                        showCodeTankLibrary = false;
-                        codeTankPendingWozRunAt = 0.0;
-                    }
+                    if (sidSpecial && !cardPlugged(pom1::CardId::CodeTank)) showCodeTankLibrary = false;
                 }
             }
             showHardwareTooltip(
@@ -771,7 +768,6 @@ void MainWindow_ImGui::renderMenuBar()
                     } else if (!cardPlugged(pom1::CardId::CodeTank)) {
                         // CodeTank rides on this host and fell with it.
                         showCodeTankLibrary = false;
-                        codeTankPendingWozRunAt = 0.0;
                         setStatusMessage("P-LAB CodeTank unplugged with TMS9918 host", 2.0f);
                     }
                 }
@@ -816,7 +812,8 @@ void MainWindow_ImGui::renderMenuBar()
             }
 #endif
             bool wifi = cardPlugged(pom1::CardId::WifiModem);
-            if (ImGui::MenuItem("P-LAB MODEM BBS WIFI", nullptr, &wifi)) {
+            if (ImGui::MenuItem("P-LAB MODEM BBS WIFI", nullptr, &wifi) &&
+                !gateStrictPlug(pom1::CardId::WifiModem, wifi)) {
                 emulation->setCardEnabled(pom1::CardId::WifiModem, wifi);
                 if (wifi) showWiFiModem = true;
             }
@@ -1033,6 +1030,7 @@ void MainWindow_ImGui::renderToolbar()
         ImVec4 activeColor(0.2f, 0.4f, 0.8f, 1.0f);
         ImVec2 btnSize = uiPx(ImVec2(28, 24));
         auto plugJukeBoxFromToolbar = [&]() {
+            if (gateStrictPlug(pom1::CardId::JukeBox, true)) return;
             jukeBoxChipMode = JukeBox::ChipMode::Flash;
             // The Juke-Box ROM window swallows CFFA1, microSD (and with it the
             // IEC add-on) and the A1-SID latch; the bus evicts them. CodeTank
@@ -1051,6 +1049,7 @@ void MainWindow_ImGui::renderToolbar()
             setStatusMessage("P-LAB Juke-Box unplugged", 2.0f);
         };
         auto plugCodeTankFromToolbar = [&]() {
+            if (gateStrictPlug(pom1::CardId::CodeTank, true)) return;
             emulation->setCardEnabled(pom1::CardId::JukeBox, false);
             if (!cardPlugged(pom1::CardId::Tms9918)) showTMS9918 = true;
             emulation->setCodeTankJumper(codeTankJumper);
@@ -1064,7 +1063,6 @@ void MainWindow_ImGui::renderToolbar()
         auto unplugCodeTankFromToolbar = [&]() {
             setCardPlugged(pom1::CardId::CodeTank, false);
             showCodeTankLibrary = false;
-            codeTankPendingWozRunAt = 0.0;
             setStatusMessage("P-LAB CodeTank unplugged", 2.0f);
         };
 #if !POM1_IS_WASM
@@ -1107,13 +1105,11 @@ void MainWindow_ImGui::renderToolbar()
         ImGui::PushStyleColor(ImGuiCol_Button,
             cardPlugged(pom1::CardId::MicroSD) ? ImVec4(0.2f, 0.4f, 0.8f, 1.0f)
                                                : ImVec4(0.3f, 0.3f, 0.3f, 1.0f));
-        if (ImGui::Button(ICON_FA_SD_CARD, btnSize)) {
+        if (ImGui::Button(ICON_FA_SD_CARD, btnSize) &&
+            !gateStrictPlug(pom1::CardId::MicroSD, !cardPlugged(pom1::CardId::MicroSD))) {
             const bool want = !cardPlugged(pom1::CardId::MicroSD);
             setCardPlugged(pom1::CardId::MicroSD, want);
-            if (!cardPlugged(pom1::CardId::CodeTank)) {
-                showCodeTankLibrary = false;
-                codeTankPendingWozRunAt = 0.0;
-            }
+            if (!cardPlugged(pom1::CardId::CodeTank)) showCodeTankLibrary = false;
             setStatusMessage(want ? "P-LAB microSD Card plugged - type 8000R"
                                   : "P-LAB microSD Card unplugged", 2.0f);
         }
@@ -1129,7 +1125,8 @@ void MainWindow_ImGui::renderToolbar()
         ImGui::PushStyleColor(ImGuiCol_Button,
             cardPlugged(pom1::CardId::Cffa1) ? ImVec4(0.2f, 0.4f, 0.8f, 1.0f)
                                              : ImVec4(0.3f, 0.3f, 0.3f, 1.0f));
-        if (ImGui::Button(ICON_FA_HARD_DRIVE, btnSize)) {
+        if (ImGui::Button(ICON_FA_HARD_DRIVE, btnSize) &&
+            !gateStrictPlug(pom1::CardId::Cffa1, !cardPlugged(pom1::CardId::Cffa1))) {
             const bool want = !cardPlugged(pom1::CardId::Cffa1);
             setCardPlugged(pom1::CardId::Cffa1, want);
             setStatusMessage(want ? "CFFA1 CompactFlash plugged - type 9000R"
@@ -1219,7 +1216,6 @@ void MainWindow_ImGui::renderToolbar()
                     if (hadCodeTank) {
                         // CodeTank rides on this host and fell with it.
                         showCodeTankLibrary = false;
-                        codeTankPendingWozRunAt = 0.0;
                         setStatusMessage("P-LAB TMS9918 + CodeTank daughterboard unplugged", 2.0f);
                     } else {
                         setStatusMessage("P-LAB TMS9918 unplugged", 2.0f);
@@ -1357,9 +1353,11 @@ void MainWindow_ImGui::renderToolbar()
                                                 : ImVec4(0.3f, 0.3f, 0.3f, 1.0f));
         if (ImGui::Button("##bbsModemToolbar", btnSize)) {
             if (!cardPlugged(pom1::CardId::WifiModem)) {
-                showWiFiModem = true;
-                setCardPlugged(pom1::CardId::WifiModem, true);
-                setStatusMessage("P-LAB Wi-Fi Modem plugged", 2.0f);
+                if (!gateStrictPlug(pom1::CardId::WifiModem, true)) {
+                    showWiFiModem = true;
+                    setCardPlugged(pom1::CardId::WifiModem, true);
+                    setStatusMessage("P-LAB Wi-Fi Modem plugged", 2.0f);
+                }
             } else {
                 showWiFiModem = !showWiFiModem;
                 if (!showWiFiModem) {

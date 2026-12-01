@@ -7,6 +7,7 @@
 
 #include "WiFiModem.h"
 #include "Logger.h"
+#include "ThreadGuard.h"
 #include <cstring>
 #include <cerrno>
 #include <memory>
@@ -603,10 +604,13 @@ void WiFiModem::connectToHost(const std::string& host, uint16_t port)
     dnsFuture = promise->get_future();
     std::string hostCopy = host;
     std::thread([hostCopy, portStr, promise]() mutable {
+        // `out` is set even if the body throws: a promise destroyed unset would
+        // hand broken_promise to the emulation thread that polls the future.
+        ResolvedAddr out;
+        pom1::runGuarded("WiFi", [&] {
         struct addrinfo h{}, *r = nullptr;
         h.ai_family = AF_INET;
         h.ai_socktype = SOCK_STREAM;
-        ResolvedAddr out;
         if (getaddrinfo(hostCopy.c_str(), portStr.c_str(), &h, &r) == 0 && r) {
             out.ok       = true;
             out.family   = r->ai_family;
@@ -616,6 +620,7 @@ void WiFiModem::connectToHost(const std::string& host, uint16_t port)
             std::memcpy(&out.addr, r->ai_addr, r->ai_addrlen);
         }
         if (r) freeaddrinfo(r);
+        });
         promise->set_value(out);
     }).detach();
 

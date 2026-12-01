@@ -1,5 +1,6 @@
 #include "CassetteDevice.h"
 #include "Utf8Path.h"
+#include "AtomicFile.h"
 #include "PcmFile.h"
 #include "TapePulseDecoder.h"
 #include "FileBytes.h"
@@ -31,6 +32,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <sstream>
 #include <vector>
 
 namespace {
@@ -59,7 +61,7 @@ uint32_t readLe32(const uint8_t* data)
            (static_cast<uint32_t>(data[3]) << 24);
 }
 
-void writeLe32(std::ofstream& file, uint32_t value)
+void writeLe32(std::ostream& file, uint32_t value)
 {
     const uint8_t bytes[4] = {
         static_cast<uint8_t>(value & 0xFF),
@@ -1098,12 +1100,7 @@ bool CassetteDevice::saveAciTape(const std::string& path) const
         return false;
     }
 
-    std::ofstream file(pom1::fsPath(path), std::ios::binary);
-    if (!file.is_open()) {
-        lastError = "Cannot write tape file: " + path;
-        return false;
-    }
-
+    std::ostringstream file(std::ios::binary | std::ios::out);
     file.write(kAciMagic, 8);
     file.put(1);
     file.put(recordedInitialLevel ? 1 : 0);
@@ -1114,14 +1111,11 @@ bool CassetteDevice::saveAciTape(const std::string& path) const
         writeLe32(file, duration);
     }
 
-    // Surface a write failure (disk full / media error / flush error) instead
-    // of reporting success on a truncated file. Matches D64Image::save,
-    // PR40Printer::savePaperRoll, Memory::saveSnapshot.
-    file.flush();
-    if (!file.good()) {
-        lastError = "Write error on tape file: " + path;
+    // All or nothing (AtomicFile.h): a recording cut short by a full disk never
+    // replaces the tape that was there.
+    const std::string bytes = file.str();
+    if (!pom1::writeFileAtomic(path, bytes.data(), bytes.size(), lastError))
         return false;
-    }
     lastError.clear();
     return true;
 }
@@ -1360,20 +1354,9 @@ bool CassetteDevice::saveAudioTape(const std::string& path,
         return false;
     }
 
-    std::ofstream file(pom1::fsPath(path), std::ios::binary);
-    if (!file.is_open()) {
-        lastError = "Cannot write tape file: " + path;
+    // All or nothing (AtomicFile.h): never a truncated tape under a good name.
+    if (!pom1::writeFileAtomic(path, rendered.bytes.data(), rendered.bytes.size(), lastError))
         return false;
-    }
-    file.write(reinterpret_cast<const char*>(rendered.bytes.data()),
-               static_cast<std::streamsize>(rendered.bytes.size()));
-
-    // Surface a write failure rather than reporting success on a truncated file.
-    file.flush();
-    if (!file.good()) {
-        lastError = "Write error on tape file: " + path;
-        return false;
-    }
     lastError.clear();
     return true;
 }

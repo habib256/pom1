@@ -46,6 +46,17 @@ public:
     void stop(void);
     void softReset(void);
     void hardReset(void);
+    /// hardReset() for a program load. hardReset() drops the breakpoint, which
+    /// is right for a preset switch (another address space) and wrong here:
+    /// the user armed it for the program being loaded, and
+    /// `--break 0300 --load 0300:x.bin` used to run straight through.
+    void hardResetForLoad()
+    {
+        const bool armed = breakpointActive;
+        const uint16_t at = breakpointAddress;
+        hardReset();
+        if (armed) setBreakpoint(at);
+    }
     void setIRQ(int state);
     void setNMI(void);
     void dumpPcTrace(const char* tag);

@@ -11,6 +11,7 @@
 #include "EmulationSnapshot.h"
 #include "HexDumpFile.h"
 #include "Logger.h"
+#include "ThreadGuard.h"
 
 #include <algorithm>
 #include <cctype>
@@ -527,7 +528,7 @@ bool CommandPort::start(uint16_t port, std::string& error)
     }
 
     listening_.store(true);
-    thread_ = std::thread([this] { serve(); });
+    thread_ = pom1::guardedThread("Cmd", [this] { serve(); });
     pom1::log().info("Cmd", "control channel listening on localhost:" +
                             std::to_string(port));
     return true;

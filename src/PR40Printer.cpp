@@ -5,7 +5,7 @@
 // (Interface Age, Oct. 1976).
 
 #include "PR40Printer.h"
-#include "Utf8Path.h"
+#include "AtomicFile.h"
 #include "SnapshotIO.h"
 
 #include <algorithm>
@@ -167,16 +167,16 @@ void PR40Printer::deserialize(pom1::SnapshotReader& r)
 bool PR40Printer::savePaperRoll(const std::string& path, std::string& error) const
 {
     std::lock_guard<decltype(cardMutex)> lock(cardMutex);
-    std::ofstream f(pom1::fsPath(path), std::ios::binary | std::ios::trunc);
-    if (!f) { error = "cannot open '" + path + "' for writing"; return false; }
+    std::string roll;
     for (const auto& line : paperLines) {
-        f << line << '\n';
+        roll += line;
+        roll += '\n';
     }
     if (!currentLine.empty()) {
-        f << currentLine << '\n';
+        roll += currentLine;
+        roll += '\n';
     }
-    if (!f) { error = "write error on '" + path + "'"; return false; }
-    return true;
+    return pom1::writeFileAtomic(path, roll.data(), roll.size(), error);   // all or nothing
 }
 
 void PR40Printer::tearOffPage(std::string* dumpedContents)
