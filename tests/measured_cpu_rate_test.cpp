@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <utility>
 #include <vector>
 #include <chrono>
 #include <memory>
@@ -72,7 +73,7 @@ public:
             auto last = std::chrono::steady_clock::now();
             double owed = 0.0;
             while (running_.load()) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(3));
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 const auto now = std::chrono::steady_clock::now();
                 owed += std::chrono::duration<double>(now - last).count() * 44100.0;
                 last = now;
@@ -277,8 +278,11 @@ int main()
         live.activateCassetteAudioSource();   // what a frontend does after its card transaction
         // 0300: LDA $C000 / JMP $0300 -- an ACI output edge every 7 cycles.
         live.stopCpu();
-        live.writeMemoryBatch({{0x0300, 0xAD}, {0x0301, 0x00}, {0x0302, 0xC0},
-                               {0x0303, 0x4C}, {0x0304, 0x00}, {0x0305, 0x03}});
+        const uint8_t program[] = {0xAD, 0x00, 0xC0, 0x4C, 0x00, 0x03};
+        std::vector<std::pair<uint16_t, uint8_t>> writes;
+        for (uint16_t i = 0; i < sizeof program; ++i)
+            writes.emplace_back(static_cast<uint16_t>(0x0300 + i), program[i]);
+        live.writeMemoryBatch(writes);
         live.setExecutionSpeedCyclesPerFrame(POM1_CPU_CYCLES_PER_FRAME_2X_60HZ);
         live.runFromAsync(0x0300);
         audio.start();
@@ -310,7 +314,11 @@ int main()
             std::fprintf(stderr, "  → the cassette never registered with the audio service\n");
             return 1;
         }
-        if (realHz < target2x * 0.8) {
+        // The bound separates x2 from the defect's x1 (0.5 of the target), not
+        // from a busy host: a loaded CI runner starves this test's own pump
+        // thread and the brake then engages for real -- 0.80 of the target was
+        // measured there, on a correct build.
+        if (realHz < target2x * 0.65) {
             std::fprintf(stderr,
                          "  → x2 really ran at %.0f Hz with the ACI toggling, well under the "
                          "%.0f Hz target: the audio-lead brake is holding the machine at x1.\n",
