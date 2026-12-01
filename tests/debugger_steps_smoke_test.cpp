@@ -17,10 +17,16 @@
 
 #include "DebugSession.h"
 #include "EmulationController.h"
+#include "AtomicFile.h"
+#include "FileBytes.h"
+#include "SnapshotIO.h"
+#include "SnapshotRunState.h"
+#include "Utf8Path.h"
 
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <thread>
@@ -370,6 +376,68 @@ int main()
         assert(snap(*emu)->emulatedCycles == ahead->emulatedCycles && "and nothing moved");
         (void)used;
         std::printf("[8] host-card barrier: idle microSD steps back, a used one refuses\n");
+    }
+
+    // ---- 9: a snapshot taken stopped comes back stopped ------------------------------
+    // Stopped on a breakpoint, saved, reloaded: the machine came back RUNNING —
+    // the file held the machine and not whether it was going (SnapshotRunState.h).
+    {
+        namespace fs = std::filesystem;
+        const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+        const fs::path dir = fs::temp_directory_path() / pom1::fsPath("pom1_runstate_" + std::to_string(nonce));
+        fs::create_directories(dir);
+        const auto file = [&dir](const char* name) { return pom1::utf8(dir / pom1::fsPath(name)); };
+        const auto running = [](EmulationController& emu) { return snap(emu)->cpuRunning; };
+        const auto program = [](EmulationController& emu, uint8_t seed) {
+            emu.writeMemoryBatch({{uint16_t{0x0280}, uint8_t{0xE6}}, {uint16_t{0x0281}, uint8_t{0x10}},
+                                  {uint16_t{0x0282}, uint8_t{0x4C}}, {uint16_t{0x0283}, uint8_t{0x80}},
+                                  {uint16_t{0x0284}, uint8_t{0x02}}, {uint16_t{0x0012}, seed}});
+            emu.jumpTo(0x0280);
+        };
+        const auto readAll = [](const std::string& path) {
+            std::vector<uint8_t> bytes;
+            std::string error;
+            const bool ok = pom1::readFileBounded(path, pom1::kMaxSnapshotBytes, "snapshot", bytes, error);
+            assert(ok);
+            return bytes;
+        };
+        std::string err;
+        std::vector<uint8_t> blob = {1, 2, 3};
+        assert(!pom1::readRunState(blob));
+        pom1::appendRunState(blob, false);
+        assert(blob.size() == 3 + pom1::kRunStateBytes && pom1::readRunState(blob) == false);
+        blob.resize(3);
+        pom1::appendRunState(blob, true);
+        assert(pom1::readRunState(blob) == true);
+        blob.back() = 0; blob[blob.size() - 2] = 9;          // a length that is not 1
+        assert(!pom1::readRunState(blob));
+
+        auto stopped = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Live);
+        program(*stopped, 1);
+        stopped->stopCpu();
+        assert(stopped->saveSnapshot(file("stopped.snap"), err));
+        auto going = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Live);
+        program(*going, 2);
+        assert(running(*going));
+        assert(going->saveSnapshot(file("going.snap"), err));
+
+        assert(going->loadSnapshot(file("stopped.snap"), err));
+        assert(!running(*going) && "taken stopped, comes back stopped");
+        assert(stopped->loadSnapshot(file("going.snap"), err));
+        assert(running(*stopped) && "taken running, comes back running");
+
+        // A file without the section — every snapshot written before it — loads
+        // and leaves the run state alone.
+        std::vector<uint8_t> old = readAll(file("going.snap"));
+        old.resize(old.size() - pom1::kRunStateBytes);
+        assert(pom1::writeFileAtomic(file("old.snap"), old.data(), old.size(), err));
+        stopped->stopCpu();
+        assert(stopped->loadSnapshot(file("old.snap"), err) && !running(*stopped));
+        assert(going->loadSnapshot(file("going.snap"), err) && running(*going));
+        assert(going->loadSnapshot(file("old.snap"), err) && running(*going));
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        std::printf("[9] run state: stopped stays stopped, running stays running, old files unchanged\n");
     }
 
     std::printf("debugger_steps_smoke: OK\n");

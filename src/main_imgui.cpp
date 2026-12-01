@@ -595,7 +595,8 @@ static void saveLearnedAudioPeriod(uint32_t frames)
 
 /// --ui-event: feed the scheduled synthetic inputs of the frame about to start
 /// into ImGui's queue. No OS event, no cursor, no focus needed.
-[[maybe_unused]] static void injectUiEvents(const std::vector<pom1::CliUiEvent>& events)
+[[maybe_unused]] static void injectUiEvents(const std::vector<pom1::CliUiEvent>& events,
+                                            MainWindow_ImGui& window)
 {
     if (events.empty()) return;
     using K = pom1::CliUiEvent::Kind;
@@ -614,6 +615,9 @@ static void saveLearnedAudioPeriod(uint32_t frames)
             if (e.kind == K::Wheel) io.AddMouseWheelEvent(0.0f, e.wheel);
             if (e.kind == K::Text) io.AddInputCharactersUTF8(e.text.c_str());
             if (e.kind == K::Enter) io.AddKeyEvent(ImGuiKey_Enter, true);
+            // A host key goes where GLFW would send it: POM1's own key handler.
+            if (e.kind == K::Key)
+                window.handleGlfwKey(static_cast<int>(e.x), 0, GLFW_PRESS, static_cast<int>(e.y));
         } else if (e.frame + 2 == frame) {
             if (button) io.AddMouseButtonEvent(which, false);
             if (e.kind == K::Enter) io.AddKeyEvent(ImGuiKey_Enter, false);
@@ -1968,7 +1972,7 @@ int main(int argc, char* argv[])
         mainWindow.beforeFrame();   // the layout half of a preset switch lands between frames
         pom1::renderer()->beginFrame();
         ImGui_ImplGlfw_NewFrame();
-        injectUiEvents(plan.uiEvents);   // --ui-event: after the backend's own, so they win this frame
+        injectUiEvents(plan.uiEvents, mainWindow);   // --ui-event: after the backend's own, so they win this frame
         ImGui::NewFrame();
 
         // Render application

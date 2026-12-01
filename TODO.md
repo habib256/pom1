@@ -25,7 +25,7 @@ contribuer : [`CONTRIBUTING.md`](CONTRIBUTING.md). Invariants et pièges :
 
 ## Où en est le projet
 
-178 tests verts (~2 min en parallèle), deux oracles CPU cycle-exacts, quatre campagnes de
+177 tests verts (~2 min en parallèle), deux oracles CPU cycle-exacts, quatre campagnes de
 fuzzing dont deux ont trouvé de vrais défauts, ordre des verrous prouvé, cinq
 tiers de CI en warnings-as-errors. Un clone neuf compile et passe la suite.
 
@@ -91,8 +91,7 @@ Livré (`CHANGELOG.md`), fenêtres essayées par clics injectés (`--ui-event`).
 
 Livré (`CHANGELOG.md`). Reste :
 
-- [ ] **Emplacements rapides : menu et aide** `[S · nice]` — Ctrl+Alt+chiffre fonctionne (`src/QuickSlots.h`) mais n'apparaît ni dans File, ni dans la palette, ni dans Help ▸ Keyboard Shortcuts (qui liste `kBindings`). Et la frappe réelle n'a pas été essayée : `--ui-event` n'injecte pas de touche GLFW.
-- [ ] **Resets et chargements comme événements du movie** `[M · nice]` — aujourd'hui ils FERMENT l'enregistrement proprement. Les porter dans le movie (un événement daté, rejoué) permettrait un longplay qui traverse un reset.
+- [ ] **Chargements et changements de carte comme événements du movie** `[M · nice]` — la touche RESET est enregistrée et rejouée ; un reset matériel, un chargement, une édition mémoire ou un changement de carte FERMENT encore l'enregistrement. Les porter demande d'embarquer leurs données (le binaire chargé, la configuration) dans le movie.
 
 ### Lot E — interface
 

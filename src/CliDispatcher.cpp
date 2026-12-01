@@ -462,7 +462,7 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& cleanExitOut)
         }
         if (arg == "--ui-event") {
             if (!needArg(i, "--ui-event")) return std::nullopt;
-            // F:click:x:y | F:rclick:x:y | F:wheel:x:y:lines | F:text:STRING | F:enter
+            // F:click:x:y | F:rclick:x:y | F:wheel:x:y:lines | F:text:STRING | F:enter | F:key:K:MODS
             const std::string spec = argv[++i];
             std::vector<std::string> f;
             for (std::size_t at = 0; f.size() < 4;) {
@@ -476,12 +476,13 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& cleanExitOut)
             CliUiEvent e;
             using K = CliUiEvent::Kind;
             const std::string kind = f.size() > 1 ? f[1] : "";
-            const bool pointer = kind == "click" || kind == "rclick" || kind == "wheel";
+            const bool pointer = kind == "click" || kind == "rclick" || kind == "wheel" || kind == "key";
             if (kind == "click") e.kind = K::Click;
             else if (kind == "rclick") e.kind = K::RightClick;
             else if (kind == "wheel") e.kind = K::Wheel;
             else if (kind == "text") e.kind = K::Text;
             else if (kind == "enter") e.kind = K::Enter;
+            else if (kind == "key") e.kind = K::Key;
             else {
                 pom1::log().error("CLI", "--ui-event: unknown kind in '" + spec + "'");
                 return std::nullopt;

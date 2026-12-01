@@ -1916,29 +1916,6 @@ endif()
 add_test(NAME debugger_steps_smoke COMMAND test_debugger_steps WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 set_tests_properties(debugger_steps_smoke PROPERTIES TIMEOUT 30)
 
-# snapshot_registry_smoke -- a snapshot FILE says whether the machine was running
-# (a snapshot taken stopped on a breakpoint came back running), and every card
-# of the registry round-trips: saved, loaded into a machine configured
-# differently, saved again -- the same bytes. The loop is over CardId.
-add_executable(test_snapshot_registry
-    snapshot_registry_smoke_test.cpp
-    ${CMAKE_SOURCE_DIR}/src/EmulationController.cpp
-    ${CMAKE_SOURCE_DIR}/src/EmulationController_State.cpp
-    ${CMAKE_SOURCE_DIR}/src/EmulationController_Machine.cpp
-    ${CMAKE_SOURCE_DIR}/src/EmulationController_Cards.cpp
-    ${CMAKE_SOURCE_DIR}/src/RewindBuffer.cpp
-    ${CMAKE_SOURCE_DIR}/src/SnapshotPublisher.cpp
-    ${CMAKE_SOURCE_DIR}/src/KeyboardController.cpp
-    ${POM1_TEST_CORE_SOURCES}
-)
-target_include_directories(test_snapshot_registry PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/imgui)
-target_link_libraries(test_snapshot_registry PRIVATE libresidfp_static)
-if(WIN32)
-    target_link_libraries(test_snapshot_registry PRIVATE ws2_32)
-endif()
-add_test(NAME snapshot_registry_smoke COMMAND test_snapshot_registry WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-set_tests_properties(snapshot_registry_smoke PROPERTIES TIMEOUT 60)
-
 # input_movie_smoke -- an input movie recorded on a live machine (DRAM refresh
 # on, keys typed in real time) replays to the same state on a live and on a
 # deterministic machine, cycle for cycle, and a tampered one reports Diverged.

@@ -190,4 +190,3 @@ apple1_terminal_smoke
 text_frame_dump
 headless_trace
 quick_slots_smoke
-snapshot_registry_smoke

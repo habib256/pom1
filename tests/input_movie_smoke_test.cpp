@@ -171,7 +171,7 @@ int main(int argc, char** argv)
         // with the version put back and the empty checkpoint count taken out.
         std::vector<uint8_t> v1 = b;
         v1[8] = 1;
-        v1.erase(v1.end() - 16 - 4, v1.end() - 16);
+        v1.erase(v1.end() - 16 - 8, v1.end() - 16);          // the checkpoint and reset counts
         v1.erase(v1.begin() + 12, v1.begin() + 20);          // and the clock field
         mv::Movie old;
         assert(mv::parse(v1.data(), v1.size(), old, e) && old.keys == m.keys && old.checkpoints.empty());
@@ -536,6 +536,46 @@ int main(int argc, char** argv)
             std::printf("[6d] %-11s -> closed at cycle %llu, replay verdict %u\n", change.name,
                         static_cast<unsigned long long>(m.endCycle), r->movieVerdict);
             assert(r->movieVerdict == 1 && "the kept part is a faithful movie");
+        }
+
+        // The RESET key is not such a change: it is INPUT. The recording goes
+        // through it, and the replay presses it on the same cycle.
+        {
+            auto recOwned = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+            EmulationController& rec = *recOwned;
+            startProgram(rec);
+            std::string err;
+            assert(rec.startInputMovieRecording(err));
+            rec.runCyclesSync(30000);
+            rec.queueKey('A');
+            rec.deliverQueuedKeys();
+            rec.runCyclesSync(20000);
+            rec.softReset();                              // the red key, mid-run
+            assert(status(rec)->movieState == 1 && !status(rec)->movieCutPending && "still recording");
+            rec.runCyclesSync(25000);
+            rec.queueKey('B');
+            rec.deliverQueuedKeys();
+            rec.runCyclesSync(25000);
+            std::vector<uint8_t> bytes;
+            assert(rec.stopInputMovie(&bytes));
+            mv::Movie m;
+            assert(mv::parse(bytes.data(), bytes.size(), m, err));
+            assert(m.resets.size() == 1 && m.keys.size() == 2);
+
+            const auto verdict = [&status](const std::vector<uint8_t>& movie, uint64_t cycles) {
+                auto emu = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+                std::string e;
+                assert(emu->playInputMovie(movie, e));
+                emu->runCyclesSync(cycles);
+                return status(*emu)->movieVerdict;
+            };
+            assert(verdict(bytes, m.endCycle + 5000) == 1 && "the replay pressed RESET on its cycle");
+            mv::Movie without = m;
+            without.resets.clear();
+            assert(verdict(mv::serialize(without), m.endCycle + 5000) == 2 &&
+                   "the same movie with the reset taken out does NOT reach the same machine");
+            std::printf("[6d] RESET key  -> recorded at cycle %llu, replayed; without it the replay diverges\n",
+                        static_cast<unsigned long long>(m.resets[0].cycle));
         }
 
         // A REPLAY hit by the same thing stops without a verdict: interrupted, not wrong.

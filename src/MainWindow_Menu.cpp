@@ -101,6 +101,25 @@ void MainWindow_ImGui::renderMenuBar()
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Save current POM1 state to snapshots/ as a versioned .snap file.\n"
                                   "Same format as the --snapshot-save CLI flag.");
+            if (ImGui::BeginMenu("Quick Slots")) {            // QuickSlots.h; also Ctrl+Alt+digit
+                using A = pom1::QuickSlot::Action;
+                for (int n = 1; n <= 9; ++n) {
+                    char label[24], chord[24];
+                    std::snprintf(label, sizeof label, "Save slot %d", n);
+                    std::snprintf(chord, sizeof chord, "Ctrl+Alt+Shift+%d", n);
+                    if (ImGui::MenuItem(label, chord)) runQuickSlot({A::Save, n});
+                }
+                ImGui::Separator();
+                for (int n = 1; n <= 9; ++n) {
+                    char label[24], chord[24];
+                    std::snprintf(label, sizeof label, "Load slot %d", n);
+                    std::snprintf(chord, sizeof chord, "Ctrl+Alt+%d", n);
+                    if (ImGui::MenuItem(label, chord)) runQuickSlot({A::Load, n});
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Undo last quick load", "Ctrl+Alt+0")) runQuickSlot({A::UndoLoad, 0});
+                ImGui::EndMenu();
+            }
             if (ImGui::MenuItem(uiSnapshot.movieState == 1 ? "Stop Recording Input Movie"
                                 : uiSnapshot.movieState == 2 ? "Take Over Replay (Record From Here)"
                                                               : "Record Input Movie",

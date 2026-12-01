@@ -17,8 +17,12 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
   annoncée entre deux empreintes (« between cycle 1002422 and cycle 2004345 »),
   plus seulement à la toute fin d'un longplay. Les fichiers v1 se lisent
   toujours.
-- **Un movie se ferme proprement quand la machine change sous lui.** Un reset,
-  un chargement de programme ou de snapshot, une édition mémoire, un changement
+- **La touche RESET est dans le movie.** C'est une entrée comme une autre :
+  l'enregistrement note le cycle et le vecteur, le rejeu la presse au même
+  cycle. Un longplay peut traverser un reset. Le reset MATÉRIEL (remise sous
+  tension, qui resème la RAM) n'est pas une entrée et ferme toujours le movie.
+- **Un movie se ferme proprement quand la machine change sous lui.** Un reset
+  matériel, un chargement de programme ou de snapshot, une édition mémoire, un changement
   de carte, un saut : rien de cela n'est dans un movie, et le rejeu finissait
   « DIVERGED » sans dire pourquoi. L'enregistrement est maintenant clos à
   l'instant d'avant, gardé, rejouable, et la raison est affichée. Un rejeu
@@ -35,25 +39,26 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 - **Chaque carte du registre fait l'aller-retour snapshot** : sauvée, rechargée
   dans une machine configurée autrement, sauvée de nouveau — mêmes octets, pour
   les 16 cartes. La boucle est sur `CardId` : une carte ajoutée est couverte le
-  jour même. `snapshot_registry_smoke`.
+  jour même. `rewind_seek_cost_smoke` §5.
 - **Emplacements de sauvegarde rapide** (`src/QuickSlots.h`) : Ctrl+Alt+Maj+1…9
   sauve, Ctrl+Alt+1…9 charge, Ctrl+Alt+0 annule le dernier chargement (et le
   refait). Fichiers ordinaires dans `quicksaves/`. Aucune de ces combinaisons
-  n'atteint l'Apple-1, vérifié contre la vraie table de touches.
+  n'atteint l'Apple-1, vérifié contre la vraie table de touches. Aussi dans
+  File ▸ Quick Slots et dans Help ▸ Keyboard Shortcuts.
 - **Le contrôleur maigrit encore** : l'orchestration des movies sort dans
   `src/MovieCoordinator.h`, et le corps de la console de débogage (registres,
   instruction, pile, journal) rejoint les panneaux du débogueur.
-  `controller_lines` 3358 → 3261, `mainwindow_lines` 17371 → 17243.
+  `controller_lines` 3358 → 3261, `mainwindow_lines` 17371 → 17265.
 
-Tests : `input_movie_smoke` §1, §6b à §6e, `snapshot_registry_smoke`,
-`quick_slots_smoke`, `a1io_rtc_smoke`.
+Tests : `input_movie_smoke` §1, §6b à §6e, `rewind_seek_cost_smoke` §5,
+`debugger_steps_smoke` §9, `quick_slots_smoke`, `a1io_rtc_smoke`.
 
-**Non essayé** : les emplacements rapides passent par le clavier GLFW, que le
-canal `--ui-event` n'injecte pas ; leur logique est testée, la frappe réelle ne
-l'est pas. Ils ne figurent pas encore dans le menu ni dans l'aide des raccourcis.
+**Essayé par injection** : `--ui-event F:key:K:MODS` fait passer une touche par
+le gestionnaire de touches de POM1. Ctrl+Alt+Maj+1, Ctrl+Alt+1 puis Ctrl+Alt+0
+ont écrit `slot1.snap`, `undo-last-load.snap` et consommé le fichier d'échange.
+La barre d'état n'a pas pu être lue : la fenêtre, lancée en arrière-plan, était
+entièrement recouverte et macOS n'en présentait plus les trames.
 
-**Cliquet à trancher** : `snapshot_registry_smoke` est un test de plus qui
-inclut `EmulationController.h` — fan-out 24 → 25.
 
 ### Les sept limites du lot C, reprises une à une
 

@@ -187,7 +187,7 @@ void EmulationController::softReset()
 {
     stopCpu();
     std::lock_guard<PriorityMutex> lock(stateMutex);
-    movieMachineChanged("a reset");
+    movies_->resetPressed(preferredSoftResetVector);
     memory->configureResetVectors(preferredSoftResetVector);
     cpu->softReset();
     cpu->start();
@@ -211,7 +211,7 @@ void EmulationController::warmResetToMonitor()
     // re-running the loaded program until the next program load re-armed it.
     stopCpu();
     std::lock_guard<PriorityMutex> lock(stateMutex);
-    movieMachineChanged("a reset");
+    movies_->resetPressed(kDefaultResetVector);
     memory->configureResetVectors(kDefaultResetVector);
     cpu->softReset();
     cpu->start();

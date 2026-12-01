@@ -25,6 +25,12 @@
 // so a divergence is reported between two checkpoints a second apart, not after
 // a twenty-minute longplay.
 //
+// RESETS (v2). The red RESET key is input too: pressed on a cycle, it sends the
+// 6502 through a vector, and nothing else changes. A recording notes it (cycle
+// and vector) and a replay presses it on the same cycle, so a longplay can go
+// through a reset. A HARD reset — a power cycle, which reseeds RAM — is not
+// input and still closes the recording (MovieCoordinator.h).
+//
 // File layout, little-endian:
 //     "POM1MOV1"            magic
 //     u32 version           1 or 2 (kVersion is what is written)
@@ -33,6 +39,7 @@
 //     u32 n, n bytes        the start snapshot (a POM1SNAP blob)
 //     u32 k, k x {u64 cycle, u8 key}   non-decreasing cycles, all <= end
 //     u32 c, c x {u64 cycle, u64 hash} v2 only: increasing cycles, all <= end
+//     u32 r, r x {u64 cycle, u16 vector} v2 only: the RESET key, see below
 //     u64 end cycle
 //     u64 end-state hash    stateHash() at the end cycle
 
@@ -68,8 +75,15 @@ struct Checkpoint {
     bool operator==(const Checkpoint& o) const { return cycle == o.cycle && hash == o.hash; }
 };
 
+struct ResetEvent {
+    uint64_t cycle = 0;    // emulated cycles since the start snapshot
+    uint16_t vector = 0;   // where RES pointed when the key was pressed
+    bool operator==(const ResetEvent& o) const { return cycle == o.cycle && vector == o.vector; }
+};
+
 struct Movie {
     std::vector<uint8_t> snapshot;
+    std::vector<ResetEvent> resets;
     std::vector<KeyEvent> keys;
     std::vector<Checkpoint> checkpoints;
     /// What the RTC read when the movie started, or 0 when the machine has
@@ -128,6 +142,12 @@ inline std::vector<uint8_t> serialize(const Movie& m)
         detail::put64(o, c.cycle);
         detail::put64(o, c.hash);
     }
+    detail::put32(o, static_cast<uint32_t>(m.resets.size()));
+    for (const ResetEvent& r : m.resets) {
+        detail::put64(o, r.cycle);
+        o.push_back(static_cast<uint8_t>(r.vector));
+        o.push_back(static_cast<uint8_t>(r.vector >> 8));
+    }
     detail::put64(o, m.endCycle);
     detail::put64(o, m.endHash);
     return o;
@@ -183,10 +203,24 @@ inline bool parse(const uint8_t* data, std::size_t size, Movie& out, std::string
                 return fail("checkpoints out of order");
             m.checkpoints.push_back(c);
         }
+        if (size - at < 4) return fail("truncated before the reset count");
+        const uint64_t resets = get(data + at, 4); at += 4;
+        if (resets > (size - at) / 10) return fail("reset count larger than the file");
+        for (uint64_t i = 0; i < resets; ++i) {
+            ResetEvent r;
+            r.cycle = get(data + at, 8);
+            r.vector = static_cast<uint16_t>(get(data + at + 8, 2));
+            at += 10;
+            if (!m.resets.empty() && r.cycle < m.resets.back().cycle)
+                return fail("reset cycles go backwards");
+            m.resets.push_back(r);
+        }
     }
     if (size - at != 16) return fail("unexpected length after the keys");
     m.endCycle = get(data + at, 8);
     m.endHash = get(data + at + 8, 8);
+    if (!m.resets.empty() && m.resets.back().cycle > m.endCycle)
+        return fail("a reset is dated after the end");
     if (!m.checkpoints.empty() && m.checkpoints.back().cycle > m.endCycle)
         return fail("a checkpoint is dated after the end");
     if (!m.keys.empty() && m.keys.back().cycle > m.endCycle)
@@ -297,6 +331,25 @@ public:
         return true;
     }
 
+    /// The RESET key pressed at `now`, sending the CPU through `vector`.
+    void recordReset(Clock now, uint16_t vector)
+    {
+        if (state_ != State::Recording) return;
+        const uint64_t at = now.cycles - base_.cycles;
+        dropResetsFrom(at + 1);                     // a new press ends a rewound-past future
+        movie_.resets.push_back({at, vector});
+    }
+
+    /// Playing: press RESET for every reset whose cycle has come.
+    template <typename Press>
+    void resetsDue(Clock now, Press&& press)
+    {
+        if (state_ != State::Playing) return;
+        const uint64_t at = now.cycles - base_.cycles;
+        while (nextReset_ < movie_.resets.size() && movie_.resets[nextReset_].cycle <= at)
+            press(movie_.resets[nextReset_++].vector);
+    }
+
     /// A key handed to the machine at `now` (the clock BEFORE counting it).
     void recordKey(Clock now, uint8_t key)
     {
@@ -311,6 +364,7 @@ public:
         movie_.keys.resize(live_);
         movie_.endCycle = now.cycles - base_.cycles;
         dropCheckpointsFrom(movie_.endCycle + 1);
+        dropResetsFrom(movie_.endCycle + 1);
         movie_.endHash = endHash;
         state_ = State::Idle;
         return std::move(movie_);
@@ -323,6 +377,7 @@ public:
         next_ = 0;
         live_ = 0;
         nextCheckpoint_ = 0;
+        nextReset_ = 0;
         lastGood_ = divergedAt_ = 0;
         verdict_ = Verdict::None;
         state_ = State::Playing;
@@ -335,6 +390,7 @@ public:
         if (state_ != State::Playing) return false;
         movie_.keys.resize(next_);
         movie_.checkpoints.resize(nextCheckpoint_);      // those the replay has passed
+        movie_.resets.resize(nextReset_);
         nextCheckpointAt_ = (movie_.checkpoints.empty() ? 0 : movie_.checkpoints.back().cycle)
                             + kCheckpointCycles;
         live_ = next_;
@@ -359,7 +415,11 @@ public:
                 return Rewind::Restarted;
             }
             live_ = static_cast<std::size_t>(k);
-            // What was hashed after this point belongs to a future being left.
+            // What was hashed after this point belongs to a future being left —
+            // and so does a RESET pressed from here on (a frame is always
+            // captured after at least one instruction, so a reset dated at the
+            // frame's own cycle came after it).
+            dropResetsFrom(at.cycles - base_.cycles);
             dropCheckpointsFrom(at.cycles - base_.cycles + 1);
             nextCheckpointAt_ = at.cycles - base_.cycles + kCheckpointCycles;
             return Rewind::Followed;
@@ -369,6 +429,10 @@ public:
                 return Rewind::Stopped;
             }
             next_ = static_cast<std::size_t>(k);
+            nextReset_ = 0;
+            while (nextReset_ < movie_.resets.size() &&
+                   movie_.resets[nextReset_].cycle < at.cycles - base_.cycles)
+                ++nextReset_;
             nextCheckpoint_ = 0;
             while (nextCheckpoint_ < movie_.checkpoints.size() &&
                    movie_.checkpoints[nextCheckpoint_].cycle <= at.cycles - base_.cycles)
@@ -397,12 +461,15 @@ public:
         if (nextCheckpoint_ < movie_.checkpoints.size() &&
             movie_.checkpoints[nextCheckpoint_].cycle < stop)
             stop = movie_.checkpoints[nextCheckpoint_].cycle;
+        if (nextReset_ < movie_.resets.size() && movie_.resets[nextReset_].cycle < stop)
+            stop = movie_.resets[nextReset_].cycle;
         return stop > at ? stop - at : 0;
     }
 
     bool reachedEnd(Clock now) const
     {
         return state_ == State::Playing && next_ == movie_.keys.size()
+            && nextReset_ == movie_.resets.size()
             && now.cycles - base_.cycles >= movie_.endCycle;
     }
 
@@ -432,6 +499,11 @@ private:
     std::size_t nextCheckpoint_ = 0;                  // playing: the next one to compare
     uint64_t lastGood_ = 0, divergedAt_ = 0;
 
+    std::size_t nextReset_ = 0;                       // playing: the next RESET to press
+    void dropResetsFrom(uint64_t cycle)
+    {
+        while (!movie_.resets.empty() && movie_.resets.back().cycle >= cycle) movie_.resets.pop_back();
+    }
     void dropCheckpointsFrom(uint64_t cycle)
     {
         while (!movie_.checkpoints.empty() && movie_.checkpoints.back().cycle >= cycle)

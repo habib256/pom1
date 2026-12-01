@@ -87,6 +87,15 @@ public:
         publishStatus();
     }
 
+    /// The RESET key is about to be pressed, through `vector` (stateMutex held,
+    /// BEFORE it acts). A recording notes it: RESET is input, and the movie goes
+    /// through it. Anything else is hit by it like by any other change.
+    void resetPressed(uint16_t vector)
+    {
+        if (recording()) session_.recordReset(e_.movieClock(), vector);
+        else machineChanged("a reset");
+    }
+
     /// REQUIRES stateMutex. A rewind frame was just restored: the movie follows.
     void followRewind(const std::vector<uint8_t>& frame)
     {
@@ -231,6 +240,10 @@ private:
             publishStatus();
             return false;
         }
+        session_.resetsDue(e_.movieClock(), [this](uint16_t vector) {
+            e_.memory->configureResetVectors(vector);     // what softReset() does, no more
+            e_.cpu->softReset();
+        });
         session_.deliverDue(e_.movieClock(), [this](uint8_t key) {
             e_.memory->setKeyPressed(static_cast<char>(key));
             ++e_.keysDelivered_;

@@ -1199,6 +1199,9 @@ void MainWindow_ImGui::renderShortcutsHelpWindow()
                              "XOFF / XON. POM1 keeps NO Ctrl+letter shortcut of "
                              "its own so none of the 26 is shadowed - Load / Save "
                              "Memory, Paste Code and Quit live in the File menu.");
+            row("Ctrl+Alt+1..9", "Quick load: restore slot 1-9 (quicksaves/). Also File > Quick Slots.");
+            row("Ctrl+Alt+Shift+1..9", "Quick save: save the machine to slot 1-9");
+            row("Ctrl+Alt+0", "Undo the last quick load (again: redo it)");
             row("Enter",    "On the startup profile chooser: boot the default profile");
             ImGui::EndTable();
         }
