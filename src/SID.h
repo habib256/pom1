@@ -102,6 +102,15 @@ public:
     void fillAudioBuffer(float* output, int frameCount) override;
     void copyRealtimeDiagnostics(RealtimeDiagnostics& out) const;
 
+    /// Samples waiting in the ring. Lock-free; a snapshot, exact only when one
+    /// side is idle.
+    size_t queuedSamples() const
+    {
+        const size_t head = ringHead.load(std::memory_order_acquire);
+        const size_t tail = ringTail.load(std::memory_order_acquire);
+        return head >= tail ? head - tail : kRingCapacity - tail + head;
+    }
+
     /// Hot-swap chip model. Internally rebuilds libresidfp's filter chain
     /// (the 6581 and 8580 use entirely different filter models).
     void      setChipModel(ChipModel m);
@@ -167,6 +176,11 @@ private:
     std::atomic<ChipModel> currentModel { ChipModel::MOS6581 };
     int outputRate = kSampleRate;
     double hostPacing_ = 1.0;   // see setHostPacing(); guarded by chipMutex
+    // SidRingLead.h. Producer side (emulation thread, chipMutex held):
+    double leadCorrection_ = 1.0;   // STEER factor in force
+    double levelSmoothed_ = 0.0;    // ring level, low-passed over ~0.25 s
+    // Consumer side (audio thread only):
+    bool consumerPrimed_ = false;   // PRIME
 
     /// Shadow of the last value written to each register. libresidfp does
     /// not expose its internal register file (intentional — see header

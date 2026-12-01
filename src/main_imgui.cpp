@@ -9,6 +9,7 @@
 #include <GLFW/glfw3.h>
 #include "POM1Build.h"
 #include "Utf8Path.h"
+#include "AtomicFile.h"
 #include "Utf8Args.h"
 #include "PomVersion.h"   // POM1_VERSION_STRING (generated from VERSION)
 #include "imgui.h"
@@ -821,6 +822,43 @@ static void saveTapeOnExit(EmulationController& emu, const pom1::CliPlan& plan)
                                   plan.saveTapePath + "': " + err);
 }
 
+// ── The audio buffer ladder's memory: ini/audio.settings ────────────────────
+// One key, written by whoever owns the AudioDevice (GUI and headless alike), so
+// a Pi that climbed to 2048 frames yesterday does not crackle through the climb
+// again today. Its own file rather than ini/ui.settings: that one belongs to
+// the window, and a headless run has none.
+static int loadLearnedAudioPeriod()
+{
+    std::vector<uint8_t> bytes;
+    std::string error;
+    if (!pom1::readFileBounded("ini/audio.settings", 4096, "audio settings", bytes, error)) return 0;
+    const std::string text(bytes.begin(), bytes.end());
+    const std::string key = "buffer_frames=";
+    const std::size_t at = text.find(key);
+    return at == std::string::npos ? 0 : std::atoi(text.c_str() + at + key.size());
+}
+
+static void saveLearnedAudioPeriod(uint32_t frames)
+{
+    std::error_code ec;
+    std::filesystem::create_directories("ini", ec);
+    const std::string text = "buffer_frames=" + std::to_string(frames) + "\n";
+    std::string error;
+    if (!pom1::writeFileAtomic(std::string("ini/audio.settings"), text.data(), text.size(), error))
+        pom1::log().warn("Audio", error);
+}
+
+/// maintain() plus the ladder's persistence, for both loops that own a device.
+static void maintainAudio(AudioDevice& device, uint32_t& savedPeriod)
+{
+    device.maintain(std::chrono::duration<double>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+    if (device.learnedPeriodFrames() != savedPeriod) {
+        savedPeriod = device.learnedPeriodFrames();
+        saveLearnedAudioPeriod(savedPeriod);
+    }
+}
+
 static int runHeadless(pom1::CliPlan& plan)
 {
     pom1::log().info("POM1", "headless mode — no window (Ctrl-C / SIGTERM to exit)");
@@ -832,6 +870,7 @@ static int runHeadless(pom1::CliPlan& plan)
     // destructor, but the declaration order says the same thing statically).
     AudioDevice audio(/*initializeHardware=*/true,
                       plan.audioLatencyMs ? *plan.audioLatencyMs : 0);
+    audio.restoreLearnedPeriod(loadLearnedAudioPeriod());
 
     // A run bounded in CYCLES is a measurement, and a measurement must not
     // depend on the host. It used to: the emulation thread started the CPU at
@@ -1118,8 +1157,10 @@ static int runHeadless(pom1::CliPlan& plan)
 
     std::signal(SIGINT,  pom1_headless_signal_handler);
     std::signal(SIGTERM, pom1_headless_signal_handler);
+    uint32_t savedAudioPeriod = audio.learnedPeriodFrames();
     while (!g_headlessStop.load()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        maintainAudio(audio, savedAudioPeriod);
     }
     saveTapeOnExit(emu, plan);
     pom1::log().info("POM1", "headless shutdown");
@@ -1528,6 +1569,8 @@ int main(int argc, char* argv[])
     // unregisters them, so this is belt and braces).
     AudioDevice audioDevice(/*initializeHardware=*/true,
                             plan.audioLatencyMs ? *plan.audioLatencyMs : 0);
+    audioDevice.restoreLearnedPeriod(loadLearnedAudioPeriod());
+    uint32_t savedAudioPeriod = audioDevice.learnedPeriodFrames();
     MainWindow_ImGui mainWindow(&audioDevice);
     // Before anything renders: the first render() frame loads ini/ui.settings
     // and applies the theme, which bakes zoom × DPI into the style.
@@ -1743,6 +1786,7 @@ int main(int argc, char* argv[])
     while (!glfwWindowShouldClose(window))
     {
         glfwPollEvents();
+        maintainAudio(audioDevice, savedAudioPeriod);   // buffer ladder, lost output, silent drain
 
         // Adaptive-UI throttle (P2-D, doc/PERF_VIEILLES_MACHINES_FR.md §9):
         // the EMULATION runs untouched on its own thread; only the ImGui

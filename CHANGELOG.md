@@ -54,6 +54,78 @@ contient que des corrections courtes.
 - `CLAUDE.md` et `doc/TESTING.md` annonçaient `controller_public_methods` à 203 ;
   la baseline est à 206 depuis les movies (1.9.8).
 
+### Repris de POM2 — lot B, suite : la sortie audio qui disparaît, l'échelle de tampon, l'avance du SID
+
+Les trois manques laissés par le lot B.
+
+- **Une sortie audio qui disparaît ne gèle plus la machine**, et elle revient
+  seule. `AudioDevice` ouvrait son périphérique une fois, dans son
+  constructeur. Débrancher le casque laissait POM1 muet jusqu'au redémarrage —
+  et pire : les sources, à qui l'on avait dit que le son était disponible,
+  continuaient d'empiler ; plus personne ne tirant, la file en direct de la
+  cassette se remplissait et le frein d'avance audio retenait l'émulation à
+  0 Hz. `AudioDevice::maintain()`, appelé une fois par trame (GUI) ou par tic
+  (headless), fait trois choses : il rouvre la sortie quand elle s'est arrêtée
+  ou ne demande plus rien depuis deux secondes (`AudioDeviceWatch.h`, avec
+  recul entre les tentatives) ; tant qu'il n'y en a pas, il tire lui-même les
+  sources en temps réel et jette les échantillons ; et il tient l'échelle
+  ci-dessous. Une réouverture garde les sources enregistrées et la fréquence
+  pour laquelle elles ont été réglées.
+- **Échelle de tampon** (`AudioBufferPolicy.h`, `AudioBufferLadder.h`). Le
+  périphérique s'ouvrait partout avec 3 × 256 trames, et la seule issue était
+  `--audio-latency`, que la borne Pi règle à la main. Le périphérique mesure
+  maintenant ses propres sous-alimentations — un intervalle entre deux
+  rappels plus long que tout le tampon — et monte d'un barreau (256, 512,
+  1024, 2048) après trois en dix secondes, hors des trois premières secondes
+  qui suivent une ouverture. Le barreau atteint est gardé dans
+  `ini/audio.settings`. Linux ARM démarre à 1024. `--audio-latency` reste la
+  surcharge explicite : avec lui, l'échelle ne bouge pas.
+- **Avance cible de l'anneau du SID** (`src/SidRingLead.h`). Le TODO disait
+  « mesurer d'abord » : `sid_ring_lead` simule trente secondes d'écoute avec la
+  vraie puce, un périphérique dont le quartz diverge de 0,3 % et une émulation
+  parfois en retard. Avant : l'anneau flottait autour d'un rappel, donc chaque
+  retard de 10 ms était un trou ; un périphérique 0,3 % trop rapide donnait
+  3 967 échantillons de silence en 30 s, un trou dans presque chaque rappel ;
+  trop lent, l'anneau montait de 130 échantillons par seconde vers ses 370 ms.
+  Trois règles : rien n'est joué avant 60 ms d'avance, et l'anneau se réamorce
+  après s'être vidé (un retard long est UN silence, pas un bégaiement) ; le
+  débit de rendu est corrigé d'au plus 0,4 %, sept cents, vers la cible ; un
+  arriéré de plus de trois avances est ramené à une. Après : aucun silence une
+  fois amorcé, pour des retards jusqu'à 30 ms et dans les deux sens de dérive.
+- **Le son à x2, vérifié autrement qu'à l'oreille** : `host_pacing_law` compte
+  les périodes de la note dans ce que le périphérique tire — 435 Hz à x1,
+  871 Hz à x2, 218 Hz à x0,5. Une octave au-dessus, une octave en dessous.
+
+Tests : `audio_device_policy_smoke` (les trois politiques, pures),
+`audio_device_reopen_smoke` (`AudioDevice::maintain` de bout en bout sur le
+backend NULL de miniaudio, `POM1_AUDIO_BACKEND=null` : un fil de rappel sur
+minuterie, aucun son — réouverture, barreau appris, vidage silencieux à 99 %
+du temps réel, retour de la sortie), `sid_ring_lead`.
+
+**Un blocage vu une fois, et la règle qu'il a durcie.** Pendant la mise au
+point, une passe complète lancée juste après une reconstruction a vu
+`aci_cassette_roundtrip` et `sdcard_os_commands` — deux harnais qui pilotent le
+vrai binaire sur la vraie sortie audio — rester bloqués jusqu'au délai de
+ctest, quinze minutes chacun, sur une machine saturée. La première version du
+vidage silencieux n'agissait que sans périphérique, ou à l'instant où la
+surveillance le déclarait perdu, au bout de deux secondes : un périphérique
+ouvert qui ne demande plus rien laissait la machine retenue presque tout le
+temps. Le vidage part maintenant d'un quart de seconde sans rappel, et un
+drapeau atomique empêche le rappel et le vidage de tirer les sources en même
+temps (elles n'ont qu'un consommateur). **Le lien entre ce blocage et ce
+correctif est une hypothèse** : il ne s'est pas reproduit sur les deux passes
+suivantes dans les mêmes conditions, ce qui ne prouve pas qu'il était là.
+
+**Ce qui n'est pas prouvé.** Rien de ceci n'a tourné sur une vraie sortie qui
+disparaît : ni débranchement d'un casque sous CoreAudio, WASAPI, ALSA ou
+PipeWire, ni borne Pi. Les constantes de l'échelle, du délai de reprise et de
+l'avance sont des jugements, marqués `[F]` dans les en-têtes avec ce qui les
+trancherait. POM1 a seulement été lancé en headless quelques secondes sur la
+sortie de ce Mac : aucune ligne d'avertissement, aucun barreau appris à tort.
+Les trois en-têtes de politique viennent des brouillons d'une session
+précédente ; la « sortie reroutée » de POM2 n'est pas reprise — rouvrir à la
+fréquence du nouveau périphérique demanderait de re-régler les sources.
+
 ### Repris de POM2 — lot B : x2 accélère aussi le son, et x2 reste x2
 
 **Le défaut, mesuré.** Réglée sur x2, la machine tournait à x1 dès que
