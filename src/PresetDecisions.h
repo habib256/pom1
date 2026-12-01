@@ -223,6 +223,43 @@ inline bool coldResetOnApply(bool presetAppliedOnce, PresetId id)
     return presetAppliedOnce || !isFantasyPreset(id);
 }
 
+/// May a deferred "type 4000R" still be typed?
+///
+/// Running a CodeTank cartridge resets the machine and types `4000R` a few
+/// seconds later, once the Monitor is up. Those seconds are long enough to
+/// load a snapshot, another program, or pull the card — and the keys then
+/// landed in a machine that had never asked for them. The timer was disarmed
+/// from a hand-kept list of ~20 call sites, and the three snapshot paths were
+/// not on it. So the question is asked again at the moment of typing:
+/// `armedGeneration` is the program stamp read when the timer was armed
+/// (EmulationController::programGeneration), `currentGeneration` the stamp now.
+constexpr bool pendingWozRunStillHolds(uint64_t armedGeneration,
+                                       uint64_t currentGeneration,
+                                       bool codeTankPlugged)
+{
+    return codeTankPlugged && armedGeneration == currentGeneration;
+}
+
+/// The deferred run between frames: what the frame loop remembers, and its
+/// verdict each frame. `armedAt` is the UI's deadline (0 = none); the stamp is
+/// captured on the first frame that sees a NEW deadline, so the sites that arm
+/// it only have to set the time.
+struct PendingWozRun {
+    enum class Verdict { Idle, Wait, Drop, Fire };
+    double   seenAt = 0.0;
+    uint64_t generation = 0;
+
+    constexpr Verdict tick(double armedAt, double now, uint64_t currentGeneration,
+                           bool codeTankPlugged)
+    {
+        if (armedAt != seenAt) { seenAt = armedAt; generation = currentGeneration; }
+        if (armedAt <= 0.0) return Verdict::Idle;
+        if (!pendingWozRunStillHolds(generation, currentGeneration, codeTankPlugged))
+            return Verdict::Drop;
+        return now >= armedAt ? Verdict::Fire : Verdict::Wait;
+    }
+};
+
 } // namespace pom1::presets
 
 #endif // POM1_PRESET_DECISIONS_H

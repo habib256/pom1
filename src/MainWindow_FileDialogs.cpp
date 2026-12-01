@@ -8,7 +8,7 @@
 // Apple-1_TMS_CC65/, Graphic gt-6144/, NET/, a1io_rtc/, sdcard/).
 
 #include "FileBrowserDecisions.h"
-#include "Utf8Path.h"
+#include "AtomicFile.h"
 #include "Logger.h"
 #include "HexDumpFile.h"
 #include "MainWindow_ImGui.h"
@@ -299,10 +299,7 @@ void MainWindow_ImGui::processDroppedFiles()
         // which are the UI's own state, still need a word.
         if (!cardPlugged(pom1::CardId::Iec)) {
             setCardPlugged(pom1::CardId::Iec, true);
-            if (!cardPlugged(pom1::CardId::CodeTank)) {
-                showCodeTankLibrary = false;
-                codeTankPendingWozRunAt = 0.0;
-            }
+            if (!cardPlugged(pom1::CardId::CodeTank)) showCodeTankLibrary = false;
         }
         if (emulation->mountIECDisk(path)) {
             showIECCard = true;
@@ -357,10 +354,6 @@ std::vector<std::string> MainWindow_ImGui::evictStorageCards()
     }
     if (cardPlugged(pom1::CardId::CodeTank)) {
         showCodeTankLibrary = false;
-        // Disarm any pending cold-boot WOZ autorun, else it fires a 4000R
-        // against a bus where CodeTank ROM is no longer mapped, disturbing the
-        // just-loaded program. Every other CodeTank-disable site clears this.
-        codeTankPendingWozRunAt = 0.0;
         setCardPlugged(pom1::CardId::CodeTank, false);
         evicted.push_back("CodeTank");
     }
@@ -419,10 +412,8 @@ bool MainWindow_ImGui::performMemoryLoad(const std::string& path,
             // microSD evicts CodeTank ($6000-$7FFF Applesoft Lite overlap) on the
             // bus; the TMS9918 host stays. Only the panel is the UI's business.
             if (rule->card == pom1::CardId::MicroSD
-                && !cardPlugged(pom1::CardId::CodeTank)) {
+                && !cardPlugged(pom1::CardId::CodeTank))
                 showCodeTankLibrary = false;
-                codeTankPendingWozRunAt = 0.0;
-            }
         } else if (rule->resetWhenAlreadyPlugged) {
             // WHETHER a reload wants a reset is the table's call; WHAT a reset
             // is remains per-card, so a future rule setting the flag cannot
@@ -1233,12 +1224,13 @@ void MainWindow_ImGui::toggleInputMovieRecording()
     std::vector<uint8_t> bytes;
     if (!emulation->stopInputMovie(&bytes)) return;
     const std::string dir = resolveSnapshotsDir("movies");
-    const std::string path = pom1::utf8((pom1::fsPath(dir.empty() ? "." : dir) /
+    // The name is stamped to the second: a second take in that second gets its
+    // own name, and the file is whole or absent (AtomicFile.h).
+    const std::string path = pom1::utf8(pom1::freshSiblingPath(pom1::fsPath(dir.empty() ? "." : dir) /
                               pom1::fsPath(defaultSnapshotFilename(pom1::movie::kExtension))));
-    std::ofstream out(pom1::fsPath(path), std::ios::binary);
-    out.write(reinterpret_cast<const char*>(bytes.data()),
-              static_cast<std::streamsize>(bytes.size()));
-    setStatusMessage(out ? "Input movie saved: " + path : "Error: cannot write " + path, 5.0f);
+    std::string error;
+    const bool saved = pom1::writeFileAtomic(path, bytes.data(), bytes.size(), error);
+    setStatusMessage(saved ? "Input movie saved: " + path : "Error: " + error, 5.0f);
 }
 
 bool MainWindow_ImGui::startInputMoviePlayback(const std::string& path, std::string& error)

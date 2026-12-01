@@ -314,6 +314,51 @@ int main()
                "first boot into the default profile wants no power-on noise");
     }
 
+    // pendingWozRunStillHolds: the deferred 4000R is typed only into the
+    // machine it was armed for. Checked folded AND at run time (a constexpr
+    // seam reads as uncovered otherwise).
+    {
+        using pom1::presets::pendingWozRunStillHolds;
+        static_assert(pendingWozRunStillHolds(7, 7, true), "");
+        static_assert(!pendingWozRunStillHolds(7, 8, true), "a load or a snapshot moved the stamp");
+        static_assert(!pendingWozRunStillHolds(7, 7, false), "the card was pulled");
+        volatile uint64_t armed = 7, now = 7;
+        volatile bool plugged = true;
+        assert(pendingWozRunStillHolds(armed, now, plugged));
+        now = 8;
+        assert(!pendingWozRunStillHolds(armed, now, plugged));
+        now = 7; plugged = false;
+        assert(!pendingWozRunStillHolds(armed, now, plugged));
+    }
+
+    // PendingWozRun::tick: the frame loop's verdict. The stamp is taken on the
+    // first frame that sees a new deadline; nothing is typed before the
+    // deadline, after a load, or once the card is gone.
+    {
+        using pom1::presets::PendingWozRun;
+        using V = PendingWozRun::Verdict;
+        PendingWozRun run;
+        assert(run.tick(0.0, 1.0, 5, true) == V::Idle);
+        assert(run.tick(10.0, 1.0, 5, true) == V::Wait);     // armed for program 5
+        assert(run.tick(10.0, 9.9, 5, true) == V::Wait);
+        assert(run.tick(10.0, 10.0, 5, true) == V::Fire);
+        // The UI clears the deadline after Fire or Drop; back to idle.
+        assert(run.tick(0.0, 10.1, 5, true) == V::Idle);
+
+        assert(run.tick(20.0, 11.0, 5, true) == V::Wait);
+        assert(run.tick(20.0, 12.0, 6, true) == V::Drop);    // a snapshot was loaded
+        assert(run.tick(0.0, 12.1, 6, true) == V::Idle);
+
+        assert(run.tick(30.0, 13.0, 6, true) == V::Wait);
+        assert(run.tick(30.0, 31.0, 6, false) == V::Drop);   // card pulled, even past the deadline
+        assert(run.tick(0.0, 31.1, 6, false) == V::Idle);
+
+        // Re-armed before it fired, for a newer program: the NEW stamp counts.
+        assert(run.tick(40.0, 32.0, 6, true) == V::Wait);
+        assert(run.tick(45.0, 33.0, 7, true) == V::Wait);
+        assert(run.tick(45.0, 45.0, 7, true) == V::Fire);
+    }
+
     std::printf("preset_decisions_smoke: OK\n");
     return 0;
 }

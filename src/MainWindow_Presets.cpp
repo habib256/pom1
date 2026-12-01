@@ -1269,7 +1269,9 @@ bool MainWindow_ImGui::loadPresetLayout(int idx)
     if (!std::filesystem::exists(pom1::fsPath(path), ec)) return false;
     ensureWindowSettingsHandler();   // register before parsing presence
     iniHadPresenceSection_ = false;
-    ImGui::LoadIniSettingsFromDisk(path.c_str());  // geometry + [POM1Windows] presence
+    std::string ini;   // read, minus any DockId naming a node the file does not define
+    if (!pom1::layout::readLayoutIni(path, ini)) return false;
+    ImGui::LoadIniSettingsFromMemory(ini.data(), ini.size());  // geometry + [POM1Windows] presence
     // Migrate a pre-existing ini/preset_NN.windows sidecar (or an ini_defaults/
     // seed) only when the .ini itself carried no presence section. Overrides the
     // card-driven defaults applyMachineConfig set; savePresetLayout then folds it

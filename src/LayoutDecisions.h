@@ -23,9 +23,13 @@
 #ifndef POM1_LAYOUT_DECISIONS_H
 #define POM1_LAYOUT_DECISIONS_H
 
+#include <cstddef>
+#include <vector>
+#include <string>
 #include <algorithm>
 #include <cmath>
 
+#include "FileBytes.h"
 #include "WindowGeometry.h"
 
 namespace pom1::layout {
@@ -374,6 +378,111 @@ inline OsWindowSize computeOsWindowSize(const OsWindowSizeInputs& in)
     if (in.maxH > 0) out.h = std::min(out.h, in.maxH);
     return out;
 }
+
+/// Drop every `DockId=` line whose dock node the same ini text does not define.
+///
+/// ImGui writes a window's `DockId` even after the node is gone: the docking
+/// section lists only the nodes alive at save time, while a CLOSED window keeps
+/// the id it last had. Loading such a file hands ImGui a window bound to a node
+/// that does not exist — an assert in a debug build and a null dereference in
+/// a release one, on a preset switch, for any window that was open on the
+/// frame before. None of the shipped ini_defaults carries one; a layout a user
+/// saved can. A window that loses its `DockId` simply comes back floating at
+/// its saved position.
+///
+/// Pure text in, text out: no ImGui. Line endings are preserved.
+inline std::string dropDanglingDockIds(const std::string& ini)
+{
+    auto parseId = [](const std::string& l, std::size_t at, unsigned long& id) {
+        if (l.compare(at, 2, "0x") != 0) return false;
+        std::size_t i = at + 2;
+        unsigned long v = 0;
+        int digits = 0;
+        for (; i < l.size() && digits < 8; ++i, ++digits) {
+            const char c = l[i];
+            int d;
+            if (c >= '0' && c <= '9') d = c - '0';
+            else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+            else break;
+            v = (v << 4) | static_cast<unsigned long>(d);
+        }
+        if (digits == 0) return false;
+        id = v;
+        return true;
+    };
+    auto trimmedLine = [](const std::string& text, std::size_t pos, std::size_t eol) {
+        std::string l = text.substr(pos, eol - pos);
+        if (!l.empty() && l.back() == '\r') l.pop_back();
+        return l;
+    };
+    auto isHeader = [](const std::string& l) {
+        return !l.empty() && l.front() == '[' && l.back() == ']';
+    };
+
+    // Pass 1: the nodes the text defines — "DockNode ID=0x…" / "DockSpace ID=0x…",
+    // indented by depth, inside [Docking][Data].
+    std::vector<unsigned long> nodes;
+    bool inDocking = false;
+    for (std::size_t pos = 0; pos < ini.size();) {
+        std::size_t eol = ini.find('\n', pos);
+        if (eol == std::string::npos) eol = ini.size();
+        const std::string l = trimmedLine(ini, pos, eol);
+        if (isHeader(l)) inDocking = (l == "[Docking][Data]");
+        else if (inDocking) {
+            const std::size_t at = l.find(" ID=0x");
+            unsigned long id = 0;
+            if (at != std::string::npos && parseId(l, at + 4, id)) nodes.push_back(id);
+        }
+        pos = eol + 1;
+    }
+
+    // Pass 2: copy every line except a window's DockId naming none of them.
+    std::string out;
+    out.reserve(ini.size());
+    bool inWindow = false;
+    for (std::size_t pos = 0; pos < ini.size();) {
+        std::size_t eol = ini.find('\n', pos);
+        const bool hasNewline = eol != std::string::npos;
+        if (!hasNewline) eol = ini.size();
+        const std::string l = trimmedLine(ini, pos, eol);
+        bool drop = false;
+        if (isHeader(l)) inWindow = l.rfind("[Window][", 0) == 0;
+        else if (inWindow && l.rfind("DockId=", 0) == 0) {
+            unsigned long id = 0;
+            drop = true;
+            if (parseId(l, 7, id))
+                for (unsigned long n : nodes) if (n == id) { drop = false; break; }
+        }
+        if (!drop) out.append(ini, pos, (hasNewline ? eol + 1 : eol) - pos);
+        pos = eol + 1;
+    }
+    return out;
+}
+
+/// Read a layout file and filter it (dropDanglingDockIds). False when the file
+/// cannot be read; `ini` is then untouched.
+inline bool readLayoutIni(const std::string& path, std::string& ini)
+{
+    std::vector<std::uint8_t> raw;
+    std::string error;
+    if (!pom1::readFileBounded(path, 4u << 20, "window layout", raw, error)) return false;
+    ini = dropDanglingDockIds(std::string(raw.begin(), raw.end()));
+    return true;
+}
+
+/// "Save once the drag has ended." A slider reports `changed` on every frame
+/// of a drag; persisting on each rewrote the settings file sixty times a second.
+struct DeferredSave {
+    bool dirty = false;
+    constexpr bool due(bool changed, bool anyItemActive)
+    {
+        dirty = dirty || changed;
+        if (!dirty || anyItemActive) return false;
+        dirty = false;
+        return true;
+    }
+};
 
 } // namespace pom1::layout
 

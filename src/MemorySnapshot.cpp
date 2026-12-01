@@ -35,6 +35,7 @@
 #include "M6502.h"
 #include "SnapshotIO.h"
 #include "FileBytes.h"
+#include "AtomicFile.h"
 #include "Logger.h"
 
 #include "CassetteDevice.h"
@@ -304,17 +305,15 @@ const std::array<Memory::CardSlot, 18>& Memory::cardSlots()
 bool Memory::saveSnapshot(const std::string& path, std::string& error,
                           const M6502* cpu) const
 {
-    pom1::SnapshotWriter w(path);
-    if (!w.good()) {
-        error = "cannot open snapshot file for writing: " + path;
-        return false;
-    }
-    writeSnapshotSections(w, cpu);
-    if (!w.good()) {
+    // Serialise to memory, then replace the file in one rename: a snapshot
+    // truncated in place and cut short by a full disk took the previous one of
+    // the same name with it.
+    const std::vector<uint8_t> buffer = saveSnapshotToBuffer(cpu);
+    if (buffer.empty()) {
         error = "I/O error while writing snapshot";
         return false;
     }
-    return true;
+    return pom1::writeFileAtomic(path, buffer.data(), buffer.size(), error);
 }
 
 std::vector<uint8_t> Memory::saveSnapshotToBuffer(const M6502* cpu) const

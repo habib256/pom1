@@ -27,6 +27,7 @@
 #include "WindowGeometry.h"
 
 #include <cassert>
+#include <string>
 #include <cstdio>
 #include <sstream>
 #include <vector>
@@ -412,6 +413,61 @@ int main()
         huge.minW = 320; huge.minH = 240; huge.maxW = 4096; huge.maxH = 4096;
         const OsWindowSize h = computeOsWindowSize(huge);
         assert(h.w == 4096 && h.h == 4096);
+    }
+
+    // dropDanglingDockIds: a window bound to a dock node the file does not
+    // define loses that binding; everything else is copied byte for byte.
+    {
+        using pom1::layout::dropDanglingDockIds;
+        const std::string good =
+            "[Window][Screen]\nPos=10,20\nDockId=0x00000005,0\n\n"
+            "[Window][Debugger]\nPos=1,2\nDockId=0x8B93E3BD,1\n\n"
+            "[Docking][Data]\n"
+            "DockSpace     ID=0x8B93E3BD Window=0xA787BDB4 Pos=0,19 Size=1280,701\n"
+            "  DockNode    ID=0x00000005 Parent=0x8B93E3BD SizeRef=640,701\n";
+        assert(dropDanglingDockIds(good) == good);
+
+        const std::string bad =
+            "[Window][Screen]\nPos=10,20\nDockId=0x00000005,0\n\n"
+            "[Window][Memory Viewer]\nPos=3,4\nDockId=0x0000000C,0\nCollapsed=0\n\n"
+            "[Docking][Data]\n"
+            "DockSpace     ID=0x8B93E3BD Window=0xA787BDB4 Pos=0,19 Size=1280,701\n"
+            "  DockNode    ID=0x00000005 Parent=0x8B93E3BD SizeRef=640,701\n";
+        const std::string fixed = dropDanglingDockIds(bad);
+        assert(fixed.find("DockId=0x0000000C") == std::string::npos);
+        assert(fixed.find("DockId=0x00000005,0") != std::string::npos);
+        assert(fixed.find("[Window][Memory Viewer]\nPos=3,4\nCollapsed=0\n") != std::string::npos);
+        assert(fixed.size() == bad.size() - std::string("DockId=0x0000000C,0\n").size());
+
+        // No docking section at all: every DockId is dangling.
+        assert(dropDanglingDockIds("[Window][A]\nDockId=0x00000001,0\nPos=1,1\n")
+               == "[Window][A]\nPos=1,1\n");
+        // CRLF files, a last line without a newline, and a DockId outside a
+        // [Window] section (not ours to judge) all survive.
+        assert(dropDanglingDockIds("[Window][A]\r\nDockId=0x00000001,0\r\nPos=1,1")
+               == "[Window][A]\r\nPos=1,1");
+        assert(dropDanglingDockIds("[Other][X]\nDockId=0x00000001,0\n")
+               == "[Other][X]\nDockId=0x00000001,0\n");
+        assert(dropDanglingDockIds("").empty());
+    }
+
+    // DeferredSave: a slider drag saves once, when it ends.
+    {
+        pom1::layout::DeferredSave save;
+        assert(!save.due(false, false));            // nothing changed
+        assert(!save.due(true, true));              // dragging
+        assert(!save.due(true, true));
+        assert(!save.due(false, true));             // held still, button down
+        assert(save.due(false, false));             // released: once
+        assert(!save.due(false, false));            // and only once
+        assert(save.due(true, false));              // a click (combo, checkbox): at once
+    }
+
+    // readLayoutIni: an unreadable file is a refusal that leaves `ini` alone.
+    {
+        std::string ini = "untouched";
+        assert(!pom1::layout::readLayoutIni("no/such/dir/preset_99.ini", ini));
+        assert(ini == "untouched");
     }
 
     std::printf("layout_decisions_smoke: OK\n");

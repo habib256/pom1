@@ -2001,6 +2001,7 @@ void Memory::setJukeBoxEnabled(bool b)
         bus.setEnabled(jukeBox32BusHandle, false);
         bus.setEnabled(jukeBox16BusHandle, false);
         bus.setEnabled(jukeBoxBankRegBusHandle, false);
+        jukeBox->flushPendingRom();   // an unplugged card is no longer ticked
         // Clear the flat ROM shadow applyJukeBoxFlatMemoryMirror() wrote into
         // $4000-$BFFF. Otherwise the executable ROM image lingers as if it were
         // RAM after the card is unplugged — and, worse, a later

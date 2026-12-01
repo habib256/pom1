@@ -1,4 +1,5 @@
 #include "MainWindow_ImGui.h"
+#include "DebugEditDecisions.h"
 #include "MainWindow_Internal.h"
 #if POM1_DEVTOOLS
 #include "Pom1BenchHost.h"   // complete types for std::unique_ptr members (dtor)
@@ -110,7 +111,10 @@ void MainWindow_ImGui::createPom1()
                                                      injectedAudio_);
     memoryViewer = std::make_unique<MemoryViewer_ImGui>();
     memoryViewer->setWriteCallback([this](uint16_t address, uint8_t value) {
-        emulation->writeMemory(address, value);
+        emulation->writeMemory(address, value);   // a deposit: on the bus (DebugEditDecisions.h)
+        emulation->copySnapshot(uiSnapshot);
+        const std::string note = pom1::debugedit::editMessage(address, value, uiSnapshot.memory[address]);
+        if (!note.empty()) setStatusMessage(note, 5.0f);
     });
 #if POM1_DEVTOOLS
     // Portable HGR Paint editor (hgrpaint/) driven by its POM1 host: pokes →
@@ -656,12 +660,16 @@ void MainWindow_ImGui::render()
     emulation->copySnapshot(uiSnapshot);
     cpuRunning = uiSnapshot.cpuRunning;
 
-    if (codeTankPendingWozRunAt > 0.0 && ImGui::GetTime() >= codeTankPendingWozRunAt) {
-        codeTankPendingWozRunAt = 0.0;
-        for (const char* p = "4000R"; *p; ++p) {
-            emulation->queueKey(*p);
-        }
-        emulation->queueKey('\r');
+    // Typed only into the machine it was armed for (PresetDecisions.h).
+    using WozRun = pom1::presets::PendingWozRun::Verdict;
+    switch (codeTankPendingWozRun_.tick(codeTankPendingWozRunAt, ImGui::GetTime(),
+                                        emulation->programGeneration(),
+                                        cardPlugged(pom1::CardId::CodeTank))) {
+    case WozRun::Fire:
+        for (const char* p = "4000R\r"; *p; ++p) emulation->queueKey(*p);
+        [[fallthrough]];
+    case WozRun::Drop: codeTankPendingWozRunAt = 0.0; break;
+    default: break;
     }
 
     // Drag-and-drop, deferred here from the GLFW callback (see

@@ -574,6 +574,7 @@ private:
     bool showCodeTankLibrary = false;
     /// ImGui::GetTime() deadline to queue 4000R after CodeTank library insert + hardReset; 0 = none.
     double codeTankPendingWozRunAt = 0.0;
+    pom1::presets::PendingWozRun codeTankPendingWozRun_;   // revalidates it each frame
     /// Set from CodeTank Library insert — next TMS9918 Begin() uses SetNextWindowFocus().
     bool bringTms9918WindowToFront = false;
     bool showTMS9918Inspector = false;

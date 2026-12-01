@@ -54,6 +54,119 @@ contient que des corrections courtes.
 - `CLAUDE.md` et `doc/TESTING.md` annonçaient `controller_public_methods` à 203 ;
   la baseline est à 206 depuis les movies (1.9.8).
 
+### Repris de POM2 — lot A : les défauts que POM2 avait déjà corrigés chez lui
+
+Chacun vient d'un défaut que POM2 a rencontré, puis retrouvé ici à la lecture
+du source.
+
+- **Un fichier de l'utilisateur est remplacé entier, ou pas du tout** —
+  `src/AtomicFile.h` (`pom1::writeFileAtomic`, réduit de l'`AtomicFileReplace.h`
+  de POM2) : un temporaire au nom propre à ce processus et à cet appel, FERMÉ
+  avant d'être vérifié (une écriture tamponnée signale un disque plein à la
+  fermeture, pas à l'écriture), vidé sur le support, puis un seul `rename`.
+  `D64Image::save` testait son flux avant la fermeture et partageait
+  `<image>.tmp` entre tous les POM1 ; les snapshots, `saveMemoryRange`, la
+  ROM du Juke-Box et l'export audio de cassette tronquaient en place.
+- **Le 1541 ne répond plus `00, OK` à un SAVE perdu.** `Drive1541` ignorait le
+  retour de `save()` : sur un volume plein ou en lecture seule, le programme
+  recevait OK et disparaissait au montage suivant. Réponse : `25, WRITE ERROR`.
+- **Le Juke-Box ne réécrit plus sa ROM à chaque octet.** En mode EEPROM, chaque
+  octet modifié tronquait puis réécrivait les 32 Ko du fichier de
+  l'utilisateur, sans contrôle d'erreur — environ 4 000 réécritures pour un
+  SAVE BASIC de 4 Ko, et une ROM détruite si le processus tombait au milieu.
+  Désormais un seul vidage atomique, une seconde émulée après la DERNIÈRE
+  écriture ; aussi au débranchement, avant un chargement ou une restauration,
+  et à la destruction.
+- **Plus d'E/S disque sous `stateMutex`** pour les snapshots et
+  `saveMemoryRange` : copie sous verrou, écriture dehors ; lecture dehors,
+  application sous verrou. Un disque lent ne gèle plus l'émulation et
+  l'interface ensemble.
+- **Un chargement garde le point d'arrêt.** `--break 0300 --load 0300:x.bin`
+  filait tout droit : le `hardReset()` du chargement effaçait le point d'arrêt
+  armé une action plus tôt. (La remise à zéro des registres et de la pile par
+  un chargement reste : c'est ce que « charger » veut dire ici ; le chargement
+  sans reset appartient au cross-développement, lot C.)
+- **Barrière d'exception sur les trois fils longue durée** —
+  `src/ThreadGuard.h`, repris de POM2. Le fil d'émulation, le canal de contrôle
+  et le résolveur DNS du modem étaient lancés nus : un `bad_alloc` y finissait
+  en `std::terminate` sans une ligne dans `logs/pom1.log`.
+- **Le `4000R` différé n'est tapé que dans la machine qui l'attendait.** Lancer
+  une cartouche CodeTank tape `4000R` quelques secondes plus tard ; la
+  minuterie était désarmée par une liste d'une vingtaine de sites tenue à la
+  main, où ne figurait aucun des trois chemins de chargement de snapshot. La
+  question est reposée au tir (`pendingWozRunStillHolds`, pur) : carte toujours
+  branchée, et `programGeneration` inchangé — un chargement de snapshot
+  l'incrémente désormais.
+- **Changement de preset : un `DockId` orphelin est filtré.** ImGui garde le
+  `DockId` d'une fenêtre fermée alors que la section docking ne liste que les
+  nœuds vivants ; recharger un tel ini lie une fenêtre à un nœud absent —
+  assertion en Debug, déréférencement nul en Release. `dropDanglingDockIds`
+  (pur, `LayoutDecisions.h`) passe avant `LoadIniSettingsFromMemory`. Latent :
+  aucun des 13 `ini_defaults` n'en contient.
+- **Silicon Strict refuse pour toutes les cartes.** `gateStrictPlug()` gardait
+  GEN2, SID, SID-SE, TMS9918 et A1-IO ; CFFA1, Juke-Box, microSD, IEC, CodeTank
+  et Wi-Fi évinçaient sans rien dire. Menu Hardware et barre d'outils passent
+  maintenant tous par la même porte. Les chemins système (presets, chargement
+  d'un programme, DevBench) ne sont pas touchés.
+- **Panneau CRT** : `ini/ui.settings` était réécrit à chaque trame d'un
+  glissement de slider ; il l'est une fois, à la fin. L'infobulle « no effect
+  on the macOS Metal backend », périmée depuis `CrtEffectStackMetal`, est
+  retirée.
+
+- **Les exports aussi** : la cassette ACI, le rouleau du PR-40 et les films
+  passent par `writeFileAtomic`. Un film est horodaté à la seconde : une
+  seconde prise dans la même seconde reçoit son propre nom
+  (`freshSiblingPath`) au lieu d'écraser la première.
+- **Le Memory Viewer dit où une édition est partie.** Une édition du viewer
+  est un DÉPÔT, exactement ce qu'est `D012: C1` à l'invite du Woz Monitor :
+  elle part sur le bus, et cela reste — le verbe `poke` du canal de contrôle
+  et le DevBench reposent sur le même appel. POM2 interdit ces éditions parce
+  qu'un soft switch d'Apple II remappe la mémoire sous le débogueur ; rien sur
+  le bus de l'Apple-1 ne fait cela. Ce qui manquait, c'est que le viewer ne
+  disait rien : la cellule reprenait sa valeur, ou un caractère apparaissait à
+  l'écran, sans un mot. L'écriture est maintenant relue, et quand l'octet
+  n'est pas celui qui a été tapé la barre d'état dit qui a répondu
+  (`src/DebugEditDecisions.h`, pur). Le registre des cartes décrit des fenêtres
+  entières, pas des registres : « est-ce un registre ? » demanderait une table
+  parallèle, « l'octet a-t-il atterri ? » n'en demande aucune.
+
+Tests : `file_safety_smoke` (écriture atomique, noms de prise, D64, réponse du
+1541, Juke-Box, `formatMemoryRange`, barrière), `command_port_smoke` §9 (point
+d'arrêt, snapshot), `layout_decisions_smoke` (`dropDanglingDockIds`,
+`DeferredSave`, `readLayoutIni`), `preset_decisions_smoke`
+(`PendingWozRun::tick`), `debug_edit_decisions_smoke`.
+
+**L'interface a été exercée à la souris, dans l'application** (macOS, preset
+TMS9918 + CodeTank, mode Strict) :
+
+- *Strict* — microSD depuis la barre d'outils et Juke-Box depuis le menu
+  Hardware répondent `[STRICT] … refused` et ne sont pas branchés ; CodeTank
+  reste en place. CFFA1, qui n'entre en conflit avec rien sur cette machine,
+  se branche normalement : la porte ne refuse pas trop.
+- *`4000R`* — Run sur une cartouche : `4000R` est tapé trois secondes plus
+  tard et le menu de la cartouche s'affiche. Run puis Hard Reset dans les
+  trois secondes : rien n'est tapé, la machine reste à l'invite du Monitor.
+- *CRT* — pendant un glissement du slider Scanlines, puis bouton tenu sans
+  bouger, la date de `ini/ui.settings` ne change pas ; au relâchement, une
+  écriture, avec la nouvelle valeur ; plus rien ensuite.
+- *Layout* — Memory Viewer ouvert, `DockId=0xDEADBEEF` planté pour lui dans
+  l'ini du preset cible, changement de preset : l'application continue.
+
+Non fait : le plantage que le filtre de layout prévient n'a pas été reproduit
+sur un binaire sans le filtre ; et le chargement d'un snapshot dans les trois
+secondes passe par un sélecteur de fichier natif, trop lent à piloter — c'est
+le Hard Reset qui a servi, il incrémente le même compteur (`command_port_smoke`
+§9 vérifie qu'un chargement de snapshot l'incrémente).
+
+Aucun cliquet relevé. Le code ajouté au contrôleur et à l'interface est parti
+dans des en-têtes purs (`MemoryRangeText.h`, `PresetDecisions.h`,
+`LayoutDecisions.h`, `DebugEditDecisions.h`) et `M6502::hardResetForLoad`, et
+la revalidation du `4000R` à chaque trame a rendu inutiles douze désarmements
+tenus à la main (« CodeTank n'est plus branchée »), retirés.
+`controller_lines` BAISSE : 3 424 → 3 418. `mainwindow_lines` (17 435) et
+`memory_lines` (4 081) ne bougent pas ; aucune méthode publique ajoutée à
+`Memory` ni à `EmulationController`.
+
 ### Repris de POM2 — les chemins sont en UTF-8 à la frontière de l'OS, dans chaque binaire
 
 Le manifeste du lot 1 ne couvrait que `POM1.exe` : ni les exécutables de test,

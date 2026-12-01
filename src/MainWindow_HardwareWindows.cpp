@@ -1697,7 +1697,6 @@ void MainWindow_ImGui::renderCodeTankLibraryWindow()
             if (ImGui::Button("Unplug CodeTank")) {
                 setCardPlugged(pom1::CardId::CodeTank, false);
                 showCodeTankLibrary = false;
-                codeTankPendingWozRunAt = 0.0;
                 setStatusMessage("CodeTank unplugged", 2.0f);
             }
         }

@@ -3265,6 +3265,36 @@ if(POM1_SANITIZE)
     message(STATUS "POM1: test timeouts scaled x30 for the sanitizer build")
 endif()
 
+# -- debug_edit_decisions_smoke: what a Memory Viewer edit is reported as -------
+# Pure header. A viewer edit is a deposit on the bus, like `D012: C1` at the
+# Monitor prompt; when the byte does not read back the user is told who answered.
+add_executable(test_debug_edit_decisions debug_edit_decisions_smoke_test.cpp)
+target_include_directories(test_debug_edit_decisions PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME debug_edit_decisions_smoke COMMAND test_debug_edit_decisions)
+set_tests_properties(debug_edit_decisions_smoke PROPERTIES TIMEOUT 5)
+
+# ── A file the user owns is replaced whole or not at all ─────────────────────
+# Lot A of the POM2 comparison: pom1::writeFileAtomic (unique temporary, closed
+# before it is checked, one rename), D64Image::save through it, the 1541
+# answering `25, WRITE ERROR` to a SAVE that did not reach the host disk (it
+# answered `00, OK`), the Juke-Box EEPROM flushed once and atomically instead of
+# rewritten on every changed byte, and pom1::runGuarded turning an exception out
+# of a thread body into a log line. Device sources only: no controller.
+add_executable(test_file_safety
+    file_safety_smoke_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/Drive1541.cpp
+    ${CMAKE_SOURCE_DIR}/src/D64Image.cpp
+    ${CMAKE_SOURCE_DIR}/src/JukeBox.cpp
+    ${CMAKE_SOURCE_DIR}/src/Logger.cpp
+    ${CMAKE_SOURCE_DIR}/src/ResourceLocator.cpp
+    ${CMAKE_SOURCE_DIR}/src/SnapshotIO.cpp
+)
+target_include_directories(test_file_safety PRIVATE ${CMAKE_SOURCE_DIR}/src)
+find_package(Threads REQUIRED)
+target_link_libraries(test_file_safety PRIVATE Threads::Threads)
+add_test(NAME file_safety_smoke COMMAND test_file_safety)
+set_tests_properties(file_safety_smoke PROPERTIES TIMEOUT 30)
+
 # ── Paths are UTF-8 at the OS boundary (src/Utf8Path.h) ─────────────────────
 # Three pieces. The text guard refuses the narrow forms a scan can see
 # (path::string(), fopen, fs::path(text), getenv of a path). The smoke test

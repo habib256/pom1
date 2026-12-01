@@ -189,3 +189,7 @@ node_modules/
 
 # Input movies recorded from File > Record Input Movie (user output)
 movies/
+
+# Temporaries of pom1::writeFileAtomic (src/AtomicFile.h); one survives only
+# when the process is killed between the write and the rename.
+*.pom1tmp
