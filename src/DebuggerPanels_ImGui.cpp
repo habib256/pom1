@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 
 namespace pom1 {
 
@@ -121,7 +122,8 @@ void DebuggerPanels_ImGui::renderStepButtons(const Host& host)
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("One instruction backwards, by replaying from the rewind timeline.\n"
-                          "Needs rewind recording on; refused while a card talks to the host.");
+                          "Needs rewind recording on. Refused, with the reason, when the stretch to\n"
+                          "replay used a card that talks to the host (microSD, Wi-Fi, RTC...).");
     ImGui::SameLine();
     if (ImGui::Button("Step Out")) host.go(Verb::StepOut, 0);
     if (ImGui::IsItemHovered())
@@ -478,6 +480,8 @@ void DebuggerPanels_ImGui::renderProfilerWindow(bool* open, const Host& host)
 
     const auto writeText = [&host](const char* path, const std::string& text) {
         std::string error;
+        std::error_code ec;
+        std::filesystem::create_directories("logs", ec);   // a first run has no logs/ yet
         const bool ok = writeFileAtomic(std::string(path), text.data(), text.size(), error);
         if (host.status) host.status(ok ? std::string("Wrote ") + path : error);
     };
@@ -569,8 +573,10 @@ void DebuggerPanels_ImGui::renderProfilerWindow(bool* open, const Host& host)
                 renderer->updateTexture(heatTexture_, heatPixels_.data());
             }
             if (renderer && heatTexture_) {
-                const float side = std::max(64.0f, std::floor(std::min(ImGui::GetContentRegionAvail().x,
-                                                                       ImGui::GetContentRegionAvail().y)));
+                // Never under one screen pixel per byte: a smaller map drops dots
+                // (nearest sampling), and a lone hot byte is what one looks for.
+                const float side = std::max(256.0f, std::floor(std::min(ImGui::GetContentRegionAvail().x,
+                                                                        ImGui::GetContentRegionAvail().y)));
                 const ImVec2 origin = ImGui::GetCursorScreenPos();
                 ImGui::Image(renderer->asImTextureID(heatTexture_), ImVec2(side, side));
                 if (ImGui::IsItemHovered()) {
@@ -593,6 +599,8 @@ void DebuggerPanels_ImGui::renderProfilerWindow(bool* open, const Host& host)
         if (ImGui::BeginTabItem("Trace")) {
             if (!st.tracing) {
                 if (ImGui::Button("Start trace")) {
+                    std::error_code ec;
+                    std::filesystem::create_directories("logs", ec);
                     traceFile_.reset(fopenUtf8("logs/pom1-trace.txt", "wb"));
                     traceLines_ = 0; traceDropped_ = 0;
                     if (traceFile_) send(host, Verb::Trace, 0, 0, true);

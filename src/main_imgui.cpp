@@ -593,6 +593,34 @@ static void saveLearnedAudioPeriod(uint32_t frames)
         pom1::log().warn("Audio", error);
 }
 
+/// --ui-event: feed the scheduled synthetic inputs of the frame about to start
+/// into ImGui's queue. No OS event, no cursor, no focus needed.
+[[maybe_unused]] static void injectUiEvents(const std::vector<pom1::CliUiEvent>& events)
+{
+    if (events.empty()) return;
+    using K = pom1::CliUiEvent::Kind;
+    ImGuiIO& io = ImGui::GetIO();
+    const int frame = ImGui::GetFrameCount() + 1;      // the frame NewFrame is about to open
+    for (const pom1::CliUiEvent& e : events) {
+        const bool button = e.kind == K::Click || e.kind == K::RightClick;
+        const int which = e.kind == K::RightClick ? 1 : 0;
+        // The pointer is held where the event wants it from two frames before
+        // to two after: the backend also reports the REAL cursor whenever it
+        // crosses the window, and a click needs the item hovered first.
+        if ((button || e.kind == K::Wheel) && frame >= e.frame - 2 && frame <= e.frame + 2)
+            io.AddMousePosEvent(e.x, e.y);
+        if (e.frame == frame) {
+            if (button) io.AddMouseButtonEvent(which, true);
+            if (e.kind == K::Wheel) io.AddMouseWheelEvent(0.0f, e.wheel);
+            if (e.kind == K::Text) io.AddInputCharactersUTF8(e.text.c_str());
+            if (e.kind == K::Enter) io.AddKeyEvent(ImGuiKey_Enter, true);
+        } else if (e.frame + 2 == frame) {
+            if (button) io.AddMouseButtonEvent(which, false);
+            if (e.kind == K::Enter) io.AddKeyEvent(ImGuiKey_Enter, false);
+        }
+    }
+}
+
 /// --record-wav: starts the take, and publishes it when the scope that owns
 /// the device ends — on every exit path of both drivers.
 struct WavTake {
@@ -1940,6 +1968,7 @@ int main(int argc, char* argv[])
         mainWindow.beforeFrame();   // a preset picked last frame lands between frames
         pom1::renderer()->beginFrame();
         ImGui_ImplGlfw_NewFrame();
+        injectUiEvents(plan.uiEvents);   // --ui-event: after the backend's own, so they win this frame
         ImGui::NewFrame();
 
         // Render application

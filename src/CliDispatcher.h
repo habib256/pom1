@@ -87,6 +87,18 @@ struct CliAction {
     std::time_t  timeT = 0;      // RtcFreeze
 };
 
+/// --ui-event: one synthetic input for the GUI, at a given frame. A test
+/// channel — it lets a script (or a CI job with a display) press a button
+/// without owning the mouse, and without POM1 having the focus.
+struct CliUiEvent {
+    enum class Kind { Click, RightClick, Wheel, Text, Enter };
+    int         frame = 0;
+    Kind        kind = Kind::Click;
+    float       x = 0.0f, y = 0.0f;   // window points
+    float       wheel = 0.0f;         // Wheel: lines, positive = up
+    std::string text;                 // Text
+};
+
 /// Card + enable/disable pair built from `--enable` / `--disable` lists.
 struct CliCardOverride {
     CliCard card;
@@ -181,6 +193,7 @@ struct CliPlan {
     std::string                        tracePath;
     /// --show: windows to open at start, by registry key (repeatable).
     std::vector<std::string>           showWindows;
+    std::vector<CliUiEvent>            uiEvents;      // --ui-event (repeatable)
     /// --record-wav: what the machine plays, to a 16-bit mono WAV, published
     /// when POM1 exits.
     std::string                        recordWavPath;
