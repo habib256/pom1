@@ -196,14 +196,14 @@ int main(int argc, char** argv)
         mv::Movie back = m; back.keys[1].cycle = 5;
         assert(!parses(mv::serialize(back)) && "cycles going backwards");
 
-        // Resets (v3): the RESET key and a power cycle with the machine it left,
+        // Resets (v3): the RESET key and a machine change with the machine it left,
         // each with the number of keys that came before it.
         mv::Movie rs = m;
         rs.resets = {{10, 0xFF00, {}, 0}, {40, 0xFF00, {9, 8, 7, 6}, 2}};
         const std::vector<uint8_t> withResets = mv::serialize(rs);
         assert(mv::parse(withResets.data(), withResets.size(), reread, e) && reread.resets == rs.resets);
-        bad = withResets; bad.erase(bad.end() - 17);          // one byte of the power snapshot
-        assert(!parses(bad) && "a power snapshot cut short");
+        bad = withResets; bad.erase(bad.end() - 17);          // one byte of the machine snapshot
+        assert(!parses(bad) && "a machine snapshot cut short");
         rs.resets[1].keysBefore = 4;
         assert(!parses(mv::serialize(rs)) && "a reset counting keys the movie lacks");
         rs.resets = {{51, 0xFF00, {}, 0}};
@@ -212,7 +212,7 @@ int main(int argc, char** argv)
         rs.resets = {{10, 0x0280, {}, 0}};
         std::vector<uint8_t> v2 = mv::serialize(rs);
         v2[8] = 2;
-        v2.erase(v2.end() - 16 - 8, v2.end() - 16);          // keysBefore and the power length
+        v2.erase(v2.end() - 16 - 8, v2.end() - 16);          // keysBefore and the snapshot length
         mv::Movie old2;
         assert(mv::parse(v2.data(), v2.size(), old2, e) && old2.resets == rs.resets);
         std::printf("[1] format: round trip, 10 refusals, v1 and v2 still read\n");
@@ -417,6 +417,42 @@ int main(int argc, char** argv)
         assert(readLog(det) == rerecordedLog);
     }
 
+    // ---- 5b: a machine change rewound over leaves the movie with the machine --------
+    // Type A, hard-reset by mistake (the movie takes the changed machine), rewind
+    // to before it, type B: the movie holds A, B and no change, and replays.
+    {
+        auto emuOwned = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Live);
+        EmulationController& emu = *emuOwned;
+        startProgram(emu);
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        std::string err;
+        emu.setRewindEnabled(true);
+        assert(emu.startInputMovieRecording(err));
+        emu.queueKey('A');
+        std::this_thread::sleep_for(std::chrono::milliseconds(600));
+        const std::size_t afterA = emu.getRewindStatus().frameCount - 1;
+        assert(afterA >= 1);
+        emu.hardReset(false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(600));
+        assert(snap(emu).movieState == 1 && "the hard reset did not close the recording");
+        emu.rewindResumeHere(afterA);
+        assert(readLog(emu).keys == typed("A") && "the program is back");
+        emu.queueKey('B');
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::vector<uint8_t> bytes;
+        assert(emu.stopInputMovie(&bytes));
+        const Log log = readLog(emu);
+        emu.setRewindEnabled(false);
+        mv::Movie m;
+        assert(mv::parse(bytes.data(), bytes.size(), m, err));
+        assert(m.keys.size() == 2 && m.resets.empty() && "the reset left with the timeline it was on");
+        auto det = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+        assert(det->playInputMovie(bytes, err));
+        det->runCyclesSync(m.endCycle + 5000);
+        std::printf("[5b] hard reset rewound over: verdict %u\n", snap(*det).movieVerdict);
+        assert(snap(*det).movieVerdict == 1 && readLog(*det) == log);
+    }
+
     // ---- 6: take over a replay, branch, and replay the branch ------------------------
     {
         std::vector<uint8_t> branch;
@@ -522,11 +558,21 @@ int main(int argc, char** argv)
             emu.copySnapshot(*s);
             return s;
         };
-        struct Change { const char* name; const char* says; void (*apply)(EmulationController&); };
+        // A recording goes THROUGH a change: when the CPU resumes, the movie
+        // takes the machine as it stands, and the replay restores it there.
+        // `inHash`: the end hash covers the 64 KB and the registers, so taking the
+        // change out of the movie shows there. An idle card plugged in does not.
+        struct Change { const char* name; bool inHash; void (*apply)(EmulationController&); };
         const Change changes[] = {
-            {"memory edit",  "a memory edit",  [](EmulationController& e) { e.writeMemory(0x0300, 0xEA); }},
-            {"card change",  "a card change",  [](EmulationController& e) { e.setCardEnabled(pom1::CardId::Sid, true); }},
-            {"jump",         "a jump",         [](EmulationController& e) { e.jumpToPaused(0x0280); }},
+            {"memory edit", true, [](EmulationController& e) { e.writeMemory(0x0300, 0xEA); }},
+            {"card change", false, [](EmulationController& e) { e.setCardEnabled(pom1::CardId::Sid, true); }},
+            {"jump",        true, [](EmulationController& e) { e.jumpTo(0x0280); }},
+            // Several changes with no cycle between them are ONE machine to carry.
+            {"edits + jump", true, [](EmulationController& e) {
+                 e.writeMemory(0x0300, 0xEA);
+                 e.writeMemoryBatch({{uint16_t{0x0301}, uint8_t{0x60}}, {uint16_t{0x0013}, uint8_t{0}}});
+                 e.jumpTo(0x0280);
+             }},
         };
         for (const Change& change : changes) {
             auto emuOwned = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
@@ -540,21 +586,50 @@ int main(int argc, char** argv)
             emu.runCyclesSync(30000);
             change.apply(emu);
             const auto s = status(emu);
-            assert(s->movieState == 0 && s->movieCutPending && "closed, and waiting to be collected");
-            assert(s->movieNote.find(change.says) != std::string::npos);
-            // What was recorded up to that instant is a complete movie, and it replays.
-            std::vector<uint8_t> kept;
-            assert(emu.stopInputMovie(&kept) && !kept.empty());
-            assert(!status(emu)->movieCutPending && !emu.stopInputMovie(&kept) && "collected once");
+            assert(s->movieState == 1 && !s->movieCutPending && "still recording");
+            emu.runCyclesSync(30000);
+            emu.queueKey('Y');
+            emu.deliverQueuedKeys();
+            emu.runCyclesSync(30000);
+            std::vector<uint8_t> bytes;
+            assert(emu.stopInputMovie(&bytes));
             mv::Movie m;
-            assert(mv::parse(kept.data(), kept.size(), m, err) && m.keys.size() == 1);
-            auto replayOwned = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
-            assert(replayOwned->playInputMovie(kept, err));
-            replayOwned->runCyclesSync(m.endCycle + 5000);
-            const auto r = status(*replayOwned);
-            std::printf("[6d] %-11s -> closed at cycle %llu, replay verdict %u\n", change.name,
-                        static_cast<unsigned long long>(m.endCycle), r->movieVerdict);
-            assert(r->movieVerdict == 1 && "the kept part is a faithful movie");
+            assert(mv::parse(bytes.data(), bytes.size(), m, err) && m.keys.size() == 2);
+            assert(m.resets.size() == 1 && !m.resets[0].machine.empty());
+            const auto replay = [&status](const std::vector<uint8_t>& movie, uint64_t cycles) {
+                auto e = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+                std::string why;
+                assert(e->playInputMovie(movie, why));
+                e->runCyclesSync(cycles);
+                return status(*e)->movieVerdict;
+            };
+            const unsigned faithful = replay(bytes, m.endCycle + 5000);
+            mv::Movie without = m;
+            without.resets.clear();
+            std::printf("[6d] %-12s -> carried at cycle %llu, replay verdict %u\n", change.name,
+                        static_cast<unsigned long long>(m.resets[0].cycle), faithful);
+            assert(faithful == 1 && "the replay went through the change");
+            assert(replay(mv::serialize(without), m.endCycle + 5000) == (change.inHash ? 2u : 1u) &&
+                   "and without it the same keys do not reach the same machine");
+        }
+
+        // A change made as the very last thing is in the movie too.
+        {
+            auto emu = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+            startProgram(*emu);
+            std::string err;
+            assert(emu->startInputMovieRecording(err));
+            emu->runCyclesSync(30000);
+            emu->writeMemory(0x0300, 0xEA);
+            std::vector<uint8_t> bytes;
+            assert(emu->stopInputMovie(&bytes));
+            mv::Movie m;
+            assert(mv::parse(bytes.data(), bytes.size(), m, err));
+            assert(m.resets.size() == 1 && m.resets[0].cycle == m.endCycle);
+            auto e = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+            assert(e->playInputMovie(bytes, err));
+            e->runCyclesSync(m.endCycle + 5000);
+            assert(status(*e)->movieVerdict == 1);
         }
 
         // The RESET key is not such a change: it is INPUT. The recording goes
@@ -625,8 +700,8 @@ int main(int argc, char** argv)
             mv::Movie m;
             assert(mv::parse(bytes.data(), bytes.size(), m, err));
             assert(m.resets.size() == 2 && m.keys.size() == 3);
-            assert(!m.resets[0].power.empty() && m.resets[0].keysBefore == 2 && "Z came before it");
-            assert(m.resets[1].power.empty() && m.resets[1].keysBefore == 3);
+            assert(!m.resets[0].machine.empty() && m.resets[0].keysBefore == 2 && "Z came before it");
+            assert(m.resets[1].machine.empty() && m.resets[1].keysBefore == 3);
             assert(m.resets[0].cycle == m.keys[1].cycle && "a key and the power cycle share a cycle");
 
             const auto verdict = [&status](const std::vector<uint8_t>& movie, uint64_t cycles) {
@@ -638,23 +713,23 @@ int main(int argc, char** argv)
             };
             assert(verdict(bytes, m.endCycle + 5000)->movieVerdict == 1 &&
                    "the replay came out of the power cycle on the recorded machine");
-            // Pressed again instead of restored, the power cycle lands elsewhere.
+            // Pressed again instead of restored, the hard reset lands elsewhere.
             mv::Movie pressed = m;
-            pressed.resets[0].power.clear();
+            pressed.resets[0].machine.clear();
             assert(verdict(mv::serialize(pressed), m.endCycle + 5000)->movieVerdict == 2);
             // The key typed before it, replayed AFTER it, is a key the machine kept.
             mv::Movie late = m;
             late.resets[0].keysBefore = 1;
             assert(verdict(mv::serialize(late), m.endCycle + 5000)->movieVerdict == 2 &&
                    "the order of a key and a power cycle on one cycle is part of the movie");
-            // A power snapshot the loader refuses stops the replay, with no verdict.
+            // A snapshot the loader refuses stops the replay, with no verdict.
             mv::Movie broken = m;
-            broken.resets[0].power.resize(40);
+            broken.resets[0].machine.resize(40);
             const auto b = verdict(mv::serialize(broken), m.endCycle + 5000);
             assert(b->movieState == 0 && b->movieVerdict == 0);
             assert(b->movieNote.find("could not be restored") != std::string::npos);
             std::printf("[6d] hard reset -> recorded at cycle %llu with a %zu-byte machine, replayed\n",
-                        static_cast<unsigned long long>(m.resets[0].cycle), m.resets[0].power.size());
+                        static_cast<unsigned long long>(m.resets[0].cycle), m.resets[0].machine.size());
         }
 
         // A REPLAY hit by the same thing stops without a verdict: interrupted, not wrong.

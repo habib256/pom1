@@ -8,14 +8,20 @@
 // checkpoint, stop a replay exactly where the next key or checkpoint is due,
 // judge it — and, new, CLOSE a movie when the machine is changed under it.
 //
-// WHY THE CUT. A movie holds a start state, keys and resets. A snapshot load,
-// a program load, a memory edit or a card change is none of those: the movie
-// does not carry it, so a replay ran straight through where it happened and
-// ended on a different machine — "DIVERGED", announced at the very end of the
-// replay, with no word of where or why. Now the recording is closed at the
-// last instant it still described (`machineChanged`), kept, and the reason is
-// said. A replay hit by the same thing stops without a verdict: it was not
-// wrong, it was interrupted.
+// WHEN THE MACHINE IS CHANGED UNDER A MOVIE. A hard reset, a program or
+// snapshot load, a memory edit, a card change, a jump: none of those is a key,
+// and a replay that ran straight through where one happened ended on a
+// different machine — "DIVERGED", with no word of where or why. A RECORDING now
+// goes through them: `machineChanged` marks the instant, and when the CPU next
+// runs the movie takes the machine AS IT STANDS — a snapshot, in the same
+// ordered list as the RESET key — which the replay restores on that cycle.
+// Taken when the CPU resumes rather than after each call, so a load followed by
+// a jump, or a burst of memory edits, costs one snapshot, and so that no
+// mutating entry point needs a second hook. A hard reset is the case that
+// forces the design: its RAM noise comes from the host, it cannot be re-done.
+// A movie with no room left for the snapshot is closed BEFORE the change, kept,
+// and the reason said. A REPLAY hit by a change stops without a verdict: it was
+// not wrong, it was interrupted.
 //
 // Like DebugCoordinator: a friend of the controller, header-only, included by
 // EmulationController.cpp alone. Methods that are entry points take
@@ -52,6 +58,7 @@ public:
     /// and may only run as far as its next key, checkpoint or end.
     int beforeRun(int budget)
     {
+        if (changed_) noteChange();
         if (!playing()) return budget;
         if (!replayStep()) return budget;
         return static_cast<int>(std::min<uint64_t>(static_cast<uint64_t>(budget),
@@ -72,10 +79,17 @@ public:
     void machineChanged(const char* why)
     {
         if (recording()) {
+            // [F] 1 MB: several times the largest snapshot a machine makes today.
+            if (session_.roomFor(1u << 20)) {
+                changed_ = true;                 // taken when the CPU resumes: noteChange()
+                changedAt_ = e_.emulatedCycles_;
+                return;
+            }
+            noteChange();                        // an earlier change on this cycle is still owed
             const movie::Movie m = session_.finishRecording(e_.movieClock(), stateHash());
             cut_ = movie::serialize(m);
             note_ = std::string("recording closed at cycle ") + std::to_string(m.endCycle) +
-                    " (" + std::to_string(m.keys.size()) + " keys kept): " + why;
+                    " (" + std::to_string(m.keys.size()) + " keys kept): the movie is full, at " + why;
             log().warn("Movie", note_);
         } else if (playing()) {
             session_.abort();
@@ -89,35 +103,12 @@ public:
 
     /// The RESET key is about to be pressed, through `vector` (stateMutex held,
     /// BEFORE it acts). A recording notes it: RESET is input, and the movie goes
-    /// through it. Anything else is hit by it like by any other change.
+    /// through it. A replay is hit by it like by any other change.
     void resetPressed(uint16_t vector)
     {
-        if (recording()) session_.recordReset(e_.movieClock(), vector);
-        else machineChanged("a reset");
-    }
-
-    /// A hard reset is about to happen (stateMutex held, BEFORE it acts). A
-    /// recording goes through it — see powerCycled(); a replay is interrupted,
-    /// and so is a recording with no room left for the snapshot it costs
-    /// (closed here, before the reset, so what is kept is a faithful movie).
-    void beforePowerCycle()
-    {
-        // [F] 1 MB: several times the largest snapshot a machine makes today.
-        if (!recording()) machineChanged("a hard reset");
-        else if (!session_.roomFor(1u << 20)) machineChanged("a hard reset, and the movie is full");
-    }
-
-    /// The hard reset is done (stateMutex held, the machine complete: RAM
-    /// reseeded, ROMs back, cards reset). A power cycle is not reproducible —
-    /// its noise comes from the host — so the recording carries the machine it
-    /// left, and the replay restores that on the same cycle.
-    void powerCycled()
-    {
-        if (!recording()) return;
-        session_.recordReset(e_.movieClock(), EmulationController::kDefaultResetVector,
-                             e_.memory->saveSnapshotToBuffer(e_.cpu.get()));
-        // The reset returned the RTC to the host clock: back on movie time.
-        pinClock(session_.clockStart(), session_.elapsed(e_.movieClock()));
+        if (!recording()) return machineChanged("a reset");
+        noteChange();                            // a change just before it comes first
+        session_.recordReset(e_.movieClock(), vector);
     }
 
     /// REQUIRES stateMutex. A rewind frame was just restored: the movie follows.
@@ -178,6 +169,7 @@ public:
         }
         cut_.clear();
         note_.clear();
+        changed_ = false;
         publishStatus();
         return true;
     }
@@ -189,6 +181,7 @@ public:
         std::lock_guard<PriorityMutex> lock(e_.stateMutex);
         switch (session_.state()) {
         case Session::State::Recording: {
+            noteChange();
             const movie::Movie m = session_.finishRecording(e_.movieClock(), stateHash());
             if (recorded) *recorded = movie::serialize(m);
             break;
@@ -266,16 +259,15 @@ private:
         }
         std::string why;
         if (!session_.resetsDue(e_.movieClock(), [this, &why](const movie::ResetEvent& r) {
-                if (r.power.empty()) {
+                if (r.machine.empty()) {
                     e_.memory->configureResetVectors(r.vector);   // what softReset() does, no more
                     e_.cpu->softReset();
                     return true;
                 }
-                // A power cycle: the machine the recording came out of it with.
-                // Keys typed just before it count on the timeline, and are wiped.
+                // A changed machine: the one the recording carried on with.
+                // Keys from before it count on the timeline; the machine holds them.
                 session_.deliverBefore(r, [this](uint8_t) { ++e_.keysDelivered_; });
-                if (!e_.memory->loadSnapshotFromBuffer(r.power, why, e_.cpu.get())) return false;
-                e_.keyboard.clear();                              // as hardReset() does
+                if (!e_.memory->loadSnapshotFromBuffer(r.machine, why, e_.cpu.get())) return false;
                 e_.preferredSoftResetVector = r.vector;
                 e_.programGeneration_.fetch_add(1, std::memory_order_relaxed);
                 pinClock(session_.clockStart(), session_.elapsed(e_.movieClock()));
@@ -283,7 +275,7 @@ private:
                 return true;
             })) {
             session_.abort();
-            note_ = "replay stopped: a power cycle in the movie could not be restored (" + why + ")";
+            note_ = "replay stopped: a machine change in the movie could not be restored (" + why + ")";
             log().warn("Movie", note_);
             publishStatus();
             return false;
@@ -307,7 +299,23 @@ private:
         return false;
     }
 
+    /// Recording: the machine was changed and the movie has not taken it yet.
+    /// Records it if the machine is still on the cycle of the change — a rewind
+    /// to an earlier frame since then took the change away with it.
+    void noteChange()
+    {
+        if (!changed_) return;
+        changed_ = false;
+        if (!recording() || changedAt_ != e_.emulatedCycles_) return;
+        session_.recordReset(e_.movieClock(), e_.preferredSoftResetVector,
+                             e_.memory->saveSnapshotToBuffer(e_.cpu.get()));
+        // A reset or a restore returned the RTC to the host clock: back on movie time.
+        pinClock(session_.clockStart(), session_.elapsed(e_.movieClock()));
+    }
+
     EmulationController& e_;
+    bool changed_ = false;       // recording: a change the movie still owes a snapshot for
+    uint64_t changedAt_ = 0;     // the emulated cycle it happened on
     Session session_;
     std::vector<uint8_t> cut_;   // a recording the machine closed, waiting to be collected
     std::string note_;           // the last thing worth telling the user
