@@ -141,7 +141,7 @@ than describing a target:
   list can only shrink.
 - **Frozen facades — and the septembre-2026 exception, which is the interesting
   part.** `memory_public_methods` (190) and
-  `controller_public_methods` (205) count declarations at class scope in
+  `controller_public_methods` (203) count declarations at class scope in
   `Memory.h` / `EmulationController.h`. The count, not the line total, is the
   property that matters: a facade shrinks by losing methods, and the old
   line-based ceilings say nothing about how much a caller can ask of the

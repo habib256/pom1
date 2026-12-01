@@ -75,7 +75,7 @@ les trois fenêtres hors de `MainWindow`), `controller_lines` 3418 → 3442 (le
 câblage de `debugCommand`, la décision d'arrêt après une tranche, le pas
 synchrone d'une machine déterministe), fan-out d'`EmulationController.h` 22 → 24
 (les panneaux et `debugger_steps_smoke`). En sens inverse :
-`controller_public_methods` 205 → 203, `mainwindow_lines` 17435 → 17369.
+`controller_public_methods` 205 → 203, `mainwindow_lines` 17435 → 17371.
 
 ### Repris de POM2 — lot 1 : chemins Windows, canal de contrôle, portes de CI
 
