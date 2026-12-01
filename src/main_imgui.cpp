@@ -564,6 +564,43 @@ static void pom1_macos_provision_user_data_dir()
 }
 #endif
 
+// ── The audio buffer ladder's memory: ini/audio.settings ────────────────────
+// One key, written by whoever owns the AudioDevice (GUI and headless alike), so
+// a Pi that climbed to 2048 frames yesterday does not crackle through the climb
+// again today. Its own file rather than ini/ui.settings: that one belongs to
+// the window, and a headless run has none.
+static int loadLearnedAudioPeriod()
+{
+    std::vector<uint8_t> bytes;
+    std::string error;
+    if (!pom1::readFileBounded("ini/audio.settings", 4096, "audio settings", bytes, error)) return 0;
+    const std::string text(bytes.begin(), bytes.end());
+    const std::string key = "buffer_frames=";
+    const std::size_t at = text.find(key);
+    return at == std::string::npos ? 0 : std::atoi(text.c_str() + at + key.size());
+}
+
+static void saveLearnedAudioPeriod(uint32_t frames)
+{
+    std::error_code ec;
+    std::filesystem::create_directories("ini", ec);
+    const std::string text = "buffer_frames=" + std::to_string(frames) + "\n";
+    std::string error;
+    if (!pom1::writeFileAtomic(std::string("ini/audio.settings"), text.data(), text.size(), error))
+        pom1::log().warn("Audio", error);
+}
+
+/// maintain() plus the ladder's persistence, for both loops that own a device.
+[[maybe_unused]] static void maintainAudio(AudioDevice& device, uint32_t& savedPeriod)
+{
+    device.maintain(std::chrono::duration<double>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+    if (device.learnedPeriodFrames() != savedPeriod) {
+        savedPeriod = device.learnedPeriodFrames();
+        saveLearnedAudioPeriod(savedPeriod);
+    }
+}
+
 #if !POM1_IS_WASM
 // Headless driver (--headless): run the emulator with no GLFW window / GL /
 // ImGui — for CI and scripted runs (telemetry golden-trace, lock-step game
@@ -820,43 +857,6 @@ static void saveTapeOnExit(EmulationController& emu, const pom1::CliPlan& plan)
     else
         pom1::log().error("POM1", "Failed to save cassette to '" +
                                   plan.saveTapePath + "': " + err);
-}
-
-// ── The audio buffer ladder's memory: ini/audio.settings ────────────────────
-// One key, written by whoever owns the AudioDevice (GUI and headless alike), so
-// a Pi that climbed to 2048 frames yesterday does not crackle through the climb
-// again today. Its own file rather than ini/ui.settings: that one belongs to
-// the window, and a headless run has none.
-static int loadLearnedAudioPeriod()
-{
-    std::vector<uint8_t> bytes;
-    std::string error;
-    if (!pom1::readFileBounded("ini/audio.settings", 4096, "audio settings", bytes, error)) return 0;
-    const std::string text(bytes.begin(), bytes.end());
-    const std::string key = "buffer_frames=";
-    const std::size_t at = text.find(key);
-    return at == std::string::npos ? 0 : std::atoi(text.c_str() + at + key.size());
-}
-
-static void saveLearnedAudioPeriod(uint32_t frames)
-{
-    std::error_code ec;
-    std::filesystem::create_directories("ini", ec);
-    const std::string text = "buffer_frames=" + std::to_string(frames) + "\n";
-    std::string error;
-    if (!pom1::writeFileAtomic(std::string("ini/audio.settings"), text.data(), text.size(), error))
-        pom1::log().warn("Audio", error);
-}
-
-/// maintain() plus the ladder's persistence, for both loops that own a device.
-static void maintainAudio(AudioDevice& device, uint32_t& savedPeriod)
-{
-    device.maintain(std::chrono::duration<double>(
-        std::chrono::steady_clock::now().time_since_epoch()).count());
-    if (device.learnedPeriodFrames() != savedPeriod) {
-        savedPeriod = device.learnedPeriodFrames();
-        saveLearnedAudioPeriod(savedPeriod);
-    }
 }
 
 static int runHeadless(pom1::CliPlan& plan)
@@ -1570,7 +1570,7 @@ int main(int argc, char* argv[])
     AudioDevice audioDevice(/*initializeHardware=*/true,
                             plan.audioLatencyMs ? *plan.audioLatencyMs : 0);
     audioDevice.restoreLearnedPeriod(loadLearnedAudioPeriod());
-    uint32_t savedAudioPeriod = audioDevice.learnedPeriodFrames();
+    [[maybe_unused]] uint32_t savedAudioPeriod = audioDevice.learnedPeriodFrames();
     MainWindow_ImGui mainWindow(&audioDevice);
     // Before anything renders: the first render() frame loads ini/ui.settings
     // and applies the theme, which bakes zoom × DPI into the style.
@@ -1748,6 +1748,7 @@ int main(int argc, char* argv[])
             glfwSetWindowSize(c->window, targetW, targetH);
         }
 
+        c->mainWindow->beforeFrame();   // a preset picked last frame lands between frames
         pom1::renderer()->beginFrame();
         ImGui_ImplGlfw_NewFrame();
 
@@ -1813,6 +1814,7 @@ int main(int argc, char* argv[])
         }
 
         // Start the Dear ImGui frame
+        mainWindow.beforeFrame();   // a preset picked last frame lands between frames
         pom1::renderer()->beginFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
