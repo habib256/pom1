@@ -5,6 +5,7 @@
 // (Interface Age, Oct. 1976).
 
 #include "PR40Printer.h"
+#include "Utf8Path.h"
 #include "SnapshotIO.h"
 
 #include <algorithm>
@@ -166,7 +167,7 @@ void PR40Printer::deserialize(pom1::SnapshotReader& r)
 bool PR40Printer::savePaperRoll(const std::string& path, std::string& error) const
 {
     std::lock_guard<decltype(cardMutex)> lock(cardMutex);
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    std::ofstream f(pom1::fsPath(path), std::ios::binary | std::ios::trunc);
     if (!f) { error = "cannot open '" + path + "' for writing"; return false; }
     for (const auto& line : paperLines) {
         f << line << '\n';

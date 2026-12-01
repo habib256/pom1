@@ -25,6 +25,7 @@
 // cc65-gated + POSIX (mkdtemp), skip 77 like the other toolchain tests.
 
 #include "DbgFile.h"
+#include "Utf8Path.h"
 #include "M6502.h"
 #include "Memory.h"
 // Memory's unique_ptr<Peripheral> members need complete types at destruction.
@@ -116,8 +117,8 @@ int main()
     const std::string srcS = dir + "/prog.s", cfg = dir + "/prog.cfg";
     const std::string obj = dir + "/prog.o", bin = dir + "/prog.bin";
     const std::string dbg = dir + "/prog.dbg";
-    std::ofstream(srcS) << kProgS;
-    std::ofstream(cfg) << kCfg;
+    std::ofstream(pom1::fsPath(srcS)) << kProgS;
+    std::ofstream(pom1::fsPath(cfg)) << kCfg;
 
     if (std::system(("ca65 -g -o " + obj + " " + srcS).c_str()) != 0) {
         std::fprintf(stderr, "FAIL: ca65 -g\n");
@@ -131,7 +132,7 @@ int main()
 
     // ---- The Bench's parse step ----
     std::string dbgText;
-    { std::ifstream f(dbg); std::stringstream ss; ss << f.rdbuf(); dbgText = ss.str(); }
+    { std::ifstream f(pom1::fsPath(dbg)); std::stringstream ss; ss << f.rdbuf(); dbgText = ss.str(); }
     const pom1::DbgLineInfo info = pom1::parseDbgFile(dbgText, srcS);
     if (!info.ok) {
         std::fprintf(stderr, "FAIL: parseDbgFile: %s\n", info.error.c_str());
@@ -140,7 +141,7 @@ int main()
 
     // ---- Load the program into a real machine ----
     std::vector<uint8_t> image;
-    { std::ifstream f(bin, std::ios::binary);
+    { std::ifstream f(pom1::fsPath(bin), std::ios::binary);
       image.assign(std::istreambuf_iterator<char>(f),
                    std::istreambuf_iterator<char>()); }
     assert(!image.empty());

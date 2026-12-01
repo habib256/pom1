@@ -4,6 +4,7 @@
 // Pom1TmsPaintHost — see Pom1TmsPaintHost.h.
 
 #include "Pom1TmsPaintHost.h"
+#include "Utf8Path.h"
 #include "ResourceLocator.h"
 
 #include "EmulationController.h"
@@ -61,8 +62,8 @@ std::string Pom1TmsPaintHost::browseDir() const
         fs::path tms = root / "TMS";
         if (!fs::is_directory(tms, ec)) fs::create_directories(tms, ec);
         fs::path canon = fs::canonical(tms, ec);
-        if (!ec) return canon.string();
-        return tms.string();
+        if (!ec) return pom1::utf8(canon);
+        return pom1::utf8(tms);
     }
     return std::string();
 }
@@ -80,7 +81,7 @@ namespace {
 tmspaint::DevSpriteCategory parseSpriteFile(const std::filesystem::path& file)
 {
     tmspaint::DevSpriteCategory cat;
-    std::string stem = file.stem().string();               // sprites_creatures
+    std::string stem = pom1::utf8(file.stem());               // sprites_creatures
     if (stem.rfind("sprites_", 0) == 0) stem = stem.substr(8);
     cat.name = stem;
 
@@ -113,7 +114,7 @@ std::vector<tmspaint::DevSpriteCategory> Pom1TmsPaintHost::devSprites()
     std::vector<fs::path> files;
     for (const auto& e : fs::directory_iterator(dir, ec)) {
         const auto p = e.path();
-        const std::string fn = p.filename().string();
+        const std::string fn = pom1::utf8(p.filename());
         // Catalogue files are "sprites_<cat>.asm" (plural); skip the singular
         // "sprite_helpers.asm" / "sprite_triangle.asm" tooling.
         if (p.extension() == ".asm" && fn.rfind("sprites_", 0) == 0)
@@ -170,7 +171,7 @@ bool Pom1TmsPaintHost::liveFramebuffer(uint32_t* outRgba)
 
 bool Pom1TmsPaintHost::loadVram(const std::string& path, std::string& err)
 {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
+    std::FILE* f = pom1::fopenUtf8(path, "rb");
     if (!f) { err = std::string("Cannot open: ") + path; return false; }
     std::vector<uint8_t> buf(TMS9918::kVramSize, 0);
     const size_t n = std::fread(buf.data(), 1, buf.size(), f);
@@ -190,7 +191,7 @@ bool Pom1TmsPaintHost::saveVram(const std::string& path, std::string& err)
     if (!emu_) { err = "No emulator"; return false; }
     std::vector<uint8_t> buf(TMS9918::kVramSize, 0);
     emu_->readTms9918Vram(buf.data());
-    std::FILE* f = std::fopen(path.c_str(), "wb");
+    std::FILE* f = pom1::fopenUtf8(path, "wb");
     if (!f) { err = std::string("Cannot write: ") + path; return false; }
     const size_t n = std::fwrite(buf.data(), 1, buf.size(), f);
     std::fclose(f);

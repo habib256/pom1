@@ -19,6 +19,7 @@
 // at each method.
 
 #include "Pom1BenchHost.h"
+#include "Utf8Path.h"
 #include "ResourceLocator.h"
 #include "Pom1BenchTargets.h"
 #include "LogoProgramLoader.h"        // logo:: — LOGO listing loader
@@ -92,7 +93,7 @@ bench::BuildResult Pom1BenchHost::injectBasic(int target, const std::string& src
     // Resolve through POM1's single search order (`ResourceLocator.h`) — this
     // used to take a list of "x", "../x", "../../x" spellings per call site.
     auto findRom = [](const char* rel) -> std::string {
-        return pom1::ResourceLocator::defaultLocator().find(rel).string();
+        return pom1::utf8(pom1::ResourceLocator::defaultLocator().find(rel));
     };
 
     // 1) For the TMS9918 Applesoft, the interpreter lives in the UPPER bank of the
@@ -377,7 +378,7 @@ bench::BuildResult Pom1BenchHost::injectBasic(int target, const std::string& src
         const fs::path tmp = benchScratchDir(ec) / "pom1_basic_tokenized.txt";
         { std::ofstream o(tmp, std::ios::binary);
           o.write(prog.hex.data(), static_cast<std::streamsize>(prog.hex.size())); }
-        const bool ok = emu->loadHexDump(tmp.string(), loadedEntry, err, &loaded);
+        const bool ok = emu->loadHexDump(pom1::utf8(tmp), loadedEntry, err, &loaded);
         fs::remove(tmp, ec);
         if (!ok) {
             restoreRelaxedMachine();
@@ -489,7 +490,7 @@ bench::BuildResult Pom1BenchHost::injectLogo(int target, const std::string& src,
             r.status = interp + ": ROM not found"; r.ok = false; return r;
         }
     } else {
-        gen2RomPath = pom1::ResourceLocator::defaultLocator().find("roms/logo-gen2.rom").string();
+        gen2RomPath = pom1::utf8(pom1::ResourceLocator::defaultLocator().find("roms/logo-gen2.rom"));
         if (gen2RomPath.empty()) {
             r.console = "[bench] " + interp + ": roms/logo-gen2.rom not found.\n"
                         "[bench] aborting injection; machine left unchanged.\n";

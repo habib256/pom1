@@ -3,6 +3,7 @@
 // a ProDOS .po disk image via LBA block reads/writes.
 
 #include "CFFA1.h"
+#include "Utf8Path.h"
 #include "Logger.h"
 #include "SnapshotIO.h"
 #include <cstring>
@@ -46,7 +47,7 @@ bool CFFA1::openDiskImage(const std::string& path)
 {
     closeDiskImage();
     diskImagePath = path;
-    diskFile.open(path, std::ios::in | std::ios::out | std::ios::binary);
+    diskFile.open(pom1::fsPath(path), std::ios::in | std::ios::out | std::ios::binary);
     if (!diskFile.is_open()) {
         pom1::log().warn("CF", "Cannot open disk image: " + path);
         ataStatus = 0x00; // no device

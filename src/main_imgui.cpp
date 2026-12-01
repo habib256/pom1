@@ -8,6 +8,8 @@
 #include <mutex>
 #include <GLFW/glfw3.h>
 #include "POM1Build.h"
+#include "Utf8Path.h"
+#include "Utf8Args.h"
 #include "PomVersion.h"   // POM1_VERSION_STRING (generated from VERSION)
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
@@ -46,6 +48,9 @@
 // paint + sprite editors' savePng (Pom1HgrPaintHost / Pom1TmsPaintHost) call
 // stbi_write_png unconditionally, so WASM needs the impl linked too — without
 // this outside the !WASM guard the WASM link fails with undefined stbi_write_png.
+// stb opens its files with fopen; this makes it treat the name as UTF-8 on
+// Windows (MultiByteToWideChar + _wfopen) instead of the ANSI code page.
+#define STBIW_WINDOWS_UTF8
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic push
@@ -166,7 +171,7 @@ static std::string find_app_icon_path()
     // layouts around it — ResourceLocator.h owns that order for every POM1
     // resource. This function used to carry its own cwd walk plus a Win32-only
     // GetModuleFileNameA copy of the exe-relative half.
-    return pom1::ResourceLocator::defaultLocator().find("pic/icon.png").string();
+    return pom1::utf8(pom1::ResourceLocator::defaultLocator().find("pic/icon.png"));
 }
 #endif  // !defined(__APPLE__)
 
@@ -180,8 +185,8 @@ static std::string find_font_path(const char* kFile)
     // named "build/fonts" for a run from the repo root against a build tree;
     // the locator's executable-derived roots cover that case and the Win32
     // next-to-the-exe one it used to spell out by hand.
-    return pom1::ResourceLocator::defaultLocator()
-        .find(std::string("fonts/") + kFile).string();
+    return pom1::utf8(pom1::ResourceLocator::defaultLocator()
+        .find(std::string("fonts/") + kFile));
 }
 
 /// sans fa-solid-900.ttf, ImGui affiche « ? » à la place des icônes Font Awesome.
@@ -234,8 +239,8 @@ static void capture_screenshot_to_png(TerminalCard& card)
         return;
     }
 
-    fs::path absPath = fs::absolute(relPath, ec);
-    card.setScreenshotResult(ec ? std::string(relPath) : absPath.string(), true);
+    fs::path absPath = fs::absolute(pom1::fsPath(relPath), ec);
+    card.setScreenshotResult(ec ? std::string(relPath) : pom1::utf8(absPath), true);
 }
 #endif
 
@@ -485,7 +490,7 @@ static void pom1_macos_provision_user_data_dir()
     char buf[PATH_MAX];
     uint32_t n = sizeof(buf);
     if (_NSGetExecutablePath(buf, &n) != 0) return;
-    fs::path exe = fs::canonical(buf, ec);
+    fs::path exe = fs::canonical(pom1::fsPath(buf), ec);
     if (ec) return;
     // exe = <Bundle>/Contents/MacOS/POM1 → <Bundle>/Contents/Resources/
     fs::path resourcesDir = exe.parent_path().parent_path() / "Resources";
@@ -505,9 +510,9 @@ static void pom1_macos_provision_user_data_dir()
     }
 
     // ---- Compute ~/Library/Application Support/POM1/ -----------------------
-    const char* home = std::getenv("HOME");
-    if (!home || !*home) return;
-    fs::path userDataDir = fs::path(home) / "Library"
+    const fs::path home = pom1::envPath("HOME");
+    if (home.empty()) return;
+    fs::path userDataDir = home / "Library"
                                           / "Application Support" / "POM1";
     fs::create_directories(userDataDir, ec);
     if (ec) return;
@@ -520,8 +525,8 @@ static void pom1_macos_provision_user_data_dir()
         "roms", "fonts", "software", "pic", "cassettes", "sketchs"
     };
     for (const char* name : kReadOnlyDirs) {
-        fs::path link   = userDataDir / name;
-        fs::path target = resourcesDir / name;
+        fs::path link   = userDataDir / pom1::fsPath(name);
+        fs::path target = resourcesDir / pom1::fsPath(name);
         if (!fs::is_directory(target, ec)) continue;  // missing in bundle; skip
 
         bool recreate = true;
@@ -541,9 +546,9 @@ static void pom1_macos_provision_user_data_dir()
     // doesn't exist at all.
     static constexpr const char* kWritableDirs[] = { "sdcard", "cfcard", "disks" };
     for (const char* name : kWritableDirs) {
-        fs::path dst = userDataDir / name;
+        fs::path dst = userDataDir / pom1::fsPath(name);
         if (fs::exists(dst, ec)) continue;
-        fs::path src = resourcesDir / name;
+        fs::path src = resourcesDir / pom1::fsPath(name);
         if (!fs::is_directory(src, ec)) {
             fs::create_directories(dst, ec);
             continue;
@@ -752,7 +757,7 @@ static int playMovieHeadless(EmulationController& emu, const pom1::CliPlan& plan
             return 2;
         }
         std::error_code ec;
-        std::filesystem::create_directories(plan.movieFramesDir, ec);
+        std::filesystem::create_directories(pom1::fsPath(plan.movieFramesDir), ec);
     }
 
     auto gen2 = std::make_unique<GraphicsCard>();   // ~430 KB of pixel buffers
@@ -771,7 +776,7 @@ static int playMovieHeadless(EmulationController& emu, const pom1::CliPlan& plan
         char name[32];
         std::snprintf(name, sizeof(name), "frame_%06llu.png",
                       static_cast<unsigned long long>(frames++));
-        const std::string path = (std::filesystem::path(plan.movieFramesDir) / name).string();
+        const std::string path = pom1::utf8((pom1::fsPath(plan.movieFramesDir) / pom1::fsPath(name)));
         const uint32_t* rgba = nullptr;
         int w = 0, h = 0;
         if (source == Source::Tms) {
@@ -1124,6 +1129,9 @@ static int runHeadless(pom1::CliPlan& plan)
 
 int main(int argc, char* argv[])
 {
+    // UTF-8 arguments whatever the Windows code page; first, before anything
+    // reads argv (Utf8Args.h).
+    pom1::Utf8Args utf8Args(argc, argv);
 #if !POM1_IS_WASM && defined(__APPLE__)
     // MUST precede the logger: this chdirs into ~/Library/Application Support/
     // POM1/, and the logger's file sink resolves `logs/pom1.log` against the
@@ -1776,7 +1784,8 @@ int main(int argc, char* argv[])
         pom1::renderer()->renderDrawData(ImGui::GetDrawData());
 
         // TEMP DEBUG: one-shot backbuffer dump when POM1_DEBUG_DUMP is set.
-        if (const char* dp = getenv("POM1_DEBUG_DUMP")) {
+        if (const std::string dumpPath = pom1::envUtf8("POM1_DEBUG_DUMP"); !dumpPath.empty()) {
+            const char* dp = dumpPath.c_str();
             static int dbgFrame = 0;
             ++dbgFrame;
             if (dbgFrame % 60 == 0) fprintf(stderr, "[DBG] frame %d\n", dbgFrame);

@@ -8,6 +8,7 @@
 //   - deleteFile zeros the dir slot and frees the chain.
 
 #include "D64Image.h"
+#include "Utf8Path.h"
 
 #include <cassert>
 #include <cstdio>
@@ -133,14 +134,14 @@ static void check_save_load_round_trip() {
 
     // Save to a temp path, mount fresh, read. Test-only path; no security context.
     auto base = std::filesystem::temp_directory_path() / "pom1_d64_smoke.d64";
-    std::string path = base.string();
+    std::string path = pom1::utf8(base);
     std::error_code rmEc;
-    std::filesystem::remove(path, rmEc);
+    std::filesystem::remove(pom1::fsPath(path), rmEc);
 
     // Manual file write — D64Image::save needs path_, set via mount() but that requires existing file.
     // Workaround: write raw bytes ourselves, then mount.
     {
-        std::FILE* f = std::fopen(path.c_str(), "wb");
+        std::FILE* f = pom1::fopenUtf8(path, "wb");
         REQUIRE(f);
         std::fwrite(img.rawBytes().data(), 1, img.rawBytes().size(), f);
         std::fclose(f);

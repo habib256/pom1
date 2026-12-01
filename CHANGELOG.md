@@ -54,6 +54,58 @@ contient que des corrections courtes.
 - `CLAUDE.md` et `doc/TESTING.md` annonçaient `controller_public_methods` à 203 ;
   la baseline est à 206 depuis les movies (1.9.8).
 
+### Repris de POM2 — les chemins sont en UTF-8 à la frontière de l'OS, dans chaque binaire
+
+Le manifeste du lot 1 ne couvrait que `POM1.exe` : ni les exécutables de test,
+ni un Windows antérieur à 10 1903, ni un futur cœur libretro, qui tourne dans le
+processus de RetroArch avec sa page de code. La page de code n'est pas à nous ;
+le code, si.
+
+- **`src/Utf8Path.h`** (`pom1::fsPath`, `utf8`, `utf8Generic`, `fopenUtf8`,
+  `envPath`, `envUtf8`) et **`src/Utf8Args.h`** (la ligne de commande relue en
+  large, première ligne de `main`), repris de POM2. Identité sur POSIX.
+- **36 fichiers de `src/` convertis**, environ 540 passages. Un grep n'en voyait que 313 :
+  les conversions implicites `std::string` → `path` (`fs::exists(str)`,
+  `dir / nom`, `std::ifstream f(str)`) ont été trouvées par une passe de
+  compilation sur une copie des en-têtes libc++ marquée `[[deprecated]]` —
+  636 diagnostics, dont 94 littéraux ASCII laissés tels quels.
+- **Ce que la STL ne voit pas** : `fopen` (10 sites), stb
+  (`STBI_WINDOWS_UTF8`, `STBIW_WINDOWS_UTF8`), miniaudio
+  (`ma_decoder_init_file_w`), `getenv` des chemins, et les API Win32 étroites —
+  `GetModuleFileNameA` → `W` (deux sites), `_popen` → `_wpopen`,
+  `_putenv_s` → `_wputenv_s`.
+- **Garde** `tools/check_utf8_paths.py` (ctest `utf8_paths_sync`, analyseur
+  testé par `utf8_paths_selftest`), sur `src/` et sur `tests/`, et **preuve**
+  `utf8_paths_smoke` : les chargeurs de POM1 traversent un dossier nommé en
+  latin, cyrillique et kanji à la fois.
+- **Les tests suivent la même règle** : 37 fichiers de `tests/` convertis
+  (212 diagnostics), `Utf8Args` dans les douze `main` qui lisent `argv`.
+  Aucun exécutable de test ne porte donc le manifeste — la suite prouve le
+  code, pas le manifeste, et rien ne dépend d'une fusion de manifeste par MSVC
+  sur 130 cibles.
+- **cc65 a un `main` étroit** et lit sa ligne de commande dans la page de code
+  du *système*. Un chemin que cette page sait écrire lui arrive intact. Pour
+  un chemin qu'elle ne sait pas écrire, `bench::childPathArg` remplace le
+  début du chemin, jusqu'au composant le plus profond qu'elle ne sait pas
+  écrire, par son nom court 8.3 et garde le reste ; `runCapture` remet
+  l'orthographe de l'utilisateur dans les messages de l'outil et décode en
+  UTF-8 une sortie rendue en ANSI. Reste hors d'atteinte : un volume sans
+  noms 8.3, ou un fichier à *créer* dont le nom lui-même n'est pas dans la
+  page. `process_util_smoke` épingle `isValidUtf8` et `childPathArg`.
+- **Licence** : les deux helpers portent l'en-tête GPL-3.0-or-later de leur
+  origine POM2 — même auteur, et c'est la licence de POM1 (`LICENSE`).
+- **Non exécuté sur Windows.** Les sources converties — `src/`, `tests/` et
+  les blocs `_WIN32` — passent `-fsyntax-only` sous un compilateur croisé
+  MinGW ; rien n'a tourné. C'est le job Windows de la CI qui tranchera, avec
+  `utf8_paths_smoke` et `process_util_smoke`.
+- **Cliquets relevés, pour ce chantier** : `controller_lines` 3 423 → 3 424 et
+  `mainwindow_lines` 17 429 → 17 435 (la ligne `#include "Utf8Path.h"` dans
+  cinq fichiers, plus les deux lignes `STBI_WINDOWS_UTF8`) ; fan-out de
+  `EmulationController.h` 21 → 22 (`utf8_paths_smoke` passe par la vraie
+  façade : `loadBinary`, `saveMemoryRange`, snapshots). Aucune méthode
+  publique ajoutée : `controller_public_methods` et `memory_public_methods`
+  ne bougent pas.
+
 ## [1.9.8] — 2026-11-16 — « Ghost Cycles »
 
 Le 6502 émule désormais **ses cycles de bus fantômes** (lectures factices des

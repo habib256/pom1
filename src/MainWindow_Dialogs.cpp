@@ -6,6 +6,7 @@
 // Reference, Display Settings, Memory Settings.
 
 #include "MainWindow_ImGui.h"
+#include "Utf8Path.h"
 #include "MainWindow_Internal.h"
 #include "ResourceLocator.h"
 #include "POM1Build.h"
@@ -49,6 +50,8 @@
 #include <string>
 #include <vector>
 
+// stbi_load opens with fopen; treat the name as UTF-8 on Windows (Utf8Path.h).
+#define STBI_WINDOWS_UTF8
 #define STB_IMAGE_IMPLEMENTATION
 #include "third_party/stb/stb_image.h"
 
@@ -82,8 +85,8 @@ static std::string find_pic_file_path(const char* relBasename)
     // walk this used to spell out, plus the next-to-the-exe half that only
     // existed under #if defined(_WIN32) — so a Linux or macOS build launched
     // from anywhere but the tree simply showed no photo.
-    return pom1::ResourceLocator::defaultLocator()
-        .find(std::string("pic/") + relBasename).string();
+    return pom1::utf8(pom1::ResourceLocator::defaultLocator()
+        .find(std::string("pic/") + relBasename));
 #endif
 }
 
@@ -93,8 +96,8 @@ static std::string find_about_photo_jpeg_path()
 #if POM1_IS_WASM
     return std::string("pic/") + kAboutPhotoFile;
 #else
-    return pom1::ResourceLocator::defaultLocator()
-        .find(std::string("pic/") + kAboutPhotoFile).string();
+    return pom1::utf8(pom1::ResourceLocator::defaultLocator()
+        .find(std::string("pic/") + kAboutPhotoFile));
 #endif
 }
 
@@ -126,7 +129,7 @@ void picFetchOnLoad(void* arg, void* data, int size)
     const std::string path = "pic/" + *basename;
     bool ok = false;
     if (data && size > 0) {
-        if (FILE* f = std::fopen(path.c_str(), "wb")) {
+        if (FILE* f = pom1::fopenUtf8(path, "wb")) {
             ok = std::fwrite(data, 1, static_cast<size_t>(size), f)
                  == static_cast<size_t>(size);
             std::fclose(f);
@@ -152,7 +155,7 @@ PicFetch ensurePicFetched(const char* basename)
     // Already in MEMFS? That is the two preloaded files (MEMFS does not
     // survive a reload, so a past session's fetches don't land here).
     const std::string path = std::string("pic/") + basename;
-    if (FILE* f = std::fopen(path.c_str(), "rb")) {
+    if (FILE* f = pom1::fopenUtf8(path, "rb")) {
         std::fclose(f);
         states[basename] = PicFetch::Ready;
         return PicFetch::Ready;

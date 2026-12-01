@@ -26,6 +26,7 @@
 // avalanche; instantiating Memory here needs the full types so the unique_ptr
 // destructors are emitted (same pattern as hex_dump_multi_zone).
 #include "TMS9918.h"      // IWYU pragma: keep
+#include "Utf8Path.h"
 #include "WiFiModem.h"    // IWYU pragma: keep
 #include "TerminalCard.h" // IWYU pragma: keep
 #include "A1IO_RTC.h"     // IWYU pragma: keep
@@ -77,7 +78,7 @@ Image loadThroughHexParser(const std::filesystem::path& path)
     Memory mem;
     Image img;
     uint16_t addr = 0;
-    int rc = mem.loadHexDump(path.string().c_str(), addr, &img.bytes, &img.zones);
+    int rc = mem.loadHexDump(pom1::utf8(path).c_str(), addr, &img.bytes, &img.zones);
     assert(rc == 0 && "loadHexDump rejected a well-formed dump");
     img.runAddr = addr;
     for (int i = 0; i < 16; ++i) img.lo.push_back(mem.getMemoryPointer()[0x0300 + i]);
@@ -143,7 +144,7 @@ int main()
 
     for (int i = 0; i < pom1::kHexDumpExtensionCount; ++i) {
         const std::filesystem::path copy =
-            scratchDir() / (std::string("fixture.") + pom1::kHexDumpExtensions[i]);
+            scratchDir() / pom1::fsPath((std::string("fixture.") + pom1::kHexDumpExtensions[i]));
         std::filesystem::copy_file(ref, copy,
                                    std::filesystem::copy_options::overwrite_existing, ec);
         assert(!ec && "could not stage the renamed fixture");

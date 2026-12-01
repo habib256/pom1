@@ -19,6 +19,7 @@
 //
 // ROM path: $POM1_ASTMS_ROM, else roms/codetank/Codetank_BASIC_LOGO.rom (upper bank).
 #include "TMS9918.h"
+#include "Utf8Path.h"
 #include "WiFiModem.h"    // IWYU pragma: keep
 #include "TerminalCard.h" // IWYU pragma: keep
 #include "A1IO_RTC.h"     // IWYU pragma: keep
@@ -49,9 +50,10 @@ bool loadRom(Memory& mem)
     // The interpreter lives in the UPPER bank of Codetank_BASIC_LOGO.rom (the
     // stabilised language cartridge); take bytes [$4000:$8000] into the $4000 CodeTank window.
     // A <=16 KB standalone .bin (via POM1_ASTMS_ROM) is taken whole.
-    const char* env = std::getenv("POM1_ASTMS_ROM");
+    const std::string envText = pom1::envUtf8("POM1_ASTMS_ROM");
+    const char* env = envText.empty() ? nullptr : envText.c_str();
     const std::string path = env ? env : "roms/codetank/Codetank_BASIC_LOGO.rom";
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom1::fsPath(path), std::ios::binary);
     std::vector<unsigned char> buf;
     if (f) buf.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
     if (buf.empty()) {

@@ -16,6 +16,7 @@
 // asynchronous CPU between the jump and the first synchronous step.
 
 #include "CliDispatcher.h"
+#include "Utf8Path.h"
 #include "PresetFile.h"
 #include "EmulationController.h"
 #include "EmulationSnapshot.h"
@@ -281,7 +282,7 @@ void testRunThenStepNeverStartsAsyncCpu()
     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
     const std::filesystem::path binary =
         std::filesystem::temp_directory_path() /
-        ("pom1_cli_load_run_step_" + std::to_string(nonce) + ".bin");
+        pom1::fsPath(("pom1_cli_load_run_step_" + std::to_string(nonce) + ".bin"));
     {
         const unsigned char program[] = {
             0xE6, 0x00,                         // INC $00
@@ -295,7 +296,7 @@ void testRunThenStepNeverStartsAsyncCpu()
     CliAction load;
     load.kind = CliAction::Kind::Load;
     load.addressI = 0x0300;
-    load.pathS = binary.string();
+    load.pathS = pom1::utf8(binary);
     CliAction run;
     run.kind = CliAction::Kind::Run;
     run.addressI = 0x0300;

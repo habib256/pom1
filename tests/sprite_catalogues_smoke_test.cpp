@@ -28,6 +28,8 @@
 //      the same order, as the TMS master it was generated from.
 
 #include "HgrSpriteAsmExport.h"
+#include "Utf8Args.h"
+#include "Utf8Path.h"
 #include "TmsSpriteAsmExport.h"
 
 #include <algorithm>
@@ -51,7 +53,7 @@ std::string readFile(const fs::path& p)
 {
     std::ifstream in(p);
     if (!in) {
-        std::fprintf(stderr, "cannot open %s\n", p.string().c_str());
+        std::fprintf(stderr, "cannot open %s\n", pom1::utf8(p).c_str());
         std::exit(2);
     }
     return std::string((std::istreambuf_iterator<char>(in)),
@@ -75,7 +77,7 @@ std::vector<fs::path> catalogues(const fs::path& dir, const std::string& suffix)
     std::vector<fs::path> out;
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(dir, ec)) {
-        const std::string fn = e.path().filename().string();
+        const std::string fn = pom1::utf8(e.path().filename());
         if (e.is_regular_file(ec) && fn.rfind("sprites_", 0) == 0 &&
             e.path().extension() == ".asm" &&
             (suffix.empty() || (fn.size() > suffix.size() &&
@@ -99,7 +101,8 @@ void check(bool ok, const std::string& what)
 
 int main(int argc, char** argv)
 {
-    const fs::path root = (argc > 1) ? fs::path(argv[1]) : fs::path("..");
+    pom1::Utf8Args utf8Args(argc, argv);
+    const fs::path root = (argc > 1) ? pom1::fsPath(argv[1]) : fs::path("..");
     const fs::path hgrDir = root / "dev" / "lib" / "gen2" / "sprites";
     const fs::path tmsDir = root / "dev" / "lib" / "tms9918";
 
@@ -107,13 +110,13 @@ int main(int argc, char** argv)
     const auto tmsFiles = catalogues(tmsDir, "");
     if (hgrFiles.empty() || tmsFiles.empty()) {
         std::fprintf(stderr, "no catalogues under %s / %s — wrong root?\n",
-                     hgrDir.string().c_str(), tmsDir.string().c_str());
+                     pom1::utf8(hgrDir).c_str(), pom1::utf8(tmsDir).c_str());
         return 2;
     }
 
     // ── 1-3. HGR catalogues ──────────────────────────────────────────────
     for (const fs::path& f : hgrFiles) {
-        const std::string name = f.filename().string();
+        const std::string name = pom1::utf8(f.filename());
         const std::string text = readFile(f);
         const auto sprites = hgrsprite::parseSpritesAsm(text, kHgrSpriteBytes);
 
@@ -136,7 +139,7 @@ int main(int argc, char** argv)
 
     // ── 1-3. TMS catalogues ──────────────────────────────────────────────
     for (const fs::path& f : tmsFiles) {
-        const std::string name = f.filename().string();
+        const std::string name = pom1::utf8(f.filename());
         const std::string text = readFile(f);
         const auto sprites = tmssprite::parseSpritesAsm(text, kTmsSpriteBytes);
 
@@ -165,12 +168,12 @@ int main(int argc, char** argv)
     // it is invisible otherwise: both files parse fine on their own.
     int pairs = 0;
     for (const fs::path& hgr : hgrFiles) {
-        std::string stem = hgr.filename().string();      // sprites_building_hgr.asm
+        std::string stem = pom1::utf8(hgr.filename());      // sprites_building_hgr.asm
         stem = stem.substr(0, stem.size() - std::string("_hgr.asm").size());
-        const fs::path tms = tmsDir / (stem + ".asm");
+        const fs::path tms = tmsDir / pom1::fsPath((stem + ".asm"));
         if (!fs::exists(tms)) {
-            check(false, hgr.filename().string() +
-                         ": no TMS master at " + tms.filename().string());
+            check(false, pom1::utf8(hgr.filename()) +
+                         ": no TMS master at " + pom1::utf8(tms.filename()));
             continue;
         }
         ++pairs;

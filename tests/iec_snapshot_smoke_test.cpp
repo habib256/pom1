@@ -8,6 +8,7 @@
 // snapshot smoke test exercises CFFA1 alongside other cards.
 
 #include "TMS9918.h"
+#include "Utf8Path.h"
 #include "WiFiModem.h"
 #include "TerminalCard.h"
 #include "A1IO_RTC.h"
@@ -47,7 +48,7 @@ int main() {
     std::error_code rmEc;
     std::filesystem::remove(path, rmEc);
     std::string err;
-    if (!mem.saveSnapshot(path.string(), err, &cpu)) {
+    if (!mem.saveSnapshot(pom1::utf8(path), err, &cpu)) {
         std::fprintf(stderr, "saveSnapshot failed: %s\n", err.c_str());
         return 1;
     }
@@ -59,7 +60,7 @@ int main() {
     assert(!mem2.isMicroSDEnabled());
 
     // Load snapshot.
-    if (!mem2.loadSnapshot(path.string(), err, &cpu2)) {
+    if (!mem2.loadSnapshot(pom1::utf8(path), err, &cpu2)) {
         std::fprintf(stderr, "loadSnapshot failed: %s\n", err.c_str());
         return 1;
     }

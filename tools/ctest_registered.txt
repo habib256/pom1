@@ -173,3 +173,6 @@ wifi_modem_smoke
 window_registry_sync
 woz_backspace_smoke
 zp_map_check
+utf8_paths_selftest
+utf8_paths_smoke
+utf8_paths_sync

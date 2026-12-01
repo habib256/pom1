@@ -5,6 +5,7 @@
 // doc/TELEMETRY_SIDE_CHANNEL.md.
 
 #include "TelemetryPort.h"
+#include "Utf8Path.h"
 #include "CpuClock.h"
 #include "Logger.h"
 
@@ -224,7 +225,7 @@ void TelemetryPort::setLogFile(const std::string& path)
     std::lock_guard<decltype(portMutex)> lock(portMutex);
     logFile_.close();
     logFile_.clear();
-    logFile_.open(path, std::ios::binary | std::ios::trunc);
+    logFile_.open(pom1::fsPath(path), std::ios::binary | std::ios::trunc);
     if (logFile_.is_open())
         pom1::log().info("Telemetry", "golden-trace log -> " + path);
     else

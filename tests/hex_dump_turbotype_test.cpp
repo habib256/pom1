@@ -29,6 +29,7 @@
 // count. See also hex_dump_extension_smoke for the ".tur" extension routing.
 
 #include "TMS9918.h"      // IWYU pragma: keep
+#include "Utf8Path.h"
 #include "WiFiModem.h"    // IWYU pragma: keep
 #include "TerminalCard.h" // IWYU pragma: keep
 #include "A1IO_RTC.h"     // IWYU pragma: keep
@@ -68,7 +69,7 @@ bool contains(const std::string& hay, const char* needle)
 
 int main()
 {
-    if (!std::filesystem::exists(kFixture)) {
+    if (!std::filesystem::exists(pom1::fsPath(kFixture))) {
         std::fprintf(stderr, "missing fixture '%s' (run ctest from the repo root)\n", kFixture);
         return 1;
     }
@@ -162,7 +163,7 @@ int main()
     // line-structured branch exists to prevent.
     std::string stripped;
     {
-        std::ifstream in(kFixture);
+        std::ifstream in(pom1::fsPath(kFixture));
         std::string l;
         while (std::getline(in, l)) {
             const size_t b = l.find_first_not_of(" \t\r");
@@ -184,7 +185,7 @@ int main()
     uint16_t runAddr2 = 0;
     int bytes2 = 0;
     std::vector<std::pair<uint16_t, uint16_t>> zones2;
-    const int rc2 = mem2.loadHexDump(markerless.string().c_str(), runAddr2, &bytes2, &zones2);
+    const int rc2 = mem2.loadHexDump(pom1::utf8(markerless).c_str(), runAddr2, &bytes2, &zones2);
     if (rc2 != 0 || bytes2 != bytes || runAddr2 != runAddr || zones2 != zones) {
         std::fprintf(stderr,
                      "  → the marker-less .tur loaded differently: rc=%d, %d bytes in %zu "
@@ -206,7 +207,7 @@ int main()
     uint16_t runAddr3 = 0;
     int bytes3 = 0;
     std::vector<std::pair<uint16_t, uint16_t>> zones3;
-    mem3.loadHexDump(asTxt.string().c_str(), runAddr3, &bytes3, &zones3);
+    mem3.loadHexDump(pom1::utf8(asTxt).c_str(), runAddr3, &bytes3, &zones3);
     assert(zones3.size() > zones.size() &&
            "the legacy parser is expected to shred a marker-less turbo stream");
     std::filesystem::remove_all(scratch, ec);

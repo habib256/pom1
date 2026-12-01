@@ -4,6 +4,7 @@
 // TMS9918 paint editor — see TmsPaintEditor.h. Sibling of hgrpaint/HgrPaintEditor.
 
 #include "TmsPaintEditor.h"
+#include "Utf8Path.h"
 #include "TmsConvert.h"          // image → TMS9918 import (ii-pix style)
 #include "HgrFont.h"             // shared bbfont CP437 glyph table (hgrpaint/)
 
@@ -865,13 +866,13 @@ void tmspaint::TmsPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
         if (host) browserDir = host->browseDir();
         if (browserDir.empty()) {
             std::error_code ec;
-            browserDir = std::filesystem::current_path(ec).string();
+            browserDir = pom1::utf8(std::filesystem::current_path(ec));
             if (ec || browserDir.empty()) browserDir = ".";
         }
     }
     std::string defName;
     if (forSave) {
-        std::string base = std::filesystem::path(filePath).filename().string();
+        std::string base = pom1::utf8(pom1::fsPath(filePath).filename());
         if (saveKind == 1) {                          // PNG export
             if (base.empty()) base = "image.png";
         } else {                                      // raw VRAM → SD-card tag
@@ -899,8 +900,8 @@ void tmspaint::TmsPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
                                  ext  = ""; }
         std::string picked;
         if (host->pickFilePath(forSave, title, desc, ext, browserDir, defName, picked)) {
-            std::filesystem::path pp(picked);
-            std::string dir = pp.parent_path().string();
+            std::filesystem::path pp(pom1::fsPath(picked));
+            std::string dir = pom1::utf8(pp.parent_path());
             if (!dir.empty()) browserDir = dir;
             performFileAction(forSave, saveKind, importMode, picked);
             return;
@@ -918,7 +919,7 @@ bool tmspaint::TmsPaintEditor::performFileAction(bool forSave, int saveKind,
                                                  const std::string& fullPath)
 {
     namespace fs = std::filesystem;
-    const std::string name = fs::path(fullPath).filename().string();
+    const std::string name = pom1::utf8(pom1::fsPath(fullPath).filename());
 
     if (!forSave && importMode) {
         openImportPreview(fullPath);          // leaves filePath alone
@@ -938,10 +939,10 @@ bool tmspaint::TmsPaintEditor::performFileAction(bool forSave, int saveKind,
         // Guarantee the SD-CARD-OS tag on a raw VRAM save: if the name has no
         // '#', append "#060800" so `@L NAME` drops the 16 KB at $0800 for the
         // resident TMSLOAD utility. Basename only; directory preserved.
-        fs::path outP(fullPath);
-        if (outP.filename().string().find('#') == std::string::npos)
-            outP = outP.parent_path() / sdCardDefaultName(outP.filename().string());
-        outPath = outP.string();
+        fs::path outP(pom1::fsPath(fullPath));
+        if (pom1::utf8(outP.filename()).find('#') == std::string::npos)
+            outP = outP.parent_path() / pom1::fsPath(sdCardDefaultName(pom1::utf8(outP.filename())));
+        outPath = pom1::utf8(outP);
     }
     std::snprintf(filePath, sizeof(filePath), "%s", outPath.c_str());
     std::string err;
@@ -950,7 +951,7 @@ bool tmspaint::TmsPaintEditor::performFileAction(bool forSave, int saveKind,
         ok = host && host->savePng(outPath, canvasRgba.data(), kGfx2Width, kGfx2Height, err);
     else
         ok = host && host->saveVram(outPath, err);
-    status = ok ? ("Saved: " + fs::path(outPath).filename().string())
+    status = ok ? ("Saved: " + pom1::utf8(pom1::fsPath(outPath).filename()))
                 : ((saveKind == 1 ? "PNG export failed: " : "Save failed: ")
                    + (err.empty() ? std::string("(error)") : err));
     return ok;
@@ -976,12 +977,12 @@ void tmspaint::TmsPaintEditor::renderFileBrowser()
 
     ImGui::BeginChild("##fblist", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() * 2.0f), true);
     if (ImGui::Selectable("../", false)) {
-        fs::path up = fs::path(browserDir).parent_path();
-        if (!up.empty()) browserDir = up.string();
+        fs::path up = pom1::fsPath(browserDir).parent_path();
+        if (!up.empty()) browserDir = pom1::utf8(up);
     }
     std::vector<fs::directory_entry> dirs, files;
     try {
-        for (const auto& e : fs::directory_iterator(browserDir, fs::directory_options::skip_permission_denied)) {
+        for (const auto& e : fs::directory_iterator(pom1::fsPath(browserDir), fs::directory_options::skip_permission_denied)) {
             std::error_code ec;
             if (e.is_directory(ec)) dirs.push_back(e);
             else if (e.is_regular_file(ec)) files.push_back(e);
@@ -990,20 +991,20 @@ void tmspaint::TmsPaintEditor::renderFileBrowser()
         ImGui::TextDisabled("(cannot read this directory)");
     }
     auto byName = [](const fs::directory_entry& a, const fs::directory_entry& b) {
-        return a.path().filename().string() < b.path().filename().string();
+        return pom1::utf8(a.path().filename()) < pom1::utf8(b.path().filename());
     };
     std::sort(dirs.begin(), dirs.end(), byName);
     std::sort(files.begin(), files.end(), byName);
 
     for (const auto& d : dirs) {
-        const std::string name = d.path().filename().string();
-        if (ImGui::Selectable((name + "/").c_str(), false)) browserDir = d.path().string();
+        const std::string name = pom1::utf8(d.path().filename());
+        if (ImGui::Selectable((name + "/").c_str(), false)) browserDir = pom1::utf8(d.path());
     }
     for (const auto& f : files) {
         std::error_code ec;
         const std::uintmax_t sz = f.file_size(ec);
-        const std::string name = f.path().filename().string();
-        std::string ext = f.path().extension().string();
+        const std::string name = pom1::utf8(f.path().filename());
+        std::string ext = pom1::utf8(f.path().extension());
         for (char& c : ext) c = static_cast<char>(std::tolower(c));
         const bool isImg = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" ||
                             ext == ".bmp" || ext == ".gif" || ext == ".tga");
@@ -1014,10 +1015,10 @@ void tmspaint::TmsPaintEditor::renderFileBrowser()
         if (!relevant) ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(150, 150, 150, 255));
         if (ImGui::Selectable(label, false)) {
             if (browserForSave) {
-                std::snprintf(filePath, sizeof(filePath), "%s", f.path().string().c_str());
+                std::snprintf(filePath, sizeof(filePath), "%s", pom1::utf8(f.path()).c_str());
                 std::snprintf(browserSaveName, sizeof(browserSaveName), "%s", name.c_str());
             } else {                       // Load or Import: act immediately
-                performFileAction(false, browserSaveKind, browserImport, f.path().string());
+                performFileAction(false, browserSaveKind, browserImport, pom1::utf8(f.path()));
                 ImGui::CloseCurrentPopup();
             }
         }
@@ -1030,7 +1031,7 @@ void tmspaint::TmsPaintEditor::renderFileBrowser()
         ImGui::InputText("##fbname", browserSaveName, sizeof(browserSaveName));
         ImGui::SameLine();
         if (ImGui::Button("Save", ImVec2(70, 0)) && browserSaveName[0]) {
-            const std::string full = (fs::path(browserDir) / browserSaveName).string();
+            const std::string full = pom1::utf8((pom1::fsPath(browserDir) / pom1::fsPath(browserSaveName)));
             if (performFileAction(true, browserSaveKind, false, full))
                 ImGui::CloseCurrentPopup();
         }
@@ -1051,7 +1052,7 @@ void tmspaint::TmsPaintEditor::openImportPreview(const std::string& path)
     }
     importSrcRgba = std::move(rgba);
     importSrcW = w; importSrcH = h;
-    importSrcName = std::filesystem::path(path).filename().string();
+    importSrcName = pom1::utf8(pom1::fsPath(path).filename());
     importCropActive = false; importCropDragging = false;
     importDirty = true; importSrcTexDirty = true;
     importPreviewOpen = true;

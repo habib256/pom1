@@ -1,4 +1,5 @@
 #include "D64Image.h"
+#include "Utf8Path.h"
 
 #include "FileBytes.h"
 
@@ -103,16 +104,16 @@ bool D64Image::save() const {
     if (bytes_.empty() || path_.empty()) return false;
     std::string tmp = path_ + ".tmp";
     {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        std::ofstream out(pom1::fsPath(tmp), std::ios::binary | std::ios::trunc);
         if (!out) return false;
         out.write(reinterpret_cast<const char*>(bytes_.data()),
                   static_cast<std::streamsize>(bytes_.size()));
         if (!out) return false;
     }
     std::error_code ec;
-    std::filesystem::rename(tmp, path_, ec);
+    std::filesystem::rename(pom1::fsPath(tmp), pom1::fsPath(path_), ec);
     if (ec) {
-        std::filesystem::remove(tmp, ec);
+        std::filesystem::remove(pom1::fsPath(tmp), ec);
         return false;
     }
     return true;

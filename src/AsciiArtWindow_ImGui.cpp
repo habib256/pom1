@@ -2,6 +2,7 @@
 // Copyright (C) 2000-2026 Verhille Arnaud
 
 #include "AsciiArtWindow_ImGui.h"
+#include "Utf8Path.h"
 
 #include "NativeFileDialog.h"
 #include "PomRenderer.h"
@@ -45,7 +46,7 @@ std::string lower(std::string s)
 
 bool AsciiArtWindow_ImGui::isImagePath(const std::string& path)
 {
-    const std::string ext = lower(std::filesystem::path(path).extension().string());
+    const std::string ext = lower(pom1::utf8(pom1::fsPath(path).extension()));
     return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" ||
            ext == ".gif" || ext == ".tga" || ext == ".psd" || ext == ".pnm" ||
            ext == ".ppm" || ext == ".pgm";
@@ -303,8 +304,8 @@ void AsciiArtWindow_ImGui::drawPreview(float width)
 void AsciiArtWindow_ImGui::saveText(const Actions& a, const std::string& what, const std::string& text,
                                     const std::string& suffix, const std::string& filterName)
 {
-    const std::filesystem::path src(path_);
-    const std::string defName = (src.empty() ? std::string("picture") : src.stem().string()) + suffix;
+    const std::filesystem::path src(pom1::fsPath(path_));
+    const std::string defName = (src.empty() ? std::string("picture") : pom1::utf8(src.stem())) + suffix;
     std::string target;
     if (NativeFileDialog::isAvailable()) {
         const std::vector<FileFilter> filters = {{filterName, {"txt"}}};
@@ -312,9 +313,9 @@ void AsciiArtWindow_ImGui::saveText(const Actions& a, const std::string& what, c
             return;   // cancelled
     } else {
         // No picker (WASM, a bare Linux box): next to the picture, and say where.
-        target = (src.has_parent_path() ? src.parent_path() / defName : std::filesystem::path(defName)).string();
+        target = pom1::utf8((src.has_parent_path() ? src.parent_path() / pom1::fsPath(defName) : pom1::fsPath(defName)));
     }
-    std::ofstream out(target, std::ios::binary);
+    std::ofstream out(pom1::fsPath(target), std::ios::binary);
     out << text;
     out.flush();
     if (a.status) a.status(out.good() ? what + " saved to " + target : "Cannot write " + target);

@@ -1,4 +1,6 @@
 #include <cassert>
+#include "Utf8Path.h"
+#include "Utf8Args.h"
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
@@ -12,7 +14,7 @@ namespace {
 
 std::string readFile(const char* path)
 {
-    std::ifstream in(path);
+    std::ifstream in(pom1::fsPath(path));
     if (!in) {
         std::cerr << "Unable to open " << path << "\n";
         std::exit(2);
@@ -161,6 +163,7 @@ std::vector<int> menuPresetIndices(const std::string& menu)
 
 int main(int argc, char** argv)
 {
+    pom1::Utf8Args utf8Args(argc, argv);
     // argv[1] = MainWindow_Presets.cpp (required);
     // argv[2] = README.md (optional — enables the preset-count lockstep check);
     // argv[3] = MainWindow_Menu.cpp (optional — enables the menu-completeness check).

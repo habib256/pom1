@@ -8,6 +8,7 @@
 // public API for occasional control actions).
 
 #include "MainWindow_ImGui.h"
+#include "Utf8Path.h"
 #include "MainWindow_Internal.h"
 #include "ResourceLocator.h"
 #include "POM1Build.h"
@@ -1239,7 +1240,7 @@ void MainWindow_ImGui::renderPR40Window()
             std::error_code ec;
             const std::filesystem::path rel("pr40_paper.txt");
             const std::filesystem::path abs = std::filesystem::absolute(rel, ec);
-            const std::string path = ec ? rel.string() : abs.string();
+            const std::string path = ec ? pom1::utf8(rel) : pom1::utf8(abs);
             std::string err;
             if (emulation->savePR40PaperRoll(path, err)) {
                 setStatusMessage("PR-40: paper roll saved to " + path, 4.0f);
@@ -1595,12 +1596,12 @@ std::vector<CodeTankLibraryEntry> scanCodeTankLibrary()
     std::error_code ec;
     for (const auto& entry : fs::directory_iterator(root, ec)) {
         const fs::path& p = entry.path();
-        const std::string ext = p.extension().string();
+        const std::string ext = pom1::utf8(p.extension());
         if (ext != ".rom" && ext != ".bin") continue;
         if (fs::file_size(p, ec) != 0x8000u || ec) continue;   // 32 kB carts only
         CodeTankLibraryEntry e;
         e.path  = p;
-        e.filename = p.filename().string();
+        e.filename = pom1::utf8(p.filename());
         codeTankReadSidecar(p, e);
         out.push_back(std::move(e));
     }
@@ -1636,7 +1637,7 @@ void MainWindow_ImGui::renderCodeTankLibraryWindow()
         // host + CodeTank, hard-reset and auto-type 4000R after ~3 s.
         auto plug = [&](const CodeTankLibraryEntry& e, CodeTank::Jumper j) {
             std::string err;
-            if (!emulation->loadCodeTankRom(e.path.string(), err)) {
+            if (!emulation->loadCodeTankRom(pom1::utf8(e.path), err)) {
                 setStatusMessage("CodeTank load failed: " + err, 5.0f);
                 return;
             }
@@ -1671,7 +1672,7 @@ void MainWindow_ImGui::renderCodeTankLibraryWindow()
         } else {
             for (size_t i = 0; i < entries.size(); ++i) {
                 auto& e = entries[i];
-                const bool isActive = (currentRom == e.path.string());
+                const bool isActive = (currentRom == pom1::utf8(e.path));
                 ImGui::PushID(static_cast<int>(i));
                 // Jumper switch (Low / Up) before the Run button.
                 if (ImGui::RadioButton("Low", !e.upper)) e.upper = false;

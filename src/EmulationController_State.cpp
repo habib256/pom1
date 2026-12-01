@@ -16,6 +16,7 @@
 // constants and the emulation thread itself stay in EmulationController.cpp.
 
 #include "EmulationController.h"
+#include "Utf8Path.h"
 #include "POM1Build.h"
 #include "RomLoader.h"
 #include "Logger.h"
@@ -143,7 +144,7 @@ bool EmulationController::saveMemoryRange(const std::string& path, uint16_t star
 {
     std::lock_guard<PriorityMutex> lock(stateMutex);
     const uint8_t* memPtr = memory->getMemoryPointer();
-    std::ofstream file(path, binaryFormat ? std::ios::binary : std::ios::out);
+    std::ofstream file(pom1::fsPath(path), binaryFormat ? std::ios::binary : std::ios::out);
     if (!file.is_open()) {
         error = "Error: unable to write file";
         return false;

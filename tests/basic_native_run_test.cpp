@@ -11,6 +11,7 @@
 // (ctest code 77) if cc65 or the GEN2 Applesoft ROM is absent.
 
 #include "BasicCompilerApplesoft.h"
+#include "Utf8Path.h"
 #include "BasicTokeniserApplesoft.h"
 #include "Memory.h"
 #include "M6502.h"
@@ -35,17 +36,17 @@ struct Cap : DisplayDevice { std::string t; void onChar(char c) override { t.pus
 bool have(const char* cmd) { std::string c = std::string(cmd) + " >/dev/null 2>&1"; return std::system(c.c_str()) == 0; }
 std::string findRoot() {
     for (const char* p : {".", "..", "../.."}) {
-        std::ifstream f(std::string(p) + "/dev/lib/basicrt/basicc_native.cfg");
+        std::ifstream f(pom1::fsPath(std::string(p) + "/dev/lib/basicrt/basicc_native.cfg"));
         if (f) return p;
     }
     return ".";
 }
 std::vector<unsigned char> readBin(const std::string& p) {
-    std::ifstream f(p, std::ios::binary);
+    std::ifstream f(pom1::fsPath(p), std::ios::binary);
     return std::vector<unsigned char>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 std::string readText(const std::string& p) {
-    std::ifstream f(p);
+    std::ifstream f(pom1::fsPath(p));
     return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 int countFb(const uint8_t* m) { int n = 0; for (int a = 0x2000; a < 0x4000; ++a) if (m[a]) ++n; return n; }
@@ -68,7 +69,7 @@ std::string g_root, g_rt;
 std::string buildNative(const std::string& src, bool fp, const std::string& dir) {
     auto nr = basicnative::compile(src, basicnative::Card::Gen2, fp ? basicnative::FpMode::Float : basicnative::FpMode::Int);
     if (!nr.ok) { std::fprintf(stderr, "native compile failed: %s\n", nr.error.c_str()); return ""; }
-    { std::ofstream o(dir + "/p.s", std::ios::binary); o << nr.asmText; }
+    { std::ofstream o(pom1::fsPath(dir + "/p.s"), std::ios::binary); o << nr.asmText; }
     // -D RT_xxx for each runtime routine the program uses -> minimal runtime, and
     // -D FP_xxx for each gated transcendental (fp_int/fp_sqrt/fp_sin) it imports.
     std::string defs, fpdefs;

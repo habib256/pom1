@@ -6,6 +6,7 @@
 
 #include <algorithm>   // std::any_of (see runDeferredActions)
 #include "CliDispatcher.h"
+#include "Utf8Path.h"
 
 #include "EmulationController.h"
 #include "HexDumpFile.h"
@@ -902,7 +903,7 @@ void runLoad(const CliAction& a, EmulationController& emu, bool startCpu)
 
 void runPaste(const CliAction& a, EmulationController& emu)
 {
-    std::ifstream f(a.pathS, std::ios::binary);
+    std::ifstream f(pom1::fsPath(a.pathS), std::ios::binary);
     if (!f) {
         pom1::log().error("CLI", "--paste: cannot open '" + a.pathS + "'");
         return;
@@ -927,7 +928,7 @@ bool ensureSdRoot(EmulationController& emu, std::filesystem::path& rootOut)
             "from the repo root.");
         return false;
     }
-    rootOut = std::filesystem::path(root);
+    rootOut = pom1::fsPath(root);
     return true;
 }
 
@@ -936,7 +937,7 @@ bool resolveGuestPath(const std::filesystem::path& root,
                       const std::string&           guest,
                       std::filesystem::path&       outFull)
 {
-    std::filesystem::path p = root / guest;
+    std::filesystem::path p = root / pom1::fsPath(guest);
     std::error_code ec;
     std::filesystem::path lex = p.lexically_normal();
     auto rel = std::filesystem::relative(lex, root, ec);
@@ -974,7 +975,7 @@ void runSdPut(const CliAction& a, EmulationController& emu)
     if (!resolveGuestPath(root, a.pathS2, target)) return;
     std::error_code ec;
     std::filesystem::create_directories(target.parent_path(), ec);
-    std::filesystem::copy_file(a.pathS, target,
+    std::filesystem::copy_file(pom1::fsPath(a.pathS), target,
         std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) {
         pom1::log().error("CLI", "--sd-put " + a.pathS + " -> " + a.pathS2 + ": " + ec.message());
@@ -990,7 +991,7 @@ void runSdGet(const CliAction& a, EmulationController& emu)
     std::filesystem::path source;
     if (!resolveGuestPath(root, a.pathS, source)) return;
     std::error_code ec;
-    std::filesystem::path hostTarget(a.pathS2);
+    std::filesystem::path hostTarget(pom1::fsPath(a.pathS2));
     if (hostTarget.has_parent_path()) {
         std::filesystem::create_directories(hostTarget.parent_path(), ec);
     }

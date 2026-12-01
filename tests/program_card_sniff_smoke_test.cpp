@@ -16,6 +16,7 @@
 // Runs from the source tree (software/).
 
 #include "ProgramCardSniff.h"
+#include "Utf8Path.h"
 #include "HexDumpFile.h"
 
 #include <cassert>
@@ -77,10 +78,10 @@ int main()
                                 "software/NET", "software/Graphic gt-6144",
                                 "software/Integer_basic", "software/a1io_rtc"}) {
             std::error_code ec;
-            if (!fs::is_directory(dir, ec)) continue;
-            for (const auto& e : fs::recursive_directory_iterator(dir, ec)) {
+            if (!fs::is_directory(pom1::fsPath(dir), ec)) continue;
+            for (const auto& e : fs::recursive_directory_iterator(pom1::fsPath(dir), ec)) {
                 if (!e.is_regular_file()) continue;
-                const std::string p = e.path().string();
+                const std::string p = pom1::utf8(e.path());
                 const bool hex = pom1::isHexDumpPath(p);
                 if (!hex && e.path().extension() != ".bin") continue;
                 ++scanned;

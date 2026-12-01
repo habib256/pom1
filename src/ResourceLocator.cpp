@@ -2,6 +2,7 @@
 // Copyright (C) 2000-2026 Verhille Arnaud
 
 #include "ResourceLocator.h"
+#include "Utf8Path.h"
 
 #if defined(__EMSCRIPTEN__)
 // No executable path in the browser; MEMFS is mounted at the root.
@@ -24,16 +25,16 @@ std::filesystem::path executableDirectory()
 #if defined(__EMSCRIPTEN__)
     return {};
 #elif defined(_WIN32)
-    char buf[MAX_PATH];
-    const DWORD n = GetModuleFileNameA(nullptr, buf, MAX_PATH);
+    wchar_t buf[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
     if (n == 0 || n >= MAX_PATH) return {};
-    return fs::path(std::string(buf, n)).parent_path();
+    return fs::path(std::wstring(buf, n)).parent_path();
 #elif defined(__APPLE__)
     char buf[PATH_MAX];
     uint32_t n = sizeof(buf);
     if (_NSGetExecutablePath(buf, &n) != 0) return {};   // buffer too small
-    fs::path p = fs::canonical(buf, ec);
-    if (ec) p = fs::path(buf);
+    fs::path p = fs::canonical(pom1::fsPath(buf), ec);
+    if (ec) p = pom1::fsPath(buf);
     return p.parent_path();
 #else
     const fs::path p = fs::read_symlink("/proc/self/exe", ec);
@@ -117,7 +118,7 @@ std::filesystem::path ResourceLocator::find(const std::string& relative) const
     // A caller-supplied absolute path is an answer, not a question. `--iec-disk
     // /tmp/x.d64` and the file pickers both come through here, and rewriting
     // them against the roots would be actively wrong.
-    const fs::path asGiven(relative);
+    const fs::path asGiven(pom1::fsPath(relative));
     if (asGiven.is_absolute())
         return fs::exists(asGiven, ec) && !ec ? asGiven : fs::path{};
 
@@ -134,7 +135,7 @@ std::filesystem::path ResourceLocator::findDirectory(const std::string& relative
     if (relative.empty()) return {};
 
     std::error_code ec;
-    const fs::path asGiven(relative);
+    const fs::path asGiven(pom1::fsPath(relative));
     if (asGiven.is_absolute())
         return fs::is_directory(asGiven, ec) && !ec ? asGiven : fs::path{};
 

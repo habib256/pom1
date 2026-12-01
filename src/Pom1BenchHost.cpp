@@ -1,5 +1,6 @@
 // POM1 host for the portable bench. See Pom1BenchHost.h.
 #include "Pom1BenchHost.h"
+#include "Utf8Path.h"
 #include "ResourceLocator.h"
 #include "Pom1BenchTargets.h"
 #include "Pom1BenchCc65.h"
@@ -77,12 +78,12 @@ using namespace pom1::benchhost;
 std::string codeTankDevRomReadPath() {
     namespace fs = std::filesystem;
     std::error_code ec;
-    if (const char* env = std::getenv("POM1_CODETANK_DEV_DIR"); env && *env) {
-        std::string p = (fs::path(env) / "CODETANKDEV.rom").string();
-        if (fs::exists(p, ec)) return p;
+    if (const std::string env = pom1::envUtf8("POM1_CODETANK_DEV_DIR"); !env.empty()) {
+        std::string p = pom1::utf8((pom1::fsPath(env) / "CODETANKDEV.rom"));
+        if (fs::exists(pom1::fsPath(p), ec)) return p;
     }
-    return pom1::ResourceLocator::defaultLocator()
-        .find("roms/codetank/CODETANKDEV.rom").string();
+    return pom1::utf8(pom1::ResourceLocator::defaultLocator()
+        .find("roms/codetank/CODETANKDEV.rom"));
 }
 
 // Writable CODETANKDEV.rom target for the asm/C DevBench flash. Prefers the
@@ -91,13 +92,13 @@ std::string codeTankDevRomReadPath() {
 std::string codeTankDevRomWritePath() {
     namespace fs = std::filesystem;
     std::error_code ec;
-    if (const char* env = std::getenv("POM1_CODETANK_DEV_DIR"); env && *env) {
-        fs::create_directories(env, ec);
-        return (fs::path(env) / "CODETANKDEV.rom").string();
+    if (const std::string env = pom1::envUtf8("POM1_CODETANK_DEV_DIR"); !env.empty()) {
+        fs::create_directories(pom1::fsPath(env), ec);
+        return pom1::utf8((pom1::fsPath(env) / "CODETANKDEV.rom"));
     }
     const fs::path dir =
         pom1::ResourceLocator::defaultLocator().findDirectory("roms/codetank");
-    return dir.empty() ? std::string{} : (dir / "CODETANKDEV.rom").string();
+    return dir.empty() ? std::string{} : pom1::utf8((dir / "CODETANKDEV.rom"));
 }
 
 // Flash the asm/C build at `binPath` into the chosen 16 KB bank of
@@ -114,7 +115,7 @@ bool flashCodeTankDevRom(const std::string& binPath, const std::string& outPath,
     // Seed the whole 32 KB from the best existing cartridge so the other
     // bank survives, then clear + overwrite only the chosen 16 KB half.
     if (std::string seed = codeTankDevRomReadPath(); !seed.empty()) {
-        std::ifstream prev(seed, std::ios::binary);
+        std::ifstream prev(pom1::fsPath(seed), std::ios::binary);
         if (prev) prev.read(reinterpret_cast<char*>(rom.data()), 0x8000);
     }
     const size_t off = upperBank ? 0x4000 : 0x0000;
@@ -122,14 +123,14 @@ bool flashCodeTankDevRom(const std::string& binPath, const std::string& outPath,
     // Verify the build actually produced bytes: a missing/empty .bin reads 0
     // bytes and would otherwise flash a blank-but-"successful" bank. A short
     // read (< 16 KB) is legitimate — small programs don't fill the half.
-    { std::ifstream in(binPath, std::ios::binary);
+    { std::ifstream in(pom1::fsPath(binPath), std::ios::binary);
       if (!in) { err = "cannot read build output " + binPath; return false; }
       in.read(reinterpret_cast<char*>(rom.data() + off), 0x4000);
       if (in.gcount() == 0) { err = "build output " + binPath + " is empty"; return false; }
     }
     std::error_code ec;
-    fs::create_directories(fs::path(outPath).parent_path(), ec);
-    std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
+    fs::create_directories(pom1::fsPath(outPath).parent_path(), ec);
+    std::ofstream out(pom1::fsPath(outPath), std::ios::binary | std::ios::trunc);
     out.write(reinterpret_cast<const char*>(rom.data()),
               static_cast<std::streamsize>(rom.size()));
     out.flush();
@@ -377,7 +378,7 @@ const int kP1ExampleCount = static_cast<int>(sizeof(kP1Examples) / sizeof(kP1Exa
 
 uint16_t parseCfgLoadAddr(const std::string& cfgPath)
 {
-    std::ifstream in(cfgPath);
+    std::ifstream in(pom1::fsPath(cfgPath));
     if (!in) return 0;
     std::string line;
     while (std::getline(in, line)) {
@@ -569,14 +570,16 @@ static void ensureCc65Home(const std::string& binaryPath)
 {
     namespace fs = std::filesystem;
     if (binaryPath.empty()) return;
-    if (const char* existing = std::getenv("CC65_HOME"); existing && *existing) return;
+    if (!pom1::envPath("CC65_HOME").empty()) return;
     std::error_code ec;
     // binaryPath = <cc65>/bin/ca65[.exe]  ->  <cc65>/share/cc65
-    fs::path home = fs::path(binaryPath).parent_path().parent_path() / "share" / "cc65";
+    fs::path home = pom1::fsPath(binaryPath).parent_path().parent_path() / "share" / "cc65";
     if (!fs::is_directory(home, ec)) return;   // bare PATH hit, not a bundled tree
-    const std::string h = fs::absolute(home, ec).string();
+    const fs::path h = fs::absolute(home, ec);
   #if defined(_WIN32)
-    _putenv_s("CC65_HOME", h.c_str());
+    // Wide: the narrow _putenv_s would store the value in the ANSI code page,
+    // and cc65 reads CC65_HOME back through that same page.
+    _wputenv_s(L"CC65_HOME", h.c_str());
   #else
     setenv("CC65_HOME", h.c_str(), 0);   // 0 = keep any pre-existing value (already guarded)
   #endif
@@ -597,13 +600,13 @@ void Pom1BenchHost::probe() const
     // dev build with no bundle simply falls through to PATH.
     const std::string exeDir = bench::executableDir();
     std::vector<std::string> cc65Dirs;
-    if (const char* envDir = std::getenv("POM1_CC65_DIR"); envDir && *envDir)
-        cc65Dirs.emplace_back(envDir);
+    if (std::string envDir = pom1::envUtf8("POM1_CC65_DIR"); !envDir.empty())
+        cc65Dirs.push_back(std::move(envDir));
     if (!exeDir.empty()) {
-        const fs::path e(exeDir);
-        cc65Dirs.push_back((e / "cc65" / "bin").string());                                 // Win ZIP / generic
-        cc65Dirs.push_back((e.parent_path() / "Resources" / "cc65" / "bin").string());     // macOS .app
-        cc65Dirs.push_back((e.parent_path() / "share" / "POM1" / "cc65" / "bin").string());// Linux AppImage
+        const fs::path e(pom1::fsPath(exeDir));
+        cc65Dirs.push_back(pom1::utf8((e / "cc65" / "bin")));                                 // Win ZIP / generic
+        cc65Dirs.push_back(pom1::utf8((e.parent_path() / "Resources" / "cc65" / "bin")));     // macOS .app
+        cc65Dirs.push_back(pom1::utf8((e.parent_path() / "share" / "POM1" / "cc65" / "bin")));// Linux AppImage
     }
 
     ca65_ = bench::whichExe("ca65", cc65Dirs);
@@ -622,7 +625,7 @@ void Pom1BenchHost::probe() const
     std::string& devRoot = devRoot_;
     const fs::path devCc65 =
         pom1::ResourceLocator::defaultLocator().findDirectory("dev/cc65");
-    devRoot = devCc65.empty() ? std::string{} : devCc65.parent_path().string();
+    devRoot = devCc65.empty() ? std::string{} : pom1::utf8(devCc65.parent_path());
     if (!devRoot.empty()) {
         std::string flags;
         // Recurse: nested lib dirs (e.g. lib/games/sokoban, lib/games/chess,
@@ -630,43 +633,43 @@ void Pom1BenchHost::probe() const
         // shallow one-level scan would miss them and ca65 would fail with
         // "Cannot open include file 'sokoban_common.inc'". Add every directory
         // under dev/lib as a -I search path (ca65 dedups; over-including is free).
-        for (const auto& e : fs::recursive_directory_iterator(fs::path(devRoot) / "lib", ec))
+        for (const auto& e : fs::recursive_directory_iterator(pom1::fsPath(devRoot) / "lib", ec))
             if (e.is_directory(ec))
-                flags += "-I " + bench::shellQuote(fs::absolute(e.path(), ec).string()) + " ";
+                flags += "-I " + bench::shellQuote(pom1::utf8(fs::absolute(e.path(), ec))) + " ";
         libFlags_ = flags;
     }
     if (!devRoot.empty()) {
         // The TMS9918 C lib (ex-apple1-videocard-lib) now lives flat under dev/lib/tms9918c.
-        const fs::path vroot = fs::path(devRoot) / "lib" / "tms9918c";
-        if (fs::exists(vroot, ec)) videocardLib_ = fs::absolute(vroot, ec).string();
+        const fs::path vroot = pom1::fsPath(devRoot) / "lib" / "tms9918c";
+        if (fs::exists(vroot, ec)) videocardLib_ = pom1::utf8(fs::absolute(vroot, ec));
         const fs::path cfg = vroot / "cc65" / "codetank_c.cfg";
-        if (fs::exists(cfg, ec)) codetankCfg_ = fs::absolute(cfg, ec).string();
+        if (fs::exists(cfg, ec)) codetankCfg_ = pom1::utf8(fs::absolute(cfg, ec));
     }
 
     // GEN2 HGR C: the gen2c lib + its cfg under dev/.
     if (!devRoot.empty()) {
-        const fs::path glib = fs::path(devRoot) / "lib" / "gen2c";
-        const fs::path gcfg = fs::path(devRoot) / "cc65" / "apple1_gen2_c.cfg";
-        if (fs::exists(glib, ec)) gen2cLib_ = fs::absolute(glib, ec).string();
-        if (fs::exists(gcfg, ec)) gen2Cfg_  = fs::absolute(gcfg, ec).string();
+        const fs::path glib = pom1::fsPath(devRoot) / "lib" / "gen2c";
+        const fs::path gcfg = pom1::fsPath(devRoot) / "cc65" / "apple1_gen2_c.cfg";
+        if (fs::exists(glib, ec)) gen2cLib_ = pom1::utf8(fs::absolute(glib, ec));
+        if (fs::exists(gcfg, ec)) gen2Cfg_  = pom1::utf8(fs::absolute(gcfg, ec));
         // Plain text C uses dev/cc65/apple1_c.cfg + the shared apple1c text base.
-        const fs::path pcfg = fs::path(devRoot) / "cc65" / "apple1_c.cfg";
-        if (fs::exists(pcfg, ec)) plainCfg_ = fs::absolute(pcfg, ec).string();
+        const fs::path pcfg = pom1::fsPath(devRoot) / "cc65" / "apple1_c.cfg";
+        if (fs::exists(pcfg, ec)) plainCfg_ = pom1::utf8(fs::absolute(pcfg, ec));
         // Shared Apple-1 text/keyboard C base (woz_puts/apple1_getkey) — card-neutral,
         // linked by both the plain-text and GEN2 HGR C targets so either can do
         // terminal I/O. The graphics runtimes (gen2c / videocard-lib) sit on top.
-        const fs::path a1c = fs::path(devRoot) / "lib" / "apple1c";
-        if (fs::exists(a1c, ec)) apple1cLib_ = fs::absolute(a1c, ec).string();
+        const fs::path a1c = pom1::fsPath(devRoot) / "lib" / "apple1c";
+        if (fs::exists(a1c, ec)) apple1cLib_ = pom1::utf8(fs::absolute(a1c, ec));
         // Header-only telemetry side-channel kit (telemetry.h). No .c to link —
         // just an include dir, folded into every C build below.
-        const fs::path tele = fs::path(devRoot) / "lib" / "telemetry";
-        if (fs::exists(tele, ec)) telemetryLib_ = fs::absolute(tele, ec).string();
+        const fs::path tele = pom1::fsPath(devRoot) / "lib" / "telemetry";
+        if (fs::exists(tele, ec)) telemetryLib_ = pom1::utf8(fs::absolute(tele, ec));
         // Card-neutral geometry/number layer (dev/lib/gfx, factoring axis 1):
         // gfx_line/rect/circle/ellipse + gfx_utoa/itoa/hexstr, with a per-card
         // backend resolved at link time. Folded into the GEN2 HGR C target below
         // so a sketch can #include "gfx.h" and draw vectors on the GEN2 card.
-        const fs::path gfx = fs::path(devRoot) / "lib" / "gfx";
-        if (fs::exists(gfx, ec)) gfxLib_ = fs::absolute(gfx, ec).string();
+        const fs::path gfx = pom1::fsPath(devRoot) / "lib" / "gfx";
+        if (fs::exists(gfx, ec)) gfxLib_ = pom1::utf8(fs::absolute(gfx, ec));
     }
     cl65Ok_ = !cl65_.empty() && !videocardLib_.empty() && !codetankCfg_.empty() && !gfxLib_.empty();
     gen2COk_  = !cl65_.empty() && !gen2cLib_.empty() && !gen2Cfg_.empty();
@@ -822,7 +825,7 @@ int Pom1BenchHost::targetForPath(const std::string& path) const
     std::transform(p.begin(), p.end(), p.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
-    const std::string ext = fs::path(p).extension().string();
+    const std::string ext = pom1::utf8(pom1::fsPath(p).extension());
     // .txt/.hex/.apl/.mon — HexDumpFile.h owns the list.
     if (pom1::isHexDumpExtension(ext)) return 6;       // Wozmon hex quick-load
 
@@ -1009,9 +1012,9 @@ bench::ExampleLoad Pom1BenchHost::loadExample(int i)
 
     if (e.file) {
         const std::string found =
-            pom1::ResourceLocator::defaultLocator().find(e.data).string();
+            pom1::utf8(pom1::ResourceLocator::defaultLocator().find(e.data));
         if (found.empty()) { r.status = std::string("Example not found (needs dev/): ") + e.data; return r; }
-        std::ifstream in(found, std::ios::binary);
+        std::ifstream in(pom1::fsPath(found), std::ios::binary);
         r.source.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     } else {
         r.source = e.data;
@@ -1066,7 +1069,7 @@ bench::BuildResult Pom1BenchHost::directLoad(int target, const std::string& src,
         sweep.add(tmp);
         std::ofstream(tmp, std::ios::binary).write(src.data(), static_cast<std::streamsize>(src.size()));
         std::vector<std::pair<uint16_t, uint16_t>> zones;
-        ok = emu->loadHexDump(tmp.string(), entry, error, &bytesLoaded, &zones);
+        ok = emu->loadHexDump(pom1::utf8(tmp), entry, error, &bytesLoaded, &zones);
     }
     if (ok) {
         emu->copySnapshot(mw_->uiSnapshot);
@@ -1132,11 +1135,11 @@ bench::BuildResult Pom1BenchHost::compileBasicNative(int target, const std::stri
                     "card runtime). Run from the cloned repo or a release bundle.\n";
         r.status = "dev/ tree missing"; return r;
     }
-    const fs::path rtDir = fs::path(devRoot_) / "lib" / "basicrt";
+    const fs::path rtDir = pom1::fsPath(devRoot_) / "lib" / "basicrt";
     const fs::path cfg   = rtDir / "basicc_native.cfg";
     std::error_code ec;
     if (!fs::exists(cfg, ec)) {
-        r.console = "linker cfg not found: " + cfg.string() + " (needs dev/lib/basicrt)\n";
+        r.console = "linker cfg not found: " + pom1::utf8(cfg) + " (needs dev/lib/basicrt)\n";
         r.status = "basicc_native.cfg missing"; return r;
     }
 
@@ -1186,11 +1189,11 @@ bench::BuildResult Pom1BenchHost::compileBasicNative(int target, const std::stri
                   static_cast<std::streamsize>(nr.asmText.size()));
 
     // Shared -I flags: the card's equate lib + apple1 + basicrt (matches basicc_native.sh).
-    const fs::path cardLib = fs::path(devRoot_) / "lib" / (gen2 ? "gen2" : "tms9918");
-    const fs::path a1Lib   = fs::path(devRoot_) / "lib" / "apple1";
-    const std::string I = " -I " + bench::shellQuote(cardLib.string()) +
-                          " -I " + bench::shellQuote(a1Lib.string()) +
-                          " -I " + bench::shellQuote(rtDir.string()) + " ";
+    const fs::path cardLib = pom1::fsPath(devRoot_) / "lib" / pom1::fsPath((gen2 ? "gen2" : "tms9918"));
+    const fs::path a1Lib   = pom1::fsPath(devRoot_) / "lib" / "apple1";
+    const std::string I = " -I " + bench::shellQuote(pom1::utf8(cardLib)) +
+                          " -I " + bench::shellQuote(pom1::utf8(a1Lib)) +
+                          " -I " + bench::shellQuote(pom1::utf8(rtDir)) + " ";
 
     // 3) Derive -D RT_xxx from the rt_* runtime features the program imports, so the
     // card runtime assembles ONLY those routines (unused routines + tables drop).
@@ -1224,7 +1227,7 @@ bench::BuildResult Pom1BenchHost::compileBasicNative(int target, const std::stri
     const fs::path cfgSel = gen2Lores ? (rtDir / "basicc_native_gen2_lores.cfg") : cfg;
     const uint16_t loadAddr = gen2Lores ? 0x0C00 : 0x0300;
     if (gen2Lores && !fs::exists(cfgSel, ec)) {
-        r.console += "linker cfg not found: " + cfgSel.string() + "\n";
+        r.console += "linker cfg not found: " + pom1::utf8(cfgSel) + "\n";
         r.status = "basicc_native_gen2_lores.cfg missing"; return r;
     }
 
@@ -1242,16 +1245,16 @@ bench::BuildResult Pom1BenchHost::compileBasicNative(int target, const std::stri
     };
 
     // 2) Assemble the program.
-    if (!step(bench::shellQuote(ca65_) + I + "-o " + bench::shellQuote(progO.string()) +
-              " " + bench::shellQuote(progS.string()), "ca65 [program]"))
+    if (!step(bench::shellQuote(ca65_) + I + "-o " + bench::shellQuote(pom1::utf8(progO)) +
+              " " + bench::shellQuote(pom1::utf8(progS)), "ca65 [program]"))
         return r;
     // 3) Assemble the minimal card runtime with the RT_xxx defines.
-    const fs::path rtSrc = rtDir / (gen2 ? "basicrt_gen2.s" : "basicrt_tms.s");
-    if (!step(bench::shellQuote(ca65_) + rtDefs + I + "-o " + bench::shellQuote(rtO.string()) +
-              " " + bench::shellQuote(rtSrc.string()), "ca65 [runtime]"))
+    const fs::path rtSrc = rtDir / pom1::fsPath((gen2 ? "basicrt_gen2.s" : "basicrt_tms.s"));
+    if (!step(bench::shellQuote(ca65_) + rtDefs + I + "-o " + bench::shellQuote(pom1::utf8(rtO)) +
+              " " + bench::shellQuote(pom1::utf8(rtSrc)), "ca65 [runtime]"))
         return r;
 
-    std::string linkObjs = bench::shellQuote(progO.string()) + " " + bench::shellQuote(rtO.string());
+    std::string linkObjs = bench::shellQuote(pom1::utf8(progO)) + " " + bench::shellQuote(pom1::utf8(rtO));
 
     // 4) Float runtime, gated transcendentals (-D FP_INT/FP_SQRT/FP_SIN) by what the
     // program imports (grep the generated asm, same as basicc_native.sh).
@@ -1264,36 +1267,36 @@ bench::BuildResult Pom1BenchHost::compileBasicNative(int target, const std::stri
         if (nr.asmText.find("fp_atn")  != std::string::npos) fpDefs += " -D FP_ATN";
         if (nr.asmText.find("fp_rand") != std::string::npos) fpDefs += " -D FP_RAND";
         const fs::path fpSrc = rtDir / "basicrt_float.s";
-        if (!step(bench::shellQuote(ca65_) + fpDefs + " -o " + bench::shellQuote(fpO.string()) +
-                  " " + bench::shellQuote(fpSrc.string()), "ca65 [float runtime]"))
+        if (!step(bench::shellQuote(ca65_) + fpDefs + " -o " + bench::shellQuote(pom1::utf8(fpO)) +
+                  " " + bench::shellQuote(pom1::utf8(fpSrc)), "ca65 [float runtime]"))
             return r;
-        linkObjs += " " + bench::shellQuote(fpO.string());
+        linkObjs += " " + bench::shellQuote(pom1::utf8(fpO));
     }
 
     // 5) TMS only, and only if the program draws: the VDP graphics lib. Lo-res
     // (Multicolor) needs only tms9918_pad (tms9918_pad12); hi-res also links
     // tms9918m2 (init_vdp_g2 / plot_set / line_xy).
     if (!gen2 && draws) {
-        const std::string tI = " -I " + bench::shellQuote(cardLib.string()) +
-                               " -I " + bench::shellQuote(a1Lib.string()) + " ";
+        const std::string tI = " -I " + bench::shellQuote(pom1::utf8(cardLib)) +
+                               " -I " + bench::shellQuote(pom1::utf8(a1Lib)) + " ";
         const fs::path padSrc = cardLib / "tms9918_pad.asm";
-        if (!step(bench::shellQuote(ca65_) + tI + "-o " + bench::shellQuote(padO.string()) +
-                  " " + bench::shellQuote(padSrc.string()), "ca65 [tms9918_pad]"))
+        if (!step(bench::shellQuote(ca65_) + tI + "-o " + bench::shellQuote(pom1::utf8(padO)) +
+                  " " + bench::shellQuote(pom1::utf8(padSrc)), "ca65 [tms9918_pad]"))
             return r;
         if (drawsHires) {
             const fs::path m2Src = cardLib / "tms9918m2.asm";
-            if (!step(bench::shellQuote(ca65_) + tI + "-o " + bench::shellQuote(m2O.string()) +
-                      " " + bench::shellQuote(m2Src.string()), "ca65 [tms9918m2]"))
+            if (!step(bench::shellQuote(ca65_) + tI + "-o " + bench::shellQuote(pom1::utf8(m2O)) +
+                      " " + bench::shellQuote(pom1::utf8(m2Src)), "ca65 [tms9918m2]"))
                 return r;
-            linkObjs += " " + bench::shellQuote(m2O.string());
+            linkObjs += " " + bench::shellQuote(pom1::utf8(m2O));
         }
-        linkObjs += " " + bench::shellQuote(padO.string());
+        linkObjs += " " + bench::shellQuote(pom1::utf8(padO));
     }
 
     // 6) Link the standalone binary (loads + runs at $0300, or $0C00 for GEN2 lo-res).
     char addrTag[8]; std::snprintf(addrTag, sizeof(addrTag), "$%04X", loadAddr);
-    if (!step(bench::shellQuote(ld65_) + " -C " + bench::shellQuote(cfgSel.string()) +
-              " -o " + bench::shellQuote(binB.string()) + " " + linkObjs, "ld65"))
+    if (!step(bench::shellQuote(ld65_) + " -C " + bench::shellQuote(pom1::utf8(cfgSel)) +
+              " -o " + bench::shellQuote(pom1::utf8(binB)) + " " + linkObjs, "ld65"))
         return r;
     r.console += std::string("[ok] assembled + linked (native, run @ ") + addrTag + ")\n";
 
@@ -1331,7 +1334,7 @@ bench::BuildResult Pom1BenchHost::compileBasicNative(int target, const std::stri
     if (gen2) mw_->showGraphicsCard = true;
     else if (!mw_->showTMS9918) mw_->showTMS9918 = true;
     std::string error; int bytesLoaded = 0;
-    if (emu->loadBinary(binB.string(), loadAddr, error, &bytesLoaded)) {
+    if (emu->loadBinary(pom1::utf8(binB), loadAddr, error, &bytesLoaded)) {
         emu->copySnapshot(mw_->uiSnapshot);
         char msg[160]; std::snprintf(msg, sizeof(msg),
             "Built %d B (native %s) run @ %s", bytesLoaded, gen2 ? "GEN2" : "TMS9918", addrTag);
@@ -1469,7 +1472,7 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
             for (const std::string& ea : proj.extraAsm) {
                 const std::string wp = benchAbsToWasmDev(ea);
                 if (wp.empty()) continue;
-                bspec.userAsm.push_back({wp, std::filesystem::path(ea).filename().string()});
+                bspec.userAsm.push_back({wp, pom1::utf8(pom1::fsPath(ea).filename())});
                 added = true;
             }
             if (added) spec = benchCSpecSerialize(bspec);
@@ -1519,7 +1522,7 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
             std::string srcs = "[";
             for (size_t i = 0; i < proj.extraAsm.size(); ++i) {
                 const std::string p = memfsAbs(proj.extraAsm[i]);
-                const std::string name = std::filesystem::path(p).filename().string();
+                const std::string name = pom1::utf8(pom1::fsPath(p).filename());
                 srcs += (i ? "," : "") + std::string("{\"path\":\"") + p + "\",\"name\":\"" + name + "\"}";
             }
             srcs += "]";
@@ -1533,7 +1536,7 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
             incs += "]";
             specExtra = ",\"asmSources\":" + srcs + ",\"defines\":" + defs
                       + ",\"incDirs\":" + incs
-                      + ",\"sketchDir\":\"" + memfsAbs(proj.dir.string()) + "\"";
+                      + ",\"sketchDir\":\"" + memfsAbs(pom1::utf8(proj.dir)) + "\"";
         } else {
             cfg = std::string("/dev/cc65/") + (t.cfg ? t.cfg : "");
         }
@@ -1649,7 +1652,7 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
             dbgUnavailable = "the debug file is empty";
             return;
         }
-        pom1::DbgLineInfo parsed = pom1::parseDbgFile(dbgFileText, dbgSrcS.string());
+        pom1::DbgLineInfo parsed = pom1::parseDbgFile(dbgFileText, pom1::utf8(dbgSrcS));
         if (!parsed.ok) {
             dbgUnavailable = parsed.error;
             return;
@@ -1726,18 +1729,18 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
             if (proj.ok && !proj.cfg.empty()) cfgAbs = proj.cfg;
             int xn = 0;
             for (const std::string& ea : proj.extraAsm) {
-                const fs::path eo = dir / ("pom1_bench_x" + std::to_string(xn++) + ".o");
+                const fs::path eo = dir / pom1::fsPath(("pom1_bench_x" + std::to_string(xn++) + ".o"));
                 sweep.add(eo);
                 std::string eout;
                 const std::string eca = bench::shellQuote(ca65_) + " " + libFlags_ +
-                    bench::shellQuote(ea) + " -o " + bench::shellQuote(eo.string());
+                    bench::shellQuote(ea) + " -o " + bench::shellQuote(pom1::utf8(eo));
                 if (bench::runCapture(eca, eout) != 0) {
                     parseErrorMarkers(eout, r.errors);
                     r.console = std::string("$ cl65 -t none [") + tag + "]\n$ ca65 [" +
-                        fs::path(ea).filename().string() + "]\n" + eout + humanizeCc65(eout);
+                        pom1::utf8(pom1::fsPath(ea).filename()) + "]\n" + eout + humanizeCc65(eout);
                     r.status = "ca65 failed (extraAsm, see Build output)"; return r;
                 }
-                extraObjs += " " + bench::shellQuote(eo.string());
+                extraObjs += " " + bench::shellQuote(pom1::utf8(eo));
             }
         }
         // Spec-declared user-side modules ("userAsm"): assembled and linked as
@@ -1745,18 +1748,18 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
         // when no symbol references them (fixed-segment data, IRQ stubs, …).
         int un = 0;
         for (const auto& ua : spec.userAsm) {
-            const fs::path uo = dir / ("pom1_bench_u" + std::to_string(un++) + ".o");
+            const fs::path uo = dir / pom1::fsPath(("pom1_bench_u" + std::to_string(un++) + ".o"));
             sweep.add(uo);
             std::string uout;
             const std::string uca = bench::shellQuote(ca65_) + " " + libFlags_ +
-                bench::shellQuote(benchDevAbs(devRoot_, ua.path)) + " -o " + bench::shellQuote(uo.string());
+                bench::shellQuote(benchDevAbs(devRoot_, ua.path)) + " -o " + bench::shellQuote(pom1::utf8(uo));
             if (bench::runCapture(uca, uout) != 0) {
                 parseErrorMarkers(uout, r.errors);
                 r.console = std::string("$ cl65 -t none [") + tag + "]\n$ ca65 [" +
-                    fs::path(ua.path).filename().string() + "]\n" + uout + humanizeCc65(uout);
+                    pom1::utf8(pom1::fsPath(ua.path).filename()) + "]\n" + uout + humanizeCc65(uout);
                 r.status = "ca65 failed (userAsm, see Build output)"; return r;
             }
-            extraObjs += " " + bench::shellQuote(uo.string());
+            extraObjs += " " + bench::shellQuote(pom1::utf8(uo));
         }
         logMeta.cfgPath = cfgAbs;
         // Archive-based link (dead-strip; see the LINK MODEL comment above the
@@ -1776,14 +1779,14 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
             if (rt.ok) {
                 if (!rt.console.empty()) r.console += rt.console;
                 cmd = benchCSpecLinkCmd(spec, devRoot_, cl65_, cfgAbs,
-                                        srcC.string(), extraObjs, rt.libPath, binB.string());
+                                        pom1::utf8(srcC), extraObjs, rt.libPath, pom1::utf8(binB));
             } else if (!rt.console.empty()) {
                 r.console += "[rtlib] " + rt.console + "[rtlib] falling back to force-link\n";
             }
         }
         if (cmd.empty())
             cmd = benchCSpecCl65Cmd(spec, devRoot_, cl65_, cfgAbs,
-                                    srcC.string(), extraObjs, binB.string());
+                                    pom1::utf8(srcC), extraObjs, pom1::utf8(binB));
         std::string out;
         const int rc = bench::runCapture(cmd, out);
         r.console += std::string("$ cl65 -t none [") + tag + "]\n" + out;
@@ -1820,41 +1823,41 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
             logMeta.projDualBank = proj.dualBank;
             logMeta.projLoAddr   = proj.loAddr;
             logMeta.projHiAddr   = proj.hiAddr;
-            asmFlags += "-I " + bench::shellQuote(proj.dir.string()) + " ";
+            asmFlags += "-I " + bench::shellQuote(pom1::utf8(proj.dir)) + " ";
             for (const std::string& id : proj.incDirs)
                 asmFlags += "-I " + bench::shellQuote(id) + " ";
             for (const std::string& d : proj.defines)
                 asmFlags += "-D " + bench::shellQuote(d) + " ";
             int n = 0;
             for (const std::string& ea : proj.extraAsm) {
-                const fs::path eo = dir / ("pom1_bench_x" + std::to_string(n++) + ".o");
+                const fs::path eo = dir / pom1::fsPath(("pom1_bench_x" + std::to_string(n++) + ".o"));
                 sweep.add(eo);
                 std::string eout;
                 const std::string eca = bench::shellQuote(ca65_) + " " + asmFlags +
-                    bench::shellQuote(ea) + " -o " + bench::shellQuote(eo.string());
+                    bench::shellQuote(ea) + " -o " + bench::shellQuote(pom1::utf8(eo));
                 if (bench::runCapture(eca, eout) != 0) {
                     parseErrorMarkers(eout, r.errors);
-                    r.console += "$ ca65 [" + fs::path(ea).filename().string() + "]\n" + eout + humanizeCc65(eout);
+                    r.console += "$ ca65 [" + pom1::utf8(pom1::fsPath(ea).filename()) + "]\n" + eout + humanizeCc65(eout);
                     r.status = "ca65 failed (EXTRA_ASM, see Build output)"; return r;
                 }
-                extraObjs += " " + bench::shellQuote(eo.string());
+                extraObjs += " " + bench::shellQuote(pom1::utf8(eo));
             }
         } else if (!t.cfg[0]) {
             const fs::path e2 = dir / "pom1_bench_default.cfg";
             sweep.add(e2);
             std::ofstream(e2, std::ios::binary) << kBenchEmbeddedCfg;
-            cfgPath = e2.string();
+            cfgPath = pom1::utf8(e2);
         } else {
             // Prefer the dev/ tree probe() resolved (covers source + bundled
             // layouts), then fall back to a cwd-relative search.
             if (!devRoot_.empty()) {
-                const fs::path p = fs::path(devRoot_) / "cc65" / t.cfg;
-                if (fs::exists(p, ec)) cfgPath = fs::absolute(p, ec).string();
+                const fs::path p = pom1::fsPath(devRoot_) / "cc65" / pom1::fsPath(t.cfg);
+                if (fs::exists(p, ec)) cfgPath = pom1::utf8(fs::absolute(p, ec));
             }
             if (cfgPath.empty()) {
                 const fs::path p = pom1::ResourceLocator::defaultLocator()
                     .find(std::string("dev/cc65/") + t.cfg);
-                if (!p.empty()) cfgPath = fs::absolute(p, ec).string();
+                if (!p.empty()) cfgPath = pom1::utf8(fs::absolute(p, ec));
             }
             if (cfgPath.empty()) { r.console = std::string("linker cfg not found (needs dev/): ") + t.cfg + "\n"; r.status = "ld65 cfg missing"; return r; }
         }
@@ -1943,19 +1946,19 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
             }
             // m1/m2/5strigger/helpers all JSR the pad themselves.
             if (!mods.empty()) addMod("tms9918_pad.asm");
-            const fs::path tmsLib = fs::path(devRoot_) / "lib" / "tms9918";
+            const fs::path tmsLib = pom1::fsPath(devRoot_) / "lib" / "tms9918";
             int nMod = 0;
             for (const auto& mfile : mods) {
-                const fs::path msrc = tmsLib / mfile;
+                const fs::path msrc = tmsLib / pom1::fsPath(mfile);
                 if (!fs::exists(msrc, ec)) continue;
-                const fs::path mo = dir / ("pom1_bench_lib" +
-                                           std::to_string(nMod++) + ".o");
+                const fs::path mo = dir / pom1::fsPath(("pom1_bench_lib" +
+                                           std::to_string(nMod++) + ".o"));
                 sweep.add(mo);
                 std::string mout;
                 const std::string mca = bench::shellQuote(ca65_) + " " + asmFlags +
-                    "-I " + bench::shellQuote(tmsLib.string()) + " " +
-                    bench::shellQuote(msrc.string()) + " -o " +
-                    bench::shellQuote(mo.string());
+                    "-I " + bench::shellQuote(pom1::utf8(tmsLib)) + " " +
+                    bench::shellQuote(pom1::utf8(msrc)) + " -o " +
+                    bench::shellQuote(pom1::utf8(mo));
                 if (bench::runCapture(mca, mout) != 0) {
                     parseErrorMarkers(mout, r.errors);
                     r.console += "$ ca65 [auto-link " + mfile + "]\n" + mout
@@ -1964,12 +1967,12 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
                     return r;
                 }
                 r.console += "$ ca65 [auto-link " + mfile + "]\n";
-                extraObjs += " " + bench::shellQuote(mo.string());
+                extraObjs += " " + bench::shellQuote(pom1::utf8(mo));
             }
         }
         std::string out;
         const std::string ca = bench::shellQuote(ca65_) + " " + asmFlags +
-            bench::shellQuote(srcS.string()) + " -o " + bench::shellQuote(objO.string());
+            bench::shellQuote(pom1::utf8(srcS)) + " -o " + bench::shellQuote(pom1::utf8(objO));
         int rc = bench::runCapture(ca, out);
         r.console += "$ ca65 [" + std::string(t.label) + (proj.ok ? " + project" : "") + "]\n" + out;
         if (rc != 0) { parseErrorMarkers(out, r.errors); r.console += humanizeCc65(out); r.status = "ca65 failed (see Build output)"; return r; }
@@ -1979,11 +1982,11 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
             // first, then load+run the low bank, whose start address is the real
             // entry point for text Chess and other dual-bank Apple-1 sketches.
             const fs::path base = dir / "pom1_bench_db.bin";
-            const std::string loP = base.string() + ".lo", hiP = base.string() + ".hi";
-            sweep.add(base); sweep.add(fs::path(loP)); sweep.add(fs::path(hiP));
+            const std::string loP = pom1::utf8(base) + ".lo", hiP = pom1::utf8(base) + ".hi";
+            sweep.add(base); sweep.add(pom1::fsPath(loP)); sweep.add(pom1::fsPath(hiP));
             const std::string ld = bench::shellQuote(ld65_) + " -C " + bench::shellQuote(cfgPath) +
-                " --dbgfile " + bench::shellQuote(dbgP.string()) + " " +
-                bench::shellQuote(objO.string()) + extraObjs + " -o " + bench::shellQuote(base.string());
+                " --dbgfile " + bench::shellQuote(pom1::utf8(dbgP)) + " " +
+                bench::shellQuote(pom1::utf8(objO)) + extraObjs + " -o " + bench::shellQuote(pom1::utf8(base));
             rc = bench::runCapture(ld, out);
             r.console += "$ ld65 -C " + cfgPath + " (dual-bank)\n" + out;
             if (rc != 0) { r.console += humanizeCc65(out); r.status = "ld65 failed (see Build output)"; return r; }
@@ -1996,7 +1999,7 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
             mw_->applyPendingCardConfiguration();
             auto* emu = mw_->emulation.get();
             std::error_code ec2;
-            if (!fs::exists(loP, ec2) || !fs::exists(hiP, ec2)) {
+            if (!fs::exists(pom1::fsPath(loP), ec2) || !fs::exists(pom1::fsPath(hiP), ec2)) {
                 r.console += "[error] dual-bank outputs missing after ld65 (expected "
                     + loP + " + " + hiP + ")\n";
                 r.status = "dual-bank .lo/.hi missing after ld65"; r.ok = false; return r;
@@ -2027,8 +2030,8 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
         }
 
         const std::string ld = bench::shellQuote(ld65_) + " -C " + bench::shellQuote(cfgPath) +
-            " --dbgfile " + bench::shellQuote(dbgP.string()) + " " +
-            bench::shellQuote(objO.string()) + extraObjs + " -o " + bench::shellQuote(binB.string());
+            " --dbgfile " + bench::shellQuote(pom1::utf8(dbgP)) + " " +
+            bench::shellQuote(pom1::utf8(objO)) + extraObjs + " -o " + bench::shellQuote(pom1::utf8(binB));
         rc = bench::runCapture(ld, out);
         r.console += "$ ld65 -C " + cfgPath + "\n" + out;
         if (rc != 0) { r.console += humanizeCc65(out); r.status = "ld65 failed (see Build output)"; return r; }
@@ -2064,7 +2067,7 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
         // GEN2 HGR / plain text C: load + run (the target's preset already plugged
         // the right card). loadBinary resets + runs at the cfg's entry.
         std::string error; int bytesLoaded = 0;
-        if (emu->loadBinary(binB.string(), entry, error, &bytesLoaded)) {
+        if (emu->loadBinary(pom1::utf8(binB), entry, error, &bytesLoaded)) {
             emu->copySnapshot(mw_->uiSnapshot);
             if (gen2c && t.preset == md::kPresetGen2Bench) mw_->showGraphicsCard = true;
             char msg[160]; std::snprintf(msg, sizeof(msg), "Built %d B run @ $%04X", bytesLoaded, entry);
@@ -2078,17 +2081,17 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
         // lower 16K bank, reset and boot 4000R. The write target is a WRITABLE copy
         // (POM1_CODETANK_DEV_DIR in an AppImage, else the roms/codetank/ tree), so a
         // read-only packaged roms/ no longer makes the flash fail silently.
-        fs::path romPath = codeTankDevRomWritePath();
+        fs::path romPath = pom1::fsPath(codeTankDevRomWritePath());
         if (romPath.empty()) romPath = dir / "CODETANKDEV.rom";   // fallback: temp build dir
         // Flash the bank picked in the bench toolbar (default Lower), preserving
         // the other flash slot; abort loudly if the write didn't land instead of
         // booting a stale cartridge.
         const bool upper = benchFlashUpper_;
         std::string error;
-        if (!flashCodeTankDevRom(binB.string(), romPath.string(), upper, error)) {
+        if (!flashCodeTankDevRom(pom1::utf8(binB), pom1::utf8(romPath), upper, error)) {
             r.status = "CODETANKDEV.rom flash failed: " + error; r.ok = false; return r;
         }
-        if (!emu->loadCodeTankRom(romPath.string(), error)) { r.status = "CODETANKDEV.rom load failed: " + error; r.ok = false; return r; }
+        if (!emu->loadCodeTankRom(pom1::utf8(romPath), error)) { r.status = "CODETANKDEV.rom load failed: " + error; r.ok = false; return r; }
         mw_->codeTankJumper = upper ? CodeTank::Jumper::Upper16
                                     : CodeTank::Jumper::Lower16;
         emu->setCodeTankJumper(mw_->codeTankJumper);
@@ -2119,7 +2122,7 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
         std::string aerr;
         if (!ap.empty() && emu->loadBinaryToRam(ap, extraAssetAddr_, aerr)) {
             std::error_code ec3;
-            const auto sz = fs::file_size(ap, ec3);
+            const auto sz = fs::file_size(pom1::fsPath(ap), ec3);
             char addr[8]; std::snprintf(addr, sizeof(addr), "$%04X", extraAssetAddr_);
             r.console += std::string("[ok] asset -> ") + addr + "  "
                 + std::to_string(ec3 ? 0 : sz) + " B\n    " + ap + "\n";
@@ -2129,7 +2132,7 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
             r.console += "\n";
         }
     }
-    if (emu->loadBinary(binB.string(), entry, error, &bytesLoaded)) {
+    if (emu->loadBinary(pom1::utf8(binB), entry, error, &bytesLoaded)) {
         // After loadBinary — its reset cleared any earlier breakpoint, and
         // onTargetSelected above may have applied a preset, which wipes
         // dbgInfo_: re-adopt the fresh table first. (The CPU is already
@@ -2214,14 +2217,14 @@ bench::BuildResult Pom1BenchHost::pollBuild()
         // read-only packaged roms/ no longer makes the flash fail silently.
         // CODETANKDEV.rom is generated (never committed): the flash composes
         // it from blank $FF when absent.
-        fs::path romPath = codeTankDevRomWritePath();
+        fs::path romPath = pom1::fsPath(codeTankDevRomWritePath());
         if (romPath.empty()) romPath = "/tmp/CODETANKDEV.rom";
         const bool upper = benchFlashUpper_;
         std::string error;
-        if (!flashCodeTankDevRom("/tmp/pom1_bench.bin", romPath.string(), upper, error)) {
+        if (!flashCodeTankDevRom("/tmp/pom1_bench.bin", pom1::utf8(romPath), upper, error)) {
             r.status = "CODETANKDEV.rom flash failed: " + error; r.ok = false; return r;
         }
-        if (!emu->loadCodeTankRom(romPath.string(), error)) { r.status = "CODETANKDEV.rom load failed: " + error; r.ok = false; return r; }
+        if (!emu->loadCodeTankRom(pom1::utf8(romPath), error)) { r.status = "CODETANKDEV.rom load failed: " + error; r.ok = false; return r; }
         mw_->codeTankJumper = upper ? CodeTank::Jumper::Upper16
                                     : CodeTank::Jumper::Lower16;
         emu->setCodeTankJumper(mw_->codeTankJumper);
@@ -2331,7 +2334,7 @@ std::string Pom1BenchHost::toolchainReport() const
     s += line("tms9918c lib     ", videocardLib_);
     s += line("gfx lib          ", gfxLib_);
     s += line("codetank_c.cfg   ", codetankCfg_);
-    if (const char* home = std::getenv("CC65_HOME"); home && *home)
+    if (const std::string home = pom1::envUtf8("CC65_HOME"); !home.empty())
         s += std::string("CC65_HOME       : ") + home + "\n";
     s += std::string("dev/ tree        : ") +
          (devRoot_.empty() ? "NOT found (run from the cloned repo; release packages bundle dev/)"
@@ -2485,7 +2488,7 @@ std::string Pom1BenchHost::browseDir() const
     const pom1::ResourceLocator res = pom1::ResourceLocator::defaultLocator();
     for (const char* rel : {"sketchs", "dev/sketchs", "dev"})
         if (const fs::path p = res.findDirectory(rel); !p.empty())
-            return fs::absolute(p, ec).string();
+            return pom1::utf8(fs::absolute(p, ec));
     return ".";
 }
 

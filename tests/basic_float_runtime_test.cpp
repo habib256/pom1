@@ -10,6 +10,7 @@
 // $F0, for fp_cmp).
 
 #include "Memory.h"
+#include "Utf8Path.h"
 #include "M6502.h"
 
 #include <cmath>
@@ -33,7 +34,7 @@ bool haveCc65() {
 }
 std::string findRoot() {
     for (const char* p : {".", "..", "../.."}) {
-        std::ifstream f(std::string(p) + "/dev/lib/basicrt/basicrt_float.s");
+        std::ifstream f(pom1::fsPath(std::string(p) + "/dev/lib/basicrt/basicrt_float.s"));
         if (f) return p;
     }
     return ".";
@@ -41,7 +42,7 @@ std::string findRoot() {
 // Parse a ld65 VICE label file ("al ADDR .name") into name->address.
 std::map<std::string, uint16_t> parseLabels(const std::string& path) {
     std::map<std::string, uint16_t> m;
-    std::ifstream f(path);
+    std::ifstream f(pom1::fsPath(path));
     std::string a, addr, name;
     while (f >> a >> addr >> name) {
         if (a != "al") continue;
@@ -62,7 +63,7 @@ struct Fp {
         const std::string o = dir + "/f.o", bin = dir + "/f.bin", lbl = dir + "/f.lbl";
         if (std::system(("ca65 -DFP_INT -DFP_SQRT -DFP_SIN -DFP_COS -DFP_ATN -DFP_RAND -o " + o + " " + s + " 2>/dev/null").c_str()) != 0) return false;
         if (std::system(("ld65 -C " + cfg + " -Ln " + lbl + " -o " + bin + " " + o + " 2>/dev/null").c_str()) != 0) return false;
-        std::ifstream bf(bin, std::ios::binary);
+        std::ifstream bf(pom1::fsPath(bin), std::ios::binary);
         std::vector<unsigned char> b((std::istreambuf_iterator<char>(bf)), std::istreambuf_iterator<char>());
         if (b.empty()) return false;
         mem.initMemory(); m = mem.getMemoryPointerMutable();

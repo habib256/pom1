@@ -4,6 +4,7 @@
 // Pom1HgrPaintHost — see Pom1HgrPaintHost.h.
 
 #include "Pom1HgrPaintHost.h"
+#include "Utf8Path.h"
 #include "ResourceLocator.h"
 
 #include "EmulationController.h"
@@ -65,8 +66,8 @@ std::string Pom1HgrPaintHost::browseDir() const
         fs::path hgr = root / "HGR";
         if (!fs::is_directory(hgr, ec)) fs::create_directories(hgr, ec);
         fs::path canon = fs::canonical(hgr, ec);
-        if (!ec) return canon.string();
-        return hgr.string();   // creation failed to canonicalise — still usable
+        if (!ec) return pom1::utf8(canon);
+        return pom1::utf8(hgr);   // creation failed to canonicalise — still usable
     }
     return std::string();
 }
@@ -85,7 +86,7 @@ hgrpaint::DevSpriteCategory parseSpriteFile(const std::filesystem::path& file)
 {
     hgrpaint::DevSpriteCategory cat;
     // "sprites_creatures_hgr.asm" → "creatures".
-    std::string stem = file.stem().string();               // sprites_creatures_hgr
+    std::string stem = pom1::utf8(file.stem());               // sprites_creatures_hgr
     if (stem.rfind("sprites_", 0) == 0) stem = stem.substr(8);
     const size_t hgrPos = stem.rfind("_hgr");
     if (hgrPos != std::string::npos) stem = stem.substr(0, hgrPos);
@@ -149,7 +150,7 @@ std::vector<hgrpaint::DevSpriteCategory> Pom1HgrPaintHost::devSprites()
     std::vector<fs::path> files;
     for (const auto& e : fs::directory_iterator(dir, ec)) {
         const auto p = e.path();
-        const std::string fn = p.filename().string();
+        const std::string fn = pom1::utf8(p.filename());
         if (p.extension() == ".asm" && fn.rfind("sprites_", 0) == 0 &&
             fn.find("_hgr") != std::string::npos)
             files.push_back(p);

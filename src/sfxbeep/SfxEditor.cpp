@@ -2,6 +2,7 @@
 // Copyright (C) 2000-2026 Verhille Arnaud
 
 #include "sfxbeep/SfxEditor.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -196,7 +197,7 @@ void SfxEditor::doExport() {
 
 void SfxEditor::writeExport(const std::string& path) {
     const std::string text = formatSfxAsm(model_);
-    if (FILE* f = std::fopen(path.c_str(), "wb")) {
+    if (FILE* f = pom1::fopenUtf8(path, "wb")) {
         const bool wrote = std::fwrite(text.data(), 1, text.size(), f) == text.size();
         const bool closed = std::fclose(f) == 0;
         status_ = (wrote && closed) ? "Exported " + path

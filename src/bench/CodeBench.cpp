@@ -1,5 +1,6 @@
 // Bench portable module — see CodeBench.h.
 #include "CodeBench.h"
+#include "Utf8Path.h"
 
 #include "IBenchHost.h"
 #include "BenchLang.h"
@@ -467,7 +468,7 @@ void CodeBench::render(const char* title, bool* open)
     auto openFile = [&](const std::string& path) {
         const int existing = findDocByPath(path);
         if (existing >= 0) { active_ = existing; focusUid_ = docs_[existing]->uid; status_ = "Already open"; statusOk_ = true; return; }
-        std::ifstream in(path, std::ios::binary);
+        std::ifstream in(pom1::fsPath(path), std::ios::binary);
         if (!in) { status_ = "Open failed: " + path; statusOk_ = false; return; }
         std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         // Tell the host which file is active BEFORE inferring the target (the
@@ -486,7 +487,7 @@ void CodeBench::render(const char* title, bool* open)
         statusOk_ = true;
     };
     auto saveFile = [&](const std::string& path) {
-        std::ofstream out(path, std::ios::binary);
+        std::ofstream out(pom1::fsPath(path), std::ios::binary);
         if (!out) { status_ = "Save failed: " + path; statusOk_ = false; return; }
         const std::string text = doc.editor->GetText();
         out.write(text.data(), static_cast<std::streamsize>(text.size()));
@@ -518,12 +519,12 @@ void CodeBench::render(const char* title, bool* open)
         if (!d->path.empty()) {
             namespace fs = std::filesystem;
             std::error_code ec;
-            const fs::path oldP(d->path);
-            const fs::path newP = oldP.parent_path() / name;
+            const fs::path oldP(pom1::fsPath(d->path));
+            const fs::path newP = oldP.parent_path() / pom1::fsPath(name);
             if (fs::exists(newP, ec)) { status_ = "Rename: '" + name + "' already exists"; statusOk_ = false; return; }
             fs::rename(oldP, newP, ec);
             if (ec) { status_ = "Rename failed: " + ec.message(); statusOk_ = false; return; }
-            d->path = newP.string();
+            d->path = pom1::utf8(newP);
             status_ = "Renamed to " + name; statusOk_ = true;
         } else {
             status_ = "Tab renamed to " + name; statusOk_ = true;
@@ -565,7 +566,7 @@ void CodeBench::render(const char* title, bool* open)
             std::string picked;
             if (host_->pickFilePath(save, title, desc, ext, browseDir_, defName, picked)) {
                 namespace fs = std::filesystem;
-                const std::string dir = fs::path(picked).parent_path().string();
+                const std::string dir = pom1::utf8(pom1::fsPath(picked).parent_path());
                 if (!dir.empty()) browseDir_ = dir;
                 if (save) saveFile(picked); else openFile(picked);
                 return;
@@ -802,26 +803,26 @@ void CodeBench::render(const char* title, bool* open)
     if (ImGui::BeginPopup("##benchbrowse")) {
         namespace fs = std::filesystem;
         std::error_code ec;
-        fs::path curp(browseDir_);
+        fs::path curp(pom1::fsPath(browseDir_));
         ImGui::TextUnformatted(browseSave_ ? ICON_FA_FLOPPY_DISK " Save to" : ICON_FA_FOLDER_OPEN " Open");
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", curp.string().c_str());
+        ImGui::TextDisabled("%s", pom1::utf8(curp).c_str());
         ImGui::Separator();
         ImGui::BeginChild("##browselist", ImVec2(480, 300), true);
         if (curp.has_parent_path() && curp.parent_path() != curp) {
             if (ImGui::Selectable(ICON_FA_FOLDER_OPEN " .."))
-                browseDir_ = curp.parent_path().string();
+                browseDir_ = pom1::utf8(curp.parent_path());
         }
         std::vector<std::string> dirs, files;
         for (const auto& e : fs::directory_iterator(curp, ec)) {
-            if (e.is_directory(ec)) dirs.push_back(e.path().filename().string());
-            else                    files.push_back(e.path().filename().string());
+            if (e.is_directory(ec)) dirs.push_back(pom1::utf8(e.path().filename()));
+            else                    files.push_back(pom1::utf8(e.path().filename()));
         }
         std::sort(dirs.begin(), dirs.end());
         std::sort(files.begin(), files.end());
         for (const auto& dn : dirs) {
             const std::string label = ICON_FA_FOLDER_OPEN " " + dn;
-            if (ImGui::Selectable(label.c_str())) browseDir_ = (curp / dn).string();
+            if (ImGui::Selectable(label.c_str())) browseDir_ = pom1::utf8((curp / pom1::fsPath(dn)));
         }
         for (const auto& f : files) {
             const std::string label = ICON_FA_FILE " " + f;
@@ -829,7 +830,7 @@ void CodeBench::render(const char* title, bool* open)
                 if (browseSave_) {
                     std::snprintf(saveName_, sizeof(saveName_), "%s", f.c_str());
                 } else {
-                    openFile((curp / f).string());
+                    openFile(pom1::utf8((curp / pom1::fsPath(f))));
                     ImGui::CloseCurrentPopup();
                 }
             }
@@ -840,7 +841,7 @@ void CodeBench::render(const char* title, bool* open)
             ImGui::InputText("##savename", saveName_, sizeof(saveName_));
             ImGui::SameLine();
             if (ImGui::Button("Save") && saveName_[0]) {
-                saveFile((curp / saveName_).string());
+                saveFile(pom1::utf8((curp / pom1::fsPath(saveName_))));
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
@@ -1050,11 +1051,11 @@ void CodeBench::render(const char* title, bool* open)
                 // Resolve relative to the current document's directory.
                 std::error_code ec;
                 fs::path base = act.path.empty() ? fs::current_path(ec)
-                                                 : fs::path(act.path).parent_path();
-                fs::path tgt(url);
+                                                 : pom1::fsPath(act.path).parent_path();
+                fs::path tgt(pom1::fsPath(url));
                 if (tgt.is_relative()) tgt = base / tgt;
                 tgt = fs::weakly_canonical(tgt, ec);
-                if (!ec && fs::exists(tgt, ec)) mdFollow = tgt.string();
+                if (!ec && fs::exists(tgt, ec)) mdFollow = pom1::utf8(tgt);
                 else { status_ = "Link not found: " + url; statusOk_ = false; }
             }
         }

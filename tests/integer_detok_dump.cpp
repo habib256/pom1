@@ -10,6 +10,7 @@
 // Not a ctest. Build: `make test_integer_detok`; run from the repo root:
 // `./build/tests/test_integer_detok`. Writes sketchs/basic_integer/<name>.bas.
 #include "TMS9918.h"      // IWYU pragma: keep
+#include "Utf8Path.h"
 #include "WiFiModem.h"    // IWYU pragma: keep
 #include "TerminalCard.h" // IWYU pragma: keep
 #include "A1IO_RTC.h"     // IWYU pragma: keep
@@ -193,7 +194,7 @@ int main()
         int n = 0;
         std::string src = detokProgram(p.apl, n);
         if (src.empty()) { std::printf("SKIP %s (load failed)\n", p.apl); continue; }
-        std::ofstream(p.bas, std::ios::binary).write(src.data(), static_cast<std::streamsize>(src.size()));
+        std::ofstream(pom1::fsPath(p.bas), std::ios::binary).write(src.data(), static_cast<std::streamsize>(src.size()));
         std::printf("%-48s -> %-42s  %d lines, %zu bytes\n", p.apl, p.bas, n, src.size());
     }
     return 0;

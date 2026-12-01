@@ -21,6 +21,7 @@
 // Skips (ctest code 77) if cc65 (ca65/ld65) or the dev/lib/basicrt tree is absent.
 
 #include "BasicCompilerApplesoft.h"
+#include "Utf8Path.h"
 #include "Memory.h"
 #include "M6502.h"
 #include "TMS9918.h"
@@ -45,14 +46,14 @@ bool have(const char* cmd) {
 
 std::string findRoot() {
     for (const char* p : {".", "..", "../.."}) {
-        std::ifstream f(std::string(p) + "/dev/lib/basicrt/basicc_native.cfg");
+        std::ifstream f(pom1::fsPath(std::string(p) + "/dev/lib/basicrt/basicc_native.cfg"));
         if (f) return p;
     }
     return ".";
 }
 
 std::vector<unsigned char> readBin(const std::string& p) {
-    std::ifstream f(p, std::ios::binary);
+    std::ifstream f(pom1::fsPath(p), std::ios::binary);
     return std::vector<unsigned char>((std::istreambuf_iterator<char>(f)),
                                       std::istreambuf_iterator<char>());
 }
@@ -79,7 +80,7 @@ int mcCell(const uint8_t* v, int x, int y) {
 std::string buildNativeTms(const std::string& src, const std::string& dir) {
     auto nr = basicnative::compile(src, basicnative::Card::Tms, basicnative::FpMode::Auto);
     if (!nr.ok) { std::fprintf(stderr, "native compile failed: %s\n", nr.error.c_str()); return ""; }
-    { std::ofstream o(dir + "/p.s", std::ios::binary); o << nr.asmText; }
+    { std::ofstream o(pom1::fsPath(dir + "/p.s"), std::ios::binary); o << nr.asmText; }
 
     std::string defs;
     for (std::string f : nr.runtimeFeatures) {
@@ -143,7 +144,7 @@ int main()
     g_root = findRoot();
     g_rt   = g_root + "/dev/lib/basicrt";
     {
-        std::ifstream cfg(g_rt + "/basicc_native.cfg");
+        std::ifstream cfg(pom1::fsPath(g_rt + "/basicc_native.cfg"));
         if (!cfg) { std::fprintf(stderr, "SKIP: dev/lib/basicrt not found\n"); return kSkip; }
     }
 

@@ -395,7 +395,8 @@ add_executable(test_process_util
     process_util_smoke_test.cpp
     ${CMAKE_SOURCE_DIR}/src/bench/ProcessUtil.cpp
 )
-target_include_directories(test_process_util PRIVATE ${CMAKE_SOURCE_DIR}/src/bench)
+target_include_directories(test_process_util PRIVATE ${CMAKE_SOURCE_DIR}/src/bench
+                                                     ${CMAKE_SOURCE_DIR}/src)   # Utf8Path.h
 
 add_test(NAME process_util_smoke COMMAND test_process_util)
 set_tests_properties(process_util_smoke PROPERTIES TIMEOUT 5)
@@ -1492,7 +1493,8 @@ add_executable(test_sprite_catalogues
 )
 target_include_directories(test_sprite_catalogues PRIVATE
     ${CMAKE_SOURCE_DIR}/src/hgrsprite
-    ${CMAKE_SOURCE_DIR}/src/tmssprite)
+    ${CMAKE_SOURCE_DIR}/src/tmssprite
+    ${CMAKE_SOURCE_DIR}/src)             # Utf8Path.h, Utf8Args.h
 add_test(NAME sprite_catalogues_smoke
          COMMAND test_sprite_catalogues "${CMAKE_SOURCE_DIR}")
 set_tests_properties(sprite_catalogues_smoke PROPERTIES TIMEOUT 20)
@@ -3261,6 +3263,44 @@ if(POM1_SANITIZE)
         endif()
     endforeach()
     message(STATUS "POM1: test timeouts scaled x30 for the sanitizer build")
+endif()
+
+# ── Paths are UTF-8 at the OS boundary (src/Utf8Path.h) ─────────────────────
+# Three pieces. The text guard refuses the narrow forms a scan can see
+# (path::string(), fopen, fs::path(text), getenv of a path). The smoke test
+# drives POM1's own loaders through a folder named in Latin, Cyrillic and kanji
+# at once -- no single ANSI code page holds it -- and is the proof on Windows,
+# where NO test binary carries a manifest: the tests' own sources follow the
+# same rule as src/ (the guard scans tests/ too), so a checkout under
+# C:\Users\<accented> works without one.
+add_executable(test_utf8_paths
+    utf8_paths_smoke_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/EmulationController.cpp
+    ${CMAKE_SOURCE_DIR}/src/EmulationController_State.cpp
+    ${CMAKE_SOURCE_DIR}/src/EmulationController_Machine.cpp
+    ${CMAKE_SOURCE_DIR}/src/EmulationController_Cards.cpp
+    ${CMAKE_SOURCE_DIR}/src/RewindBuffer.cpp
+    ${CMAKE_SOURCE_DIR}/src/SnapshotPublisher.cpp
+    ${CMAKE_SOURCE_DIR}/src/KeyboardController.cpp
+    ${POM1_TEST_CORE_SOURCES}
+)
+target_include_directories(test_utf8_paths PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_utf8_paths PRIVATE libresidfp_static)
+if(WIN32)
+    target_link_libraries(test_utf8_paths PRIVATE ws2_32)
+endif()
+add_test(NAME utf8_paths_smoke COMMAND test_utf8_paths)
+set_tests_properties(utf8_paths_smoke PROPERTIES TIMEOUT 60)
+
+if(Python3_FOUND)
+    add_test(NAME utf8_paths_sync
+             COMMAND ${Python3_EXECUTABLE}
+                     "${CMAKE_SOURCE_DIR}/tools/check_utf8_paths.py"
+             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME utf8_paths_selftest
+             COMMAND ${Python3_EXECUTABLE}
+                     "${CMAKE_SOURCE_DIR}/tools/check_utf8_paths.py" --self-test)
+    set_tests_properties(utf8_paths_sync utf8_paths_selftest PROPERTIES TIMEOUT 30)
 endif()
 
 # ── Applying the lanes ───────────────────────────────────────────────────────

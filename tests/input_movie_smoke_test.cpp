@@ -25,6 +25,8 @@
 // Given a directory, it leaves three movies there for movie_play_cli.
 
 #include "EmulationController.h"
+#include "Utf8Args.h"
+#include "Utf8Path.h"
 #include "InputMovie.h"
 
 #include <cassert>
@@ -147,6 +149,7 @@ bool parses(const std::vector<uint8_t>& b)
 
 int main(int argc, char** argv)
 {
+    pom1::Utf8Args utf8Args(argc, argv);
     // argv[1]: a directory to leave movies in for movie_play_cli (tools/test_movie_play.py).
     const std::string fixtures = argc > 1 ? argv[1] : "";
     // ---- 1: format ------------------------------------------------------------
@@ -435,7 +438,7 @@ int main(int argc, char** argv)
     if (!fixtures.empty()) {
         const auto write = [&fixtures](const char* name, const std::vector<uint8_t>& bytes) {
             const std::string path = fixtures + "/" + name;
-            FILE* f = std::fopen(path.c_str(), "wb");
+            FILE* f = pom1::fopenUtf8(path, "wb");
             assert(f && "fixture directory must exist");
             const std::size_t written = std::fwrite(bytes.data(), 1, bytes.size(), f);
             std::fclose(f);
