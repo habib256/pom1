@@ -98,6 +98,16 @@ le code, si.
   les blocs `_WIN32` — passent `-fsyntax-only` sous un compilateur croisé
   MinGW ; rien n'a tourné. C'est le job Windows de la CI qui tranchera, avec
   `utf8_paths_smoke` et `process_util_smoke`.
+- **Première exécution sur Windows (CI, page de code 1252) : un seul échec, et
+  c'était un vrai défaut.** `utf8_paths_smoke` a passé la lecture bornée, le
+  listing, `ResourceLocator`, `loadBinary` et `saveMemoryRange`, puis a échoué
+  sur `saveSnapshot` : `SnapshotWriter` ouvrait par
+  `std::make_unique<std::ofstream>(path, …)`. Un constructeur qui transmet ses
+  arguments fait l'ouverture étroite dans `<memory>`, un en-tête système où la
+  passe de compilation ne peut pas avertir. Trois sites étaient passés ainsi
+  (écriture et lecture de snapshot, journal) ; ils sont corrigés et le garde
+  refuse désormais cette forme. Les messages du test partent sur `stderr` :
+  `stdout` était perdu à l'`abort`.
 - **Cliquets relevés, pour ce chantier** : `controller_lines` 3 423 → 3 424 et
   `mainwindow_lines` 17 429 → 17 435 (la ligne `#include "Utf8Path.h"` dans
   cinq fichiers, plus les deux lignes `STBI_WINDOWS_UTF8`) ; fan-out de

@@ -37,6 +37,7 @@ ALLOW = [
     ("src/Utf8Path.h", r"."),                       # the helper itself
     ("src/Utf8Args.h", r"."),                       # the command-line helper
     ("src/CliDispatcher.cpp", r'path\("\.\."\)'),   # an ASCII literal
+    ("src/Logger.cpp", r"make_unique<std::ofstream>\(p,"),   # p IS a filesystem::path
     ("src/ResourceLocator.cpp", r"fs::path\(std::wstring"),   # wide, from GetModuleFileNameW
     ("src/bench/ProcessUtil.cpp", r"path\((std::wstring|shortHead|wide)"),  # wide, from Win32
     # Linux-only tests (zenity / the XDG portal): never built for Windows, and
@@ -50,6 +51,12 @@ RULES = [
     (re.compile(r"(^|[^_A-Za-z0-9:])fopen\(|std::fopen\("), "fopen (use pom1::fopenUtf8)"),
     (re.compile(r"(std::filesystem::|fs::)path\s*[({]\s*[^\s)}\"]"), "path(text) (use pom1::fsPath)"),
     (re.compile(r"fstream\s*\w*\s*[({][^,(){}]*\.c_str\(\)"), "stream on .c_str() (use pom1::fsPath)"),
+    # A forwarding constructor hides the narrow open inside <memory>, where the
+    # compiler pass of doc/TESTING.md cannot warn: the Windows CI found the
+    # snapshot writer this way. Accepted: pom1::fsPath(...) or a path variable
+    # named `p` / `path`-typed by its own line (allow-listed below).
+    (re.compile(r"make_(unique|shared)<std::\w*fstream>\(\s*(?!pom1::fsPath\()"),
+     "make_unique<fstream>(text) (wrap the name in pom1::fsPath)"),
     (re.compile(r'getenv\("(HOME|HOMEDRIVE|HOMEPATH|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|PATH|'
                 r'XDG_[A-Z_]*|CC65_HOME|POM1_[A-Z0-9_]*(DIR|DUMP|PATH|FILE))"\)'),
      "getenv of a path (use pom1::envUtf8)"),
@@ -104,14 +111,16 @@ def self_test():
     good = ('std::ifstream f(pom1::fsPath(name), std::ios::binary);\n'
             'auto t = pom1::utf8(p);\nauto r = fs::path("roms") / fs::path();\n'
             '// p.string() in a comment, fopen( too\nint x = 1; // fs::path(name)\n'
-            'const char* e = std::getenv("POM1_FILE_DIALOG");\n')
+            'const char* e = std::getenv("POM1_FILE_DIALOG");\n'
+            'auto f = std::make_unique<std::ifstream>(pom1::fsPath(name));\n')
     assert scan_text(good) == [], scan_text(good)
     for bad in ('auto s = p.string();', 'auto s = p.filename().generic_string();',
                 'FILE* f = std::fopen(name.c_str(), "rb");', 'FILE* f = fopen(name, "rb");',
                 'auto q = std::filesystem::path(name) / "x";', 'auto q = fs::path{name};',
                 'std::ifstream in(name.c_str(), std::ios::binary);',
                 'const char* h = std::getenv("USERPROFILE");',
-                'const char* h = getenv("POM1_CC65_DIR");'):
+                'const char* h = getenv("POM1_CC65_DIR");',
+                'auto f = std::make_unique<std::ofstream>(name, std::ios::binary);'):
         hits = scan_text("int a;\n" + bad + "\n")
         assert len(hits) == 1 and hits[0][0] == 2, (bad, hits)
     with tempfile.TemporaryDirectory() as tmp:

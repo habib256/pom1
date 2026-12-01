@@ -191,7 +191,7 @@ FileLogger::FileLogger(const std::string& path) : filePath(path)
         std::filesystem::rename(p, prev, ec);
     }
 
-    auto f = std::make_unique<std::ofstream>(filePath, std::ios::out | std::ios::trunc);
+    auto f = std::make_unique<std::ofstream>(p, std::ios::out | std::ios::trunc);
     if (f && f->is_open()) {
         *f << "=== POM1 session started " << timestampNow() << " ===\n";
         f->flush();
