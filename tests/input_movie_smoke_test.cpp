@@ -195,7 +195,27 @@ int main(int argc, char** argv)
         assert(!parses(bad) && "count larger than the file");
         mv::Movie back = m; back.keys[1].cycle = 5;
         assert(!parses(mv::serialize(back)) && "cycles going backwards");
-        std::printf("[1] format: round trip, 7 refusals\n");
+
+        // Resets (v3): the RESET key and a power cycle with the machine it left,
+        // each with the number of keys that came before it.
+        mv::Movie rs = m;
+        rs.resets = {{10, 0xFF00, {}, 0}, {40, 0xFF00, {9, 8, 7, 6}, 2}};
+        const std::vector<uint8_t> withResets = mv::serialize(rs);
+        assert(mv::parse(withResets.data(), withResets.size(), reread, e) && reread.resets == rs.resets);
+        bad = withResets; bad.erase(bad.end() - 17);          // one byte of the power snapshot
+        assert(!parses(bad) && "a power snapshot cut short");
+        rs.resets[1].keysBefore = 4;
+        assert(!parses(mv::serialize(rs)) && "a reset counting keys the movie lacks");
+        rs.resets = {{51, 0xFF00, {}, 0}};
+        assert(!parses(mv::serialize(rs)) && "a reset after the end");
+        // A version-2 file's resets are ten bytes each and still read.
+        rs.resets = {{10, 0x0280, {}, 0}};
+        std::vector<uint8_t> v2 = mv::serialize(rs);
+        v2[8] = 2;
+        v2.erase(v2.end() - 16 - 8, v2.end() - 16);          // keysBefore and the power length
+        mv::Movie old2;
+        assert(mv::parse(v2.data(), v2.size(), old2, e) && old2.resets == rs.resets);
+        std::printf("[1] format: round trip, 10 refusals, v1 and v2 still read\n");
     }
 
     // ---- 2: session -----------------------------------------------------------
@@ -504,7 +524,6 @@ int main(int argc, char** argv)
         };
         struct Change { const char* name; const char* says; void (*apply)(EmulationController&); };
         const Change changes[] = {
-            {"hard reset",   "a hard reset",   [](EmulationController& e) { e.hardReset(false); }},
             {"memory edit",  "a memory edit",  [](EmulationController& e) { e.writeMemory(0x0300, 0xEA); }},
             {"card change",  "a card change",  [](EmulationController& e) { e.setCardEnabled(pom1::CardId::Sid, true); }},
             {"jump",         "a jump",         [](EmulationController& e) { e.jumpToPaused(0x0280); }},
@@ -576,6 +595,66 @@ int main(int argc, char** argv)
                    "the same movie with the reset taken out does NOT reach the same machine");
             std::printf("[6d] RESET key  -> recorded at cycle %llu, replayed; without it the replay diverges\n",
                         static_cast<unsigned long long>(m.resets[0].cycle));
+        }
+
+        // Nor is a HARD reset any more — but it is not reproducible either: with
+        // RAM noise on, the power cycle fills RAM from the host's random source.
+        // The movie carries the machine it left, and the replay restores it.
+        {
+            auto recOwned = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+            EmulationController& rec = *recOwned;
+            rec.setSystemRamNoiseOnReset(true);
+            startProgram(rec);
+            std::string err;
+            assert(rec.startInputMovieRecording(err));
+            rec.runCyclesSync(30000);
+            rec.queueKey('A');
+            rec.deliverQueuedKeys();
+            rec.runCyclesSync(20000);
+            rec.queueKey('Z');
+            rec.deliverQueuedKeys();                      // typed, then wiped: same cycle as the reset
+            rec.hardReset(false);
+            assert(status(rec)->movieState == 1 && !status(rec)->movieCutPending && "still recording");
+            rec.runCyclesSync(40000);                     // the Monitor, on noise-filled RAM
+            rec.queueKey('B');
+            rec.deliverQueuedKeys();
+            rec.softReset();                              // and the red key after a power cycle
+            rec.runCyclesSync(40000);
+            std::vector<uint8_t> bytes;
+            assert(rec.stopInputMovie(&bytes));
+            mv::Movie m;
+            assert(mv::parse(bytes.data(), bytes.size(), m, err));
+            assert(m.resets.size() == 2 && m.keys.size() == 3);
+            assert(!m.resets[0].power.empty() && m.resets[0].keysBefore == 2 && "Z came before it");
+            assert(m.resets[1].power.empty() && m.resets[1].keysBefore == 3);
+            assert(m.resets[0].cycle == m.keys[1].cycle && "a key and the power cycle share a cycle");
+
+            const auto verdict = [&status](const std::vector<uint8_t>& movie, uint64_t cycles) {
+                auto emu = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+                std::string e;
+                assert(emu->playInputMovie(movie, e));
+                emu->runCyclesSync(cycles);
+                return status(*emu);
+            };
+            assert(verdict(bytes, m.endCycle + 5000)->movieVerdict == 1 &&
+                   "the replay came out of the power cycle on the recorded machine");
+            // Pressed again instead of restored, the power cycle lands elsewhere.
+            mv::Movie pressed = m;
+            pressed.resets[0].power.clear();
+            assert(verdict(mv::serialize(pressed), m.endCycle + 5000)->movieVerdict == 2);
+            // The key typed before it, replayed AFTER it, is a key the machine kept.
+            mv::Movie late = m;
+            late.resets[0].keysBefore = 1;
+            assert(verdict(mv::serialize(late), m.endCycle + 5000)->movieVerdict == 2 &&
+                   "the order of a key and a power cycle on one cycle is part of the movie");
+            // A power snapshot the loader refuses stops the replay, with no verdict.
+            mv::Movie broken = m;
+            broken.resets[0].power.resize(40);
+            const auto b = verdict(mv::serialize(broken), m.endCycle + 5000);
+            assert(b->movieState == 0 && b->movieVerdict == 0);
+            assert(b->movieNote.find("could not be restored") != std::string::npos);
+            std::printf("[6d] hard reset -> recorded at cycle %llu with a %zu-byte machine, replayed\n",
+                        static_cast<unsigned long long>(m.resets[0].cycle), m.resets[0].power.size());
         }
 
         // A REPLAY hit by the same thing stops without a verdict: interrupted, not wrong.

@@ -8,7 +8,7 @@
 // checkpoint, stop a replay exactly where the next key or checkpoint is due,
 // judge it — and, new, CLOSE a movie when the machine is changed under it.
 //
-// WHY THE CUT. A movie holds a start state and keys. A reset, a snapshot load,
+// WHY THE CUT. A movie holds a start state, keys and resets. A snapshot load,
 // a program load, a memory edit or a card change is none of those: the movie
 // does not carry it, so a replay ran straight through where it happened and
 // ended on a different machine — "DIVERGED", announced at the very end of the
@@ -94,6 +94,30 @@ public:
     {
         if (recording()) session_.recordReset(e_.movieClock(), vector);
         else machineChanged("a reset");
+    }
+
+    /// A hard reset is about to happen (stateMutex held, BEFORE it acts). A
+    /// recording goes through it — see powerCycled(); a replay is interrupted,
+    /// and so is a recording with no room left for the snapshot it costs
+    /// (closed here, before the reset, so what is kept is a faithful movie).
+    void beforePowerCycle()
+    {
+        // [F] 1 MB: several times the largest snapshot a machine makes today.
+        if (!recording()) machineChanged("a hard reset");
+        else if (!session_.roomFor(1u << 20)) machineChanged("a hard reset, and the movie is full");
+    }
+
+    /// The hard reset is done (stateMutex held, the machine complete: RAM
+    /// reseeded, ROMs back, cards reset). A power cycle is not reproducible —
+    /// its noise comes from the host — so the recording carries the machine it
+    /// left, and the replay restores that on the same cycle.
+    void powerCycled()
+    {
+        if (!recording()) return;
+        session_.recordReset(e_.movieClock(), EmulationController::kDefaultResetVector,
+                             e_.memory->saveSnapshotToBuffer(e_.cpu.get()));
+        // The reset returned the RTC to the host clock: back on movie time.
+        pinClock(session_.clockStart(), session_.elapsed(e_.movieClock()));
     }
 
     /// REQUIRES stateMutex. A rewind frame was just restored: the movie follows.
@@ -240,10 +264,30 @@ private:
             publishStatus();
             return false;
         }
-        session_.resetsDue(e_.movieClock(), [this](uint16_t vector) {
-            e_.memory->configureResetVectors(vector);     // what softReset() does, no more
-            e_.cpu->softReset();
-        });
+        std::string why;
+        if (!session_.resetsDue(e_.movieClock(), [this, &why](const movie::ResetEvent& r) {
+                if (r.power.empty()) {
+                    e_.memory->configureResetVectors(r.vector);   // what softReset() does, no more
+                    e_.cpu->softReset();
+                    return true;
+                }
+                // A power cycle: the machine the recording came out of it with.
+                // Keys typed just before it count on the timeline, and are wiped.
+                session_.deliverBefore(r, [this](uint8_t) { ++e_.keysDelivered_; });
+                if (!e_.memory->loadSnapshotFromBuffer(r.power, why, e_.cpu.get())) return false;
+                e_.keyboard.clear();                              // as hardReset() does
+                e_.preferredSoftResetVector = r.vector;
+                e_.programGeneration_.fetch_add(1, std::memory_order_relaxed);
+                pinClock(session_.clockStart(), session_.elapsed(e_.movieClock()));
+                e_.cpu->start();
+                return true;
+            })) {
+            session_.abort();
+            note_ = "replay stopped: a power cycle in the movie could not be restored (" + why + ")";
+            log().warn("Movie", note_);
+            publishStatus();
+            return false;
+        }
         session_.deliverDue(e_.movieClock(), [this](uint8_t key) {
             e_.memory->setKeyPressed(static_cast<char>(key));
             ++e_.keysDelivered_;

@@ -28,18 +28,28 @@
 // RESETS (v2). The red RESET key is input too: pressed on a cycle, it sends the
 // 6502 through a vector, and nothing else changes. A recording notes it (cycle
 // and vector) and a replay presses it on the same cycle, so a longplay can go
-// through a reset. A HARD reset — a power cycle, which reseeds RAM — is not
-// input and still closes the recording (MovieCoordinator.h).
+// through a reset.
+//
+// POWER CYCLES (v3). A HARD reset reseeds RAM, the GEN2 DRAM and the soft-switch
+// latch from the host's random source: pressing it again on replay would land on
+// a different machine. So the recording carries the machine AS IT CAME OUT of
+// the power cycle — a snapshot, ~80 KB, in the reset event — and the replay
+// restores it on the same cycle. One ordered list for both kinds: a RESET key
+// and a power cycle on the same cycle replay in the order they happened.
 //
 // File layout, little-endian:
 //     "POM1MOV1"            magic
-//     u32 version           1 or 2 (kVersion is what is written)
+//     u32 version           1, 2 or 3 (kVersion is what is written)
 //     u64 clock             v2 only: the A1-IO RTC's wall-clock reading at the
 //                           start (A1IO_RTC::wallClockReading), 0 = no RTC
 //     u32 n, n bytes        the start snapshot (a POM1SNAP blob)
 //     u32 k, k x {u64 cycle, u8 key}   non-decreasing cycles, all <= end
 //     u32 c, c x {u64 cycle, u64 hash} v2 only: increasing cycles, all <= end
-//     u32 r, r x {u64 cycle, u16 vector} v2 only: the RESET key, see below
+//     u32 r, r x {u64 cycle, u16 vector}  v2: the RESET key
+//            r x {u64 cycle, u16 vector, u32 keys, u32 p, p bytes}  v3:
+//                           keys = how many of the movie's keys came before it;
+//                           p = 0 the RESET key, else a power cycle and the
+//                           POM1SNAP blob of the machine right after it
 //     u64 end cycle
 //     u64 end-state hash    stateHash() at the end cycle
 
@@ -52,7 +62,7 @@
 namespace pom1::movie {
 
 inline constexpr char kMagic[8] = {'P', 'O', 'M', '1', 'M', 'O', 'V', '1'};
-inline constexpr uint32_t kVersion = 2;
+inline constexpr uint32_t kVersion = 3;
 /// Emulated cycles between two checkpoints: about one second. [F] A judgement:
 /// a hash of the 64 KB costs ~60 us, so even a tenth of this would be free; a
 /// second is simply fine enough to find a divergence and keeps the file small
@@ -78,7 +88,19 @@ struct Checkpoint {
 struct ResetEvent {
     uint64_t cycle = 0;    // emulated cycles since the start snapshot
     uint16_t vector = 0;   // where RES pointed when the key was pressed
-    bool operator==(const ResetEvent& o) const { return cycle == o.cycle && vector == o.vector; }
+    /// Empty: the RESET key. Otherwise a power cycle (hard reset), and this is
+    /// the machine right after it — a POM1SNAP blob the replay restores.
+    std::vector<uint8_t> power;
+    /// How many of the movie's keys the machine had received before it. A key
+    /// and a power cycle can share a cycle (nothing ran in between), and the
+    /// cycle alone cannot say which came first: a key from before was wiped by
+    /// the power cycle, a key from after was not.
+    uint32_t keysBefore = 0;
+    bool operator==(const ResetEvent& o) const
+    {
+        return cycle == o.cycle && vector == o.vector && power == o.power &&
+               keysBefore == o.keysBefore;
+    }
 };
 
 struct Movie {
@@ -147,6 +169,9 @@ inline std::vector<uint8_t> serialize(const Movie& m)
         detail::put64(o, r.cycle);
         o.push_back(static_cast<uint8_t>(r.vector));
         o.push_back(static_cast<uint8_t>(r.vector >> 8));
+        detail::put32(o, r.keysBefore);
+        detail::put32(o, static_cast<uint32_t>(r.power.size()));
+        o.insert(o.end(), r.power.begin(), r.power.end());
     }
     detail::put64(o, m.endCycle);
     detail::put64(o, m.endHash);
@@ -166,7 +191,7 @@ inline bool parse(const uint8_t* data, std::size_t size, Movie& out, std::string
         if (static_cast<char>(data[i]) != kMagic[i]) return fail("not a POM1 input movie");
     std::size_t at = 8;
     const uint32_t version = static_cast<uint32_t>(get(data + at, 4)); at += 4;
-    if (version != 1 && version != 2) return fail("unsupported version " + std::to_string(version));
+    if (version < 1 || version > kVersion) return fail("unsupported version " + std::to_string(version));
     Movie m;
     if (version >= 2) {
         if (size - at < 8) return fail("truncated before the clock");
@@ -205,12 +230,22 @@ inline bool parse(const uint8_t* data, std::size_t size, Movie& out, std::string
         }
         if (size - at < 4) return fail("truncated before the reset count");
         const uint64_t resets = get(data + at, 4); at += 4;
-        if (resets > (size - at) / 10) return fail("reset count larger than the file");
+        const std::size_t resetBytes = version >= 3 ? 18 : 10;
+        if (resets > (size - at) / resetBytes) return fail("reset count larger than the file");
         for (uint64_t i = 0; i < resets; ++i) {
+            if (size - at < resetBytes) return fail("truncated inside a reset");
             ResetEvent r;
             r.cycle = get(data + at, 8);
             r.vector = static_cast<uint16_t>(get(data + at + 8, 2));
             at += 10;
+            if (version >= 3) {
+                r.keysBefore = static_cast<uint32_t>(get(data + at, 4)); at += 4;
+                if (r.keysBefore > m.keys.size()) return fail("a reset counts keys the movie lacks");
+                const uint64_t power = get(data + at, 4); at += 4;
+                if (power > size - at) return fail("power-cycle snapshot out of bounds");
+                r.power.assign(data + at, data + at + power);
+                at += static_cast<std::size_t>(power);
+            }
             if (!m.resets.empty() && r.cycle < m.resets.back().cycle)
                 return fail("reset cycles go backwards");
             m.resets.push_back(r);
@@ -331,23 +366,48 @@ public:
         return true;
     }
 
-    /// The RESET key pressed at `now`, sending the CPU through `vector`.
-    void recordReset(Clock now, uint16_t vector)
+    /// The RESET key pressed at `now`, sending the CPU through `vector` — or,
+    /// with `power`, a power cycle that left the machine in that snapshot.
+    void recordReset(Clock now, uint16_t vector, std::vector<uint8_t> power = {})
     {
         if (state_ != State::Recording) return;
         const uint64_t at = now.cycles - base_.cycles;
         dropResetsFrom(at + 1);                     // a new press ends a rewound-past future
-        movie_.resets.push_back({at, vector});
+        movie_.resets.push_back({at, vector, std::move(power), static_cast<uint32_t>(live_)});
     }
 
-    /// Playing: press RESET for every reset whose cycle has come.
-    template <typename Press>
-    void resetsDue(Clock now, Press&& press)
+    /// Recording: can the movie take `more` bytes and still be a file parse()
+    /// accepts? A power cycle costs a snapshot; a movie past kMaxMovieBytes
+    /// would be written and then refused.
+    bool roomFor(std::size_t more) const
     {
-        if (state_ != State::Playing) return;
+        std::size_t used = 64 + movie_.snapshot.size() + movie_.keys.size() * 9 +
+                           movie_.checkpoints.size() * 16;
+        for (const ResetEvent& r : movie_.resets) used += 18 + r.power.size();
+        // Headroom for what is still to come: an hour of checkpoints and typing.
+        const std::size_t reserve = 1u * 1024u * 1024u;
+        return used + more + reserve <= kMaxMovieBytes;
+    }
+
+    /// Playing, about to replay power cycle `r`: hand over the keys that came
+    /// before it and are still due (same cycle, typed first).
+    template <typename Deliver>
+    void deliverBefore(const ResetEvent& r, Deliver&& deliver)
+    {
+        while (next_ < movie_.keys.size() && next_ < r.keysBefore) deliver(movie_.keys[next_++].key);
+    }
+
+    /// Playing: replay every reset whose cycle has come, in order. `press`
+    /// returns false when it could not (the replay is then the caller's to
+    /// close); nothing further is replayed.
+    template <typename Press>
+    bool resetsDue(Clock now, Press&& press)
+    {
+        if (state_ != State::Playing) return true;
         const uint64_t at = now.cycles - base_.cycles;
         while (nextReset_ < movie_.resets.size() && movie_.resets[nextReset_].cycle <= at)
-            press(movie_.resets[nextReset_++].vector);
+            if (!press(movie_.resets[nextReset_++])) return false;
+        return true;
     }
 
     /// A key handed to the machine at `now` (the clock BEFORE counting it).
