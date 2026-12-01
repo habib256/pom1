@@ -4,6 +4,7 @@
 // SnapshotIO — see SnapshotIO.h for format documentation.
 
 #include "SnapshotIO.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cstring>
@@ -35,7 +36,7 @@ std::string readFixedName(std::istream& in) {
 // Writer
 // ─────────────────────────────────────────────────────────────────────
 SnapshotWriter::SnapshotWriter(const std::string& path)
-    : owned(std::make_unique<std::ofstream>(path, std::ios::binary | std::ios::trunc)),
+    : owned(std::make_unique<std::ofstream>(pom1::fsPath(path), std::ios::binary | std::ios::trunc)),
       out(*owned)
 {
     if (!out.good()) return;
@@ -124,7 +125,7 @@ void SnapshotWriter::writeSection(std::string_view name, const void* data, std::
 // Reader
 // ─────────────────────────────────────────────────────────────────────
 SnapshotReader::SnapshotReader(const std::string& path)
-    : owned(std::make_unique<std::ifstream>(path, std::ios::binary)),
+    : owned(std::make_unique<std::ifstream>(pom1::fsPath(path), std::ios::binary)),
       in(*owned)
 {
     if (!in.good()) {

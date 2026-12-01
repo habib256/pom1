@@ -56,7 +56,7 @@ std::vector<uint8_t> slurp(const std::string& path)
     std::vector<uint8_t> bytes;
     std::string error;
     const bool ok = pom1::readFileBounded(path, 1u << 20, "test file", bytes, error);
-    if (!ok) std::printf("  readFileBounded(%s): %s\n", path.c_str(), error.c_str());
+    if (!ok) std::fprintf(stderr, "  readFileBounded(%s): %s\n", path.c_str(), error.c_str());
     assert(ok);
     return bytes;
 }
@@ -69,6 +69,7 @@ int main(int argc, char** argv)
 #ifdef _WIN32
     std::printf("utf8_paths_smoke: ANSI code page %u%s\n", ::GetACP(),
                 ::GetACP() == 65001 ? " (UTF-8: this run proves less)" : "");
+    std::fflush(stdout);
 #endif
 
     std::error_code ec;
@@ -121,7 +122,7 @@ int main(int argc, char** argv)
         auto emu = std::make_unique<EmulationController>(nullptr, /*initializeAudioHardware=*/false);
         std::string error;
         const bool loaded = emu->loadBinary(binPath, 0x0300, error, nullptr, /*startCpu=*/false);
-        if (!loaded) std::printf("  loadBinary: %s\n", error.c_str());
+        if (!loaded) std::fprintf(stderr, "  loadBinary: %s\n", error.c_str());
         assert(loaded);
 
         const std::string rangePath = pom1::utf8(dir / pom1::fsPath("range.bin"));
@@ -132,11 +133,11 @@ int main(int argc, char** argv)
 
         const std::string snapPath = pom1::utf8(dir / pom1::fsPath("state.snap"));
         const bool saved = emu->saveSnapshot(snapPath, error);
-        if (!saved) std::printf("  saveSnapshot: %s\n", error.c_str());
+        if (!saved) std::fprintf(stderr, "  saveSnapshot: %s\n", error.c_str());
         assert(saved);
         emu->writeMemory(0x0301, 0xEE);
         const bool restored = emu->loadSnapshot(snapPath, error);
-        if (!restored) std::printf("  loadSnapshot: %s\n", error.c_str());
+        if (!restored) std::fprintf(stderr, "  loadSnapshot: %s\n", error.c_str());
         assert(restored);
         assert(emu->saveMemoryRange(rangePath, 0x0300, 0x0305, true, error));
         const std::vector<uint8_t> again = slurp(rangePath);
