@@ -22,6 +22,7 @@
 #include "TMS9918.h"
 #include "TelemetryPort.h"   // complete type for memory->getTelemetryPort()
 #include "CassetteDevice.h"  // complete type for memory->getCassetteDevice()
+#include "MovieCoordinator.h"
 #include "DebugCoordinator.h"
 #include "HostPacing.h"
 #include "Logger.h"
@@ -74,6 +75,7 @@ EmulationController::EmulationController(DisplayDevice* screenWidget,
                                       pom1::ResourceLocator::defaultLocator(), audio);
     cpu = std::make_unique<M6502>(memory.get());
     debug_ = std::make_unique<pom1::DebugCoordinator>(*this);
+    movies_ = std::make_unique<pom1::MovieCoordinator>(*this);
     publisher.cycleCounter = &emulatedCycles_;
 
     memory->setDisplayDevice(screen);
@@ -185,6 +187,7 @@ void EmulationController::softReset()
 {
     stopCpu();
     std::lock_guard<PriorityMutex> lock(stateMutex);
+    movieMachineChanged("a reset");
     memory->configureResetVectors(preferredSoftResetVector);
     cpu->softReset();
     cpu->start();
@@ -208,6 +211,7 @@ void EmulationController::warmResetToMonitor()
     // re-running the loaded program until the next program load re-armed it.
     stopCpu();
     std::lock_guard<PriorityMutex> lock(stateMutex);
+    movieMachineChanged("a reset");
     memory->configureResetVectors(kDefaultResetVector);
     cpu->softReset();
     cpu->start();
@@ -220,6 +224,7 @@ void EmulationController::hardReset(bool animateBoot)
 {
     stopCpu();
     std::lock_guard<PriorityMutex> lock(stateMutex);
+    movieMachineChanged("a hard reset");
 
     // Explicitly unplug the A1-SID card across the hardReset window:
     // setSIDEnabled(false) removes the SID from the audio mixer's source
@@ -302,7 +307,7 @@ void EmulationController::runCyclesSync(uint64_t cycles)
         done += static_cast<uint64_t>(actual);
     }
     publisher.publish(*memory, *cpu, runRequested.load());
-    if (movie_.state() != pom1::movie::Session::State::Idle) publishMovieStatus();
+    if (!movies_->idle()) movies_->publishStatus();
 }
 
 void EmulationController::runFromSync(uint16_t entry, uint64_t maxCycles)
@@ -457,143 +462,37 @@ void EmulationController::deliverQueuedKeys()
 
 int EmulationController::runCpuCounted(int budget)
 {
-    const auto type = [this](uint8_t key) {
-        memory->setKeyPressed(static_cast<char>(key));
-        ++keysDelivered_;
-    };
-    if (movie_.state() == pom1::movie::Session::State::Playing) {
-        movie_.deliverDue(movieClock(), type);
-        if (movie_.reachedEnd(movieClock()))
-            finishMoviePlayback();
-        else
-            budget = static_cast<int>(std::min<uint64_t>(
-                static_cast<uint64_t>(budget), movie_.cyclesToNextStop(movieClock())));
-    }
-    const int actual = cpu->run(budget);
+    const int actual = cpu->run(movies_->beforeRun(budget));
     if (actual > 0) emulatedCycles_ += static_cast<uint64_t>(actual);
-    if (movie_.state() == pom1::movie::Session::State::Playing) {
-        movie_.deliverDue(movieClock(), type);
-        if (movie_.reachedEnd(movieClock())) finishMoviePlayback();
-    }
+    movies_->afterRun();
     return actual;
 }
 
 void EmulationController::drainKeyboard()
 {
-    switch (movie_.state()) {
-    case pom1::movie::Session::State::Playing:
+    if (movies_->playing()) {
         keyboard.clear();                       // the movie is the keyboard now
-        break;
-    case pom1::movie::Session::State::Recording:
+    } else if (movies_->recording()) {
         // Parked on a rewound frame: keys wait in the queue until emulation
         // resumes. Taken now, they would land on a timeline the user may
         // still leave with "resume live", and the movie would hold a key
         // the machine it ends on never received.
-        if (rewindPreviewing_.load()) break;
+        if (rewindPreviewing_.load()) return;
         keyboard.drainTo(*memory, [this](char key) {
-            movie_.recordKey(movieClock(), static_cast<uint8_t>(key));
+            movies_->session().recordKey(movieClock(), static_cast<uint8_t>(key));
             ++keysDelivered_;
         });
-        break;
-    default:
+    } else {
         keyboard.drainTo(*memory, [this](char k) { ++keysDelivered_; debug_->noteKey(emulatedCycles_, k); });
     }
 }
 
-void EmulationController::finishMoviePlayback()
-{
-    const uint64_t hash = movieStateHash();
-    const std::size_t keys = movie_.keys();
-    movie_.finishPlaying(hash);
-    if (movie_.verdict() == pom1::movie::Session::Verdict::Verified)
-        pom1::log().info("Movie", "replay verified: " + std::to_string(keys) +
-                                  " keys, same machine state at the end");
-    else
-        pom1::log().warn("Movie", "replay DIVERGED: the machine state at the end differs "
-                                  "from the recording's (a reset, a load or a card change "
-                                  "during recording is not in the movie)");
-    publishMovieStatus();
-}
-
-uint64_t EmulationController::movieStateHash() const
-{
-    return pom1::movie::stateHash(
-        memory->getMemoryPointer(), cpu->getProgramCounter(), cpu->getAccumulator(),
-        cpu->getXRegister(), cpu->getYRegister(), cpu->getStackPointer(),
-        cpu->getStatusRegister());
-}
-
-void EmulationController::publishMovieStatus()
-{
-    publisher.setMovieStatus(static_cast<uint8_t>(movie_.state()),
-                             static_cast<uint8_t>(movie_.verdict()),
-                             movie_.elapsed(movieClock()), movie_.length(),
-                             static_cast<uint32_t>(movie_.keys()),
-                             static_cast<uint32_t>(movie_.keysPlayed()));
-}
-
-bool EmulationController::startInputMovieRecording(std::string& error)
-{
-    std::lock_guard<PriorityMutex> lock(stateMutex);
-    switch (movie_.state()) {
-    case pom1::movie::Session::State::Recording:
-        error = "an input movie is already recording";
-        return false;
-    case pom1::movie::Session::State::Playing:
-        // Take over a replay: what has played so far becomes the start of a
-        // new recording from the same snapshot -- a branch off the movie.
-        movie_.takeOver();
-        keyboard.clear();                       // nothing typed during the replay leaks in
-        pom1::log().info("Movie", "took over the replay at " +
-                                  std::to_string(movie_.keys()) + " keys: recording from here");
-        break;
-    default:
-        movie_.startRecording(memory->saveSnapshotToBuffer(cpu.get()), movieClock());
-    }
-    publishMovieStatus();
-    return true;
-}
-
-bool EmulationController::stopInputMovie(std::vector<uint8_t>* recorded)
-{
-    std::lock_guard<PriorityMutex> lock(stateMutex);
-    switch (movie_.state()) {
-    case pom1::movie::Session::State::Recording: {
-        pom1::movie::Movie m = movie_.finishRecording(movieClock(), movieStateHash());
-        if (recorded) *recorded = pom1::movie::serialize(m);
-        break;
-    }
-    case pom1::movie::Session::State::Playing:
-        movie_.abort();
-        break;
-    default:
-        return false;
-    }
-    publishMovieStatus();
-    return true;
-}
-
-bool EmulationController::playInputMovie(const std::vector<uint8_t>& bytes, std::string& error)
-{
-    pom1::movie::Movie m;
-    if (!pom1::movie::parse(bytes.data(), bytes.size(), m, error)) return false;
-    {
-        std::lock_guard<PriorityMutex> lock(stateMutex);
-        if (movie_.state() == pom1::movie::Session::State::Recording) {
-            error = "stop recording before playing a movie";
-            return false;
-        }
-        if (!memory->loadSnapshotFromBuffer(m.snapshot, error, cpu.get())) return false;
-        keyboard.clear();
-        movie_.startPlaying(std::move(m), movieClock());
-        cpu->start();
-        runRequested.store(true);
-        publisher.publish(*memory, *cpu, runRequested.load());
-        publishMovieStatus();
-    }
-    wakeCv.notify_all();
-    return true;
-}
+// Input movies: the work is MovieCoordinator.h, the format InputMovie.h.
+void EmulationController::movieFollowRewind(const std::vector<uint8_t>& frame) { movies_->followRewind(frame); }
+void EmulationController::movieMachineChanged(const char* why) { movies_->machineChanged(why); }
+bool EmulationController::startInputMovieRecording(std::string& error) { return movies_->startRecording(error); }
+bool EmulationController::stopInputMovie(std::vector<uint8_t>* recorded) { return movies_->stop(recorded); }
+bool EmulationController::playInputMovie(const std::vector<uint8_t>& movie, std::string& error) { return movies_->play(movie, error); }
 
 bool EmulationController::hasPendingInjectedInput()
 {
@@ -608,6 +507,7 @@ bool EmulationController::hasPendingInjectedInput()
 void EmulationController::writeMemory(uint16_t address, uint8_t value)
 {
     std::lock_guard<PriorityMutex> lock(stateMutex);
+    movieMachineChanged("a memory edit");
     // A UI memory edit must be invisible to watchpoints — restore the prior
     // trip state so a write-watch on `address` doesn't raise a false banner.
     const bool wasTripped = memory->isWatchpointTripped();
@@ -622,6 +522,7 @@ void EmulationController::writeMemoryBatch(const std::vector<std::pair<uint16_t,
 {
     if (writes.empty()) return;
     std::lock_guard<PriorityMutex> lock(stateMutex);
+    movieMachineChanged("a memory edit");
     const bool wasTripped = memory->isWatchpointTripped();   // UI edits don't trip watchpoints
     bool touchedHgr = false;
     for (const auto& w : writes) {
@@ -717,6 +618,7 @@ void EmulationController::resetToAddress(uint16_t address, bool startRunning)
     stopCpu();
     {
         std::lock_guard<PriorityMutex> lock(stateMutex);
+        movieMachineChanged("a jump to a new program");
         bool prevWriteInRom = memory->getWriteInRom();
         memory->setWriteInRom(true);
         memory->configureResetVectors(address);
@@ -867,7 +769,7 @@ void EmulationController::runEmulationSlice(double elapsedSeconds)
         }
 
         publisher.publish(*memory, *cpu, runRequested.load());
-        if (movie_.state() != pom1::movie::Session::State::Idle) publishMovieStatus();
+        if (!movies_->idle()) movies_->publishStatus();
 
         // State-rewind capture: a few snapshots per second while the CPU is
         // actually running and we're not parked on a rewound preview frame.

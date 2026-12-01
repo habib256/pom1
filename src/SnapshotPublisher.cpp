@@ -215,6 +215,13 @@ void SnapshotPublisher::setMovieStatus(uint8_t state, uint8_t verdict, uint64_t 
     latestSnapshot.movieKeysPlayed = keysPlayed;
 }
 
+void SnapshotPublisher::setMovieNote(bool cutPending, const std::string& note)
+{
+    std::lock_guard<decltype(snapshotMutex)> lock(snapshotMutex);
+    latestSnapshot.movieCutPending = cutPending;
+    latestSnapshot.movieNote = note;
+}
+
 void SnapshotPublisher::copyTo(EmulationSnapshot& out) const
 {
     std::lock_guard<decltype(snapshotMutex)> lock(snapshotMutex);

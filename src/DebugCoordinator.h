@@ -203,7 +203,7 @@ private:
         std::vector<Key> keys;
         for (uint64_t i = 0; !in.keysForgotten && i < typed; ++i)
             keys.push_back(keys_[(keyHead_ - typed + i) % kKeyLog]);
-        in.movieActive     = e_.movie_.state() != movie::Session::State::Idle;
+        in.movieActive     = !e_.movies_->idle();
         in.tapeMoving      = e_.memory->getCassetteDevice().isPlaybackActive();
         in.telemetryArmed  = e_.memory->isTelemetryEnabled();
         in.hostCardUsed    = in.frameBeforeNow && stamp.hostTouches != hostTouches();

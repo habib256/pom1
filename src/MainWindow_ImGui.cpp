@@ -91,15 +91,12 @@ MainWindow_ImGui::~MainWindow_ImGui()
     // no longer guards.
     if (!saveTapePath.empty() && emulation) {
         std::string err;
-        if (emulation->saveTape(saveTapePath, err, saveTapeProfile)) {
-            pom1::log().info("POM1",
-                std::string("Saved cassette capture to ") + saveTapePath);
-        } else {
-            pom1::log().error("POM1",
-                std::string("Failed to save cassette capture to '") +
-                saveTapePath + "': " + err);
-        }
+        if (emulation->saveTape(saveTapePath, err, saveTapeProfile))
+            pom1::log().info("POM1", "Saved cassette capture to " + saveTapePath);
+        else
+            pom1::log().error("POM1", "Failed to save cassette capture to '" + saveTapePath + "': " + err);
     }
+    if (emulation && uiSnapshot.movieState == 1) saveMovieTake();   // quitting must not lose a take
     destroyPom1();
 }
 

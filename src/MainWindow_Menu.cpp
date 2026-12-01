@@ -1705,8 +1705,9 @@ void MainWindow_ImGui::renderStatusBar()
         } else if (lastMovieState_ == 2 && uiSnapshot.movieVerdict != 0) {
             setStatusMessage(uiSnapshot.movieVerdict == 1
                 ? "Input movie replay verified: same machine state as the recording"
-                : "Input movie replay DIVERGED: see logs/pom1.log", 6.0f);
+                : uiSnapshot.movieNote, 8.0f);
         }
+        if (uiSnapshot.movieCutPending) saveMovieTake();   // closed by the machine itself: keep it
         lastMovieState_ = uiSnapshot.movieState;
         std::ostringstream ramOss;
         ramOss << "| RAM: " << presetRamKB << " KB";

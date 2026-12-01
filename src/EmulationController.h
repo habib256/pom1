@@ -40,7 +40,7 @@
 #include "Tms9918Diagnostics.h"
 #include "RealtimeDiagnostics.h"
 namespace pom1::debug { struct Command; struct State; struct Report; }
-namespace pom1 { class DebugCoordinator; }
+namespace pom1 { class DebugCoordinator; class MovieCoordinator; }
 #if POM1_REALTIME_DIAGNOSTICS
 #include <chrono>
 #endif
@@ -721,19 +721,20 @@ private:
     // the cycle count, the timeline position a rewind frame is stamped with.
     uint64_t keysDelivered_ = 0;
     pom1::movie::Clock movieClock() const { return {emulatedCycles_, keysDelivered_}; }
-    uint64_t movieStateHash() const;
     // A rewind frame taken at `stamp` was just restored (stateMutex held): the
     // timeline clock goes back with it, and a running movie follows.
     void followRewind(const std::vector<uint8_t>& frame, pom1::TimelineStamp stamp);
-    pom1::movie::Session movie_;
+    std::unique_ptr<pom1::MovieCoordinator> movies_;
+    // For the other TUs, where the coordinator is an incomplete type.
+    void movieFollowRewind(const std::vector<uint8_t>& frame);
+    void movieMachineChanged(const char* why);   // stateMutex held, BEFORE the change
+    friend class pom1::MovieCoordinator;   // carries the movie machinery out (MovieCoordinator.h)
     // The CPU runs through here (stateMutex held): counts the cycles, and while
     // a movie plays, delivers its keys and stops exactly at the next one.
     int runCpuCounted(int budget);
     // Hands queued keys to the machine, noting them while a movie records and
     // dropping them while one plays (the movie is the keyboard then).
     void drainKeyboard();
-    void finishMoviePlayback();
-    void publishMovieStatus();
     std::unique_ptr<pom1::DebugCoordinator> debug_;
     friend class pom1::DebugCoordinator;   // carries debugger decisions out (DebugCoordinator.h)
     std::atomic<int> executionSpeedCyclesPerFrame { POM1_CPU_CYCLES_PER_FRAME_1X_60HZ };

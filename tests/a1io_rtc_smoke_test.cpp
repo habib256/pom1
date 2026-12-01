@@ -15,6 +15,7 @@
 #include "CpuClock.h"
 
 #include <cassert>
+#include <cstdlib>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
@@ -124,6 +125,48 @@ int main()
         if (rtc.readRegister(0x2002) != 0xFF || rtc.readRegister(0x2003) != 0x0F) {
             std::fprintf(stderr, "VIA DDRB/DDRA did not read back as written\n");
             return 1;
+        }
+    }
+
+    // ── Movie time: an input movie must read the same clock on every replay,
+    //    another day and in another time zone. The card is pinned to the
+    //    wall-clock READING the movie started on and breaks it down with no
+    //    zone at all — so the same reading shows the same time everywhere.
+    {
+        A1IO_RTC recorder;
+        recorder.reset();
+        recorder.setOverrideTime(fixed);                       // 09:41:07 on the user's wall
+        const std::time_t reading = recorder.wallClockReading();
+        for (const char* zone : {"UTC0", "EST5", "JST-9", "NST3:30"}) {
+#ifdef _WIN32
+            _putenv_s("TZ", zone);
+            _tzset();
+#else
+            setenv("TZ", zone, 1);
+            tzset();
+#endif
+            A1IO_RTC replay;
+            replay.reset();
+            replay.setMovieTime(reading);
+            A1IO_RTC::Snapshot at;
+            replay.copySnapshot(at);
+            if (at.hour != 9 || at.minute != 41 || at.second != 7 || at.day != 14 || at.month != 7) {
+                std::fprintf(stderr, "movie time in zone %s: %02d:%02d:%02d on %02d/%02d, "
+                                     "expected 09:41:07 on 14/07\n",
+                             zone, at.hour, at.minute, at.second, at.day, at.month);
+                return 1;
+            }
+            // It counts emulated cycles, and a rewind puts it back by cycles too.
+            replay.advanceCycles(3 * POM1_CPU_CLOCK_HZ);
+            replay.copySnapshot(at);
+            assert(at.second == 10);
+            replay.setMovieTime(reading, 20ull * POM1_CPU_CLOCK_HZ);
+            replay.copySnapshot(at);
+            assert(at.second == 27 && "re-pinned 20 emulated seconds into the movie");
+            // Leaving movie time keeps the time on screen and returns to the host clock.
+            replay.endMovieTime();
+            replay.copySnapshot(at);
+            assert(at.hour == 9 && at.minute == 41 && (at.second == 27 || at.second == 28));
         }
     }
 

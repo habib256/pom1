@@ -115,6 +115,11 @@ struct EmulationSnapshot
     uint64_t movieLength = 0;
     uint32_t movieKeys = 0;
     uint32_t movieKeysPlayed = 0;
+    // A recording was closed by the machine itself (a reset, a load…) and
+    // waits for stopInputMovie() to collect it; and why, or where a replay
+    // diverged (MovieCoordinator.h).
+    bool        movieCutPending = false;
+    std::string movieNote;
 };
 
 #endif // EMULATIONSNAPSHOT_H

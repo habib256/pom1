@@ -857,6 +857,7 @@ private:
     void saveSnapshot();
     // Input movies (InputMovie.h): record to movies/, replay from a file.
     void toggleInputMovieRecording();
+    void saveMovieTake();
     void playInputMovie();
     bool startInputMoviePlayback(const std::string& path, std::string& error);
     // Side-effect bundle shared by the native-picker fast path and the ImGui

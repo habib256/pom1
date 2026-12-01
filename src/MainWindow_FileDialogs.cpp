@@ -7,6 +7,7 @@
 // loaded file's directory hints at a card (Graphic HGR/, Graphic TMS9918/,
 // Apple-1_TMS_CC65/, Graphic gt-6144/, NET/, a1io_rtc/, sdcard/).
 
+#include "MovieTake.h"
 #include "FileBrowserDecisions.h"
 #include "AtomicFile.h"
 #include "Logger.h"
@@ -1221,16 +1222,16 @@ void MainWindow_ImGui::toggleInputMovieRecording()
             setStatusMessage(err, 4.0f);
         return;
     }
+    saveMovieTake();
+}
+
+// A recording ended (the user, the machine, or quitting): collect it into movies/.
+void MainWindow_ImGui::saveMovieTake()
+{
     std::vector<uint8_t> bytes;
     if (!emulation->stopInputMovie(&bytes)) return;
-    const std::string dir = resolveSnapshotsDir("movies");
-    // The name is stamped to the second: a second take in that second gets its
-    // own name, and the file is whole or absent (AtomicFile.h).
-    const std::string path = pom1::utf8(pom1::freshSiblingPath(pom1::fsPath(dir.empty() ? "." : dir) /
-                              pom1::fsPath(defaultSnapshotFilename(pom1::movie::kExtension))));
-    std::string error;
-    const bool saved = pom1::writeFileAtomic(path, bytes.data(), bytes.size(), error);
-    setStatusMessage(saved ? "Input movie saved: " + path : "Error: " + error, 5.0f);
+    setStatusMessage(pom1::movie::saveTake(bytes, resolveSnapshotsDir("movies"),
+        defaultSnapshotFilename(pom1::movie::kExtension), uiSnapshot.movieNote), 6.0f);
 }
 
 bool MainWindow_ImGui::startInputMoviePlayback(const std::string& path, std::string& error)

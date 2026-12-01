@@ -164,14 +164,34 @@ int main(int argc, char** argv)
 
         std::vector<uint8_t> bad = b; bad[0] = 'X';
         assert(!parses(bad) && "magic");
-        bad = b; bad[8] = 2;
+        bad = b; bad[8] = 9;
         assert(!parses(bad) && "version");
+
+        // A version-1 file (no checkpoint block) still reads: the same bytes
+        // with the version put back and the empty checkpoint count taken out.
+        std::vector<uint8_t> v1 = b;
+        v1[8] = 1;
+        v1.erase(v1.end() - 16 - 4, v1.end() - 16);
+        v1.erase(v1.begin() + 12, v1.begin() + 20);          // and the clock field
+        mv::Movie old;
+        assert(mv::parse(v1.data(), v1.size(), old, e) && old.keys == m.keys && old.checkpoints.empty());
+
+        // Checkpoints ride in the file, in order, never after the end.
+        mv::Movie cp = m;
+        cp.checkpoints = {{20, 0xAA}, {45, 0xBB}};
+        const std::vector<uint8_t> withCp = mv::serialize(cp);
+        mv::Movie reread;
+        assert(mv::parse(withCp.data(), withCp.size(), reread, e) && reread.checkpoints == cp.checkpoints);
+        cp.checkpoints = {{45, 0xAA}, {20, 0xBB}};
+        assert(!parses(mv::serialize(cp)) && "checkpoints out of order");
+        cp.checkpoints = {{51, 0xAA}};
+        assert(!parses(mv::serialize(cp)) && "a checkpoint after the end");
         bad = b; bad.pop_back();
         assert(!parses(bad) && "truncated");
         bad = b; bad.push_back(0);
         assert(!parses(bad) && "trailing bytes");
         assert(!parses(tiny(39)) && "a key past the end");
-        bad = b; bad[8 + 4 + 4 + 3] = 0xFF;   // key count low byte -> huge
+        bad = b; bad[8 + 4 + 8 + 4 + 3] = 0xFF;   // key count low byte -> huge
         assert(!parses(bad) && "count larger than the file");
         mv::Movie back = m; back.keys[1].cycle = 5;
         assert(!parses(mv::serialize(back)) && "cycles going backwards");
@@ -408,6 +428,158 @@ int main(int argc, char** argv)
         const Status s = snap(det);
         std::printf("[6] branch taken over a replay: verdict %u\n", s.movieVerdict);
         assert(s.movieVerdict == 1 && readLog(det) == branchLog);
+    }
+
+    // ---- 6b: checkpoints, pure -----------------------------------------------------
+    {
+        mv::Session rec;
+        rec.startRecording({1}, C(500));
+        assert(!rec.checkpointDue(C(500 + mv::kCheckpointCycles - 1)));
+        assert(rec.checkpointDue(C(500 + mv::kCheckpointCycles)));
+        rec.recordCheckpoint(C(500 + mv::kCheckpointCycles + 3), 0x11);       // at the slice's end
+        assert(!rec.checkpointDue(C(500 + 2 * mv::kCheckpointCycles)));
+        rec.recordCheckpoint(C(500 + 2 * mv::kCheckpointCycles + 9), 0x22);
+        const mv::Movie m = rec.finishRecording(C(500 + 3 * mv::kCheckpointCycles), 0x33);
+        assert(m.checkpoints.size() == 2 && m.checkpoints[0].cycle == mv::kCheckpointCycles + 3);
+
+        // A replay stops ON a checkpoint, and says between which two it broke.
+        mv::Session play;
+        play.startPlaying(m, C(0));
+        assert(play.cyclesToNextStop(C(0)) == mv::kCheckpointCycles + 3);
+        assert(play.checkpointsHold(C(mv::kCheckpointCycles + 3), [] { return uint64_t{0x11}; }));
+        assert(!play.checkpointsHold(C(2 * mv::kCheckpointCycles + 9), [] { return uint64_t{0x99}; }));
+        assert(play.verdict() == mv::Session::Verdict::Diverged && play.state() == mv::Session::State::Idle);
+        assert(play.divergedBetween().first == mv::kCheckpointCycles + 3 &&
+               play.divergedBetween().second == 2 * mv::kCheckpointCycles + 9);
+        std::printf("[6b] checkpoints: due, recorded, compared, divergence bracketed\n");
+    }
+
+    // ---- 6c: a long replay says WHERE it diverged ---------------------------------------
+    {
+        auto recOwned = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+        EmulationController& rec = *recOwned;
+        startProgram(rec);
+        std::string err;
+        assert(rec.startInputMovieRecording(err));
+        rec.runCyclesSync(1'200'000);
+        rec.queueKey('K');
+        rec.deliverQueuedKeys();
+        rec.runCyclesSync(2'000'000);
+        std::vector<uint8_t> bytes;
+        assert(rec.stopInputMovie(&bytes));
+        mv::Movie m;
+        assert(mv::parse(bytes.data(), bytes.size(), m, err));
+        std::printf("[6c] %zu checkpoints over %llu cycles\n", m.checkpoints.size(),
+                    static_cast<unsigned long long>(m.endCycle));
+        assert(m.checkpoints.size() == 3);
+
+        const auto replay = [](const std::vector<uint8_t>& movie, uint64_t cycles) {
+            auto emu = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+            std::string e;
+            assert(emu->playInputMovie(movie, e));
+            emu->runCyclesSync(cycles);
+            auto s = std::make_unique<EmulationSnapshot>();
+            emu->copySnapshot(*s);
+            return s;
+        };
+        assert(replay(bytes, m.endCycle + 5000)->movieVerdict == 1 && "checkpoints hold on a faithful replay");
+
+        // The same movie with its SECOND checkpoint falsified: the verdict falls
+        // there, a third of the way in, and names the bracket.
+        mv::Movie bad = m;
+        bad.checkpoints[1].hash ^= 1;
+        const auto s = replay(mv::serialize(bad), m.checkpoints[1].cycle + 5000);
+        std::printf("     %s\n", s->movieNote.c_str());
+        assert(s->movieVerdict == 2 && s->movieState == 0 && "closed long before the end");
+        assert(s->movieNote.find("between cycle " + std::to_string(m.checkpoints[0].cycle) +
+                                 " and cycle " + std::to_string(m.checkpoints[1].cycle)) != std::string::npos);
+    }
+
+    // ---- 6d: the machine changed under the movie ---------------------------------------
+    {
+        const auto status = [](EmulationController& emu) {
+            auto s = std::make_unique<EmulationSnapshot>();
+            emu.copySnapshot(*s);
+            return s;
+        };
+        struct Change { const char* name; const char* says; void (*apply)(EmulationController&); };
+        const Change changes[] = {
+            {"hard reset",   "a hard reset",   [](EmulationController& e) { e.hardReset(false); }},
+            {"memory edit",  "a memory edit",  [](EmulationController& e) { e.writeMemory(0x0300, 0xEA); }},
+            {"card change",  "a card change",  [](EmulationController& e) { e.setCardEnabled(pom1::CardId::Sid, true); }},
+            {"jump",         "a jump",         [](EmulationController& e) { e.jumpToPaused(0x0280); }},
+        };
+        for (const Change& change : changes) {
+            auto emuOwned = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+            EmulationController& emu = *emuOwned;
+            startProgram(emu);
+            std::string err;
+            assert(emu.startInputMovieRecording(err));
+            emu.runCyclesSync(30000);
+            emu.queueKey('Z');
+            emu.deliverQueuedKeys();
+            emu.runCyclesSync(30000);
+            change.apply(emu);
+            const auto s = status(emu);
+            assert(s->movieState == 0 && s->movieCutPending && "closed, and waiting to be collected");
+            assert(s->movieNote.find(change.says) != std::string::npos);
+            // What was recorded up to that instant is a complete movie, and it replays.
+            std::vector<uint8_t> kept;
+            assert(emu.stopInputMovie(&kept) && !kept.empty());
+            assert(!status(emu)->movieCutPending && !emu.stopInputMovie(&kept) && "collected once");
+            mv::Movie m;
+            assert(mv::parse(kept.data(), kept.size(), m, err) && m.keys.size() == 1);
+            auto replayOwned = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+            assert(replayOwned->playInputMovie(kept, err));
+            replayOwned->runCyclesSync(m.endCycle + 5000);
+            const auto r = status(*replayOwned);
+            std::printf("[6d] %-11s -> closed at cycle %llu, replay verdict %u\n", change.name,
+                        static_cast<unsigned long long>(m.endCycle), r->movieVerdict);
+            assert(r->movieVerdict == 1 && "the kept part is a faithful movie");
+        }
+
+        // A REPLAY hit by the same thing stops without a verdict: interrupted, not wrong.
+        auto emuOwned = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+        EmulationController& emu = *emuOwned;
+        startProgram(emu);
+        std::string err;
+        assert(emu.startInputMovieRecording(err));
+        emu.runCyclesSync(60000);
+        std::vector<uint8_t> movie;
+        assert(emu.stopInputMovie(&movie));
+        assert(emu.playInputMovie(movie, err));
+        emu.runCyclesSync(20000);
+        emu.hardReset(false);
+        const auto s = status(emu);
+        assert(s->movieState == 0 && s->movieVerdict == 0 && !s->movieCutPending);
+        assert(s->movieNote.find("replay stopped") != std::string::npos);
+    }
+
+    // ---- 6e: a machine with a clock ----------------------------------------------------
+    // The A1-IO RTC read the HOST's clock: a movie replayed another day, or in
+    // another time zone, read another time. The movie now carries the clock's
+    // reading at its start and both ends pin the card to it.
+    {
+        auto recOwned = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+        EmulationController& rec = *recOwned;
+        rec.setCardEnabled(pom1::CardId::A1IoRtc, true);
+        startProgram(rec);
+        std::string err;
+        assert(rec.startInputMovieRecording(err));
+        rec.runCyclesSync(50000);
+        std::vector<uint8_t> bytes;
+        assert(rec.stopInputMovie(&bytes));
+        mv::Movie m;
+        assert(mv::parse(bytes.data(), bytes.size(), m, err));
+        assert(m.clockStart != 0 && "the movie carries the clock it started on");
+
+        auto bare = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+        startProgram(*bare);
+        assert(bare->startInputMovieRecording(err));
+        std::vector<uint8_t> noClock;
+        assert(bare->stopInputMovie(&noClock) && mv::parse(noClock.data(), noClock.size(), m, err));
+        assert(m.clockStart == 0 && "no RTC, no clock");
+        std::printf("[6e] a movie of an RTC machine carries its clock\n");
     }
 
     // ---- 7: a movie on a GEN2 machine (the --movie-frames fixture) --------------------

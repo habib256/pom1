@@ -35,6 +35,10 @@ public:
     void setMovieStatus(uint8_t state, uint8_t verdict, uint64_t cycles, uint64_t length,
                         uint32_t keys, uint32_t keysPlayed);
 
+    /// A recording the machine closed by itself is waiting to be collected, and
+    /// the last thing the movie machinery had to say.
+    void setMovieNote(bool cutPending, const std::string& note);
+
     /// The controller's cycle count, read at each publish (its lock is held).
     const uint64_t* cycleCounter = nullptr;
 

@@ -19,11 +19,20 @@
 // movie does not carry -- a reset, a memory load, a card change, the host's
 // clock read through the RTC -- happened while it was recorded.
 //
+// CHECKPOINTS (v2). One hash at the end says THAT a replay diverged, at the
+// very end, and nothing about where. A recording now also notes the state hash
+// about once per emulated second; a replay stops on those cycles and compares,
+// so a divergence is reported between two checkpoints a second apart, not after
+// a twenty-minute longplay.
+//
 // File layout, little-endian:
 //     "POM1MOV1"            magic
-//     u32 version           kVersion
+//     u32 version           1 or 2 (kVersion is what is written)
+//     u64 clock             v2 only: the A1-IO RTC's wall-clock reading at the
+//                           start (A1IO_RTC::wallClockReading), 0 = no RTC
 //     u32 n, n bytes        the start snapshot (a POM1SNAP blob)
 //     u32 k, k x {u64 cycle, u8 key}   non-decreasing cycles, all <= end
+//     u32 c, c x {u64 cycle, u64 hash} v2 only: increasing cycles, all <= end
 //     u64 end cycle
 //     u64 end-state hash    stateHash() at the end cycle
 
@@ -36,7 +45,12 @@
 namespace pom1::movie {
 
 inline constexpr char kMagic[8] = {'P', 'O', 'M', '1', 'M', 'O', 'V', '1'};
-inline constexpr uint32_t kVersion = 1;
+inline constexpr uint32_t kVersion = 2;
+/// Emulated cycles between two checkpoints: about one second. [F] A judgement:
+/// a hash of the 64 KB costs ~60 us, so even a tenth of this would be free; a
+/// second is simply fine enough to find a divergence and keeps the file small
+/// (16 bytes per second).
+inline constexpr uint64_t kCheckpointCycles = 1'000'000;
 /// A snapshot is ~80 KB and a key 9 bytes: 32 MB is years of typing. Checked
 /// before anything is allocated from a declared count.
 inline constexpr std::size_t kMaxMovieBytes = 32u * 1024u * 1024u;
@@ -48,9 +62,20 @@ struct KeyEvent {
     bool operator==(const KeyEvent& o) const { return cycle == o.cycle && key == o.key; }
 };
 
+struct Checkpoint {
+    uint64_t cycle = 0;   // emulated cycles since the start snapshot
+    uint64_t hash = 0;    // stateHash() there
+    bool operator==(const Checkpoint& o) const { return cycle == o.cycle && hash == o.hash; }
+};
+
 struct Movie {
     std::vector<uint8_t> snapshot;
     std::vector<KeyEvent> keys;
+    std::vector<Checkpoint> checkpoints;
+    /// What the RTC read when the movie started, or 0 when the machine has
+    /// none. A replay pins the card to it: the host's clock and time zone on
+    /// the day of the replay are not in the movie, and must not be read.
+    uint64_t clockStart = 0;
     uint64_t endCycle = 0;
     uint64_t endHash = 0;
 };
@@ -90,12 +115,18 @@ inline std::vector<uint8_t> serialize(const Movie& m)
 {
     std::vector<uint8_t> o(kMagic, kMagic + 8);
     detail::put32(o, kVersion);
+    detail::put64(o, m.clockStart);
     detail::put32(o, static_cast<uint32_t>(m.snapshot.size()));
     o.insert(o.end(), m.snapshot.begin(), m.snapshot.end());
     detail::put32(o, static_cast<uint32_t>(m.keys.size()));
     for (const KeyEvent& k : m.keys) {
         detail::put64(o, k.cycle);
         o.push_back(k.key);
+    }
+    detail::put32(o, static_cast<uint32_t>(m.checkpoints.size()));
+    for (const Checkpoint& c : m.checkpoints) {
+        detail::put64(o, c.cycle);
+        detail::put64(o, c.hash);
     }
     detail::put64(o, m.endCycle);
     detail::put64(o, m.endHash);
@@ -115,10 +146,14 @@ inline bool parse(const uint8_t* data, std::size_t size, Movie& out, std::string
         if (static_cast<char>(data[i]) != kMagic[i]) return fail("not a POM1 input movie");
     std::size_t at = 8;
     const uint32_t version = static_cast<uint32_t>(get(data + at, 4)); at += 4;
-    if (version != kVersion) return fail("unsupported version " + std::to_string(version));
+    if (version != 1 && version != 2) return fail("unsupported version " + std::to_string(version));
+    Movie m;
+    if (version >= 2) {
+        if (size - at < 8) return fail("truncated before the clock");
+        m.clockStart = get(data + at, 8); at += 8;
+    }
     const uint64_t snapLen = get(data + at, 4); at += 4;
     if (snapLen == 0 || snapLen > size - at) return fail("snapshot length out of bounds");
-    Movie m;
     m.snapshot.assign(data + at, data + at + snapLen);
     at += static_cast<std::size_t>(snapLen);
     if (size - at < 4) return fail("truncated before the key count");
@@ -134,9 +169,26 @@ inline bool parse(const uint8_t* data, std::size_t size, Movie& out, std::string
             return fail("key cycles go backwards");
         m.keys.push_back(k);
     }
+    if (version >= 2) {
+        if (size - at < 4) return fail("truncated before the checkpoint count");
+        const uint64_t checkpoints = get(data + at, 4); at += 4;
+        if (checkpoints > (size - at) / 16) return fail("checkpoint count larger than the file");
+        m.checkpoints.reserve(static_cast<std::size_t>(checkpoints));
+        for (uint64_t i = 0; i < checkpoints; ++i) {
+            Checkpoint c;
+            c.cycle = get(data + at, 8);
+            c.hash = get(data + at + 8, 8);
+            at += 16;
+            if (!m.checkpoints.empty() && c.cycle <= m.checkpoints.back().cycle)
+                return fail("checkpoints out of order");
+            m.checkpoints.push_back(c);
+        }
+    }
     if (size - at != 16) return fail("unexpected length after the keys");
     m.endCycle = get(data + at, 8);
     m.endHash = get(data + at + 8, 8);
+    if (!m.checkpoints.empty() && m.checkpoints.back().cycle > m.endCycle)
+        return fail("a checkpoint is dated after the end");
     if (!m.keys.empty() && m.keys.back().cycle > m.endCycle)
         return fail("a key lies past the end of the movie");
     out = std::move(m);
@@ -184,7 +236,14 @@ public:
     }
     std::size_t keys() const { return state_ == State::Recording ? live_ : movie_.keys.size(); }
     std::size_t keysPlayed() const { return next_; }
+    /// After a Diverged verdict: the replay still matched at `first` and no
+    /// longer at `second` (cycles since the movie's start; first == 0 when it
+    /// never matched a checkpoint).
+    std::pair<uint64_t, uint64_t> divergedBetween() const { return {lastGood_, divergedAt_}; }
     uint64_t length() const { return movie_.endCycle; }
+    /// The RTC's wall-clock reading at the movie's start (0 = none).
+    uint64_t clockStart() const { return movie_.clockStart; }
+    void setClockStart(uint64_t reading) { movie_.clockStart = reading; }
 
     void startRecording(std::vector<uint8_t> snapshot, Clock now)
     {
@@ -193,8 +252,49 @@ public:
         base_ = now;
         next_ = 0;
         live_ = 0;
+        nextCheckpointAt_ = kCheckpointCycles;
         verdict_ = Verdict::None;
         state_ = State::Recording;
+    }
+
+    /// Recording: has a checkpoint come due? The controller then hashes the
+    /// machine and calls recordCheckpoint() — at an instruction boundary, which
+    /// is where a replay will stop to compare.
+    bool checkpointDue(Clock now) const
+    {
+        return state_ == State::Recording && now.cycles - base_.cycles >= nextCheckpointAt_;
+    }
+    void recordCheckpoint(Clock now, uint64_t hash)
+    {
+        const uint64_t at = now.cycles - base_.cycles;
+        dropCheckpointsFrom(at);
+        movie_.checkpoints.push_back({at, hash});
+        nextCheckpointAt_ = at + kCheckpointCycles;
+    }
+
+    /// Playing: the machine is at `now` with state hash `hashNow()`. Compares
+    /// every checkpoint whose cycle has come; false = diverged (the replay is
+    /// then closed with that verdict).
+    template <typename HashNow>
+    bool checkpointsHold(Clock now, HashNow&& hashNow)
+    {
+        if (state_ != State::Playing) return true;
+        const uint64_t at = now.cycles - base_.cycles;
+        while (nextCheckpoint_ < movie_.checkpoints.size() &&
+               movie_.checkpoints[nextCheckpoint_].cycle <= at) {
+            const Checkpoint& c = movie_.checkpoints[nextCheckpoint_];
+            // Reached later than its cycle: the instruction boundaries already
+            // differ from the recording's, which is a divergence in itself.
+            if (c.cycle != at || c.hash != hashNow()) {
+                divergedAt_ = c.cycle;
+                verdict_ = Verdict::Diverged;
+                state_ = State::Idle;
+                return false;
+            }
+            lastGood_ = c.cycle;
+            ++nextCheckpoint_;
+        }
+        return true;
     }
 
     /// A key handed to the machine at `now` (the clock BEFORE counting it).
@@ -210,6 +310,7 @@ public:
     {
         movie_.keys.resize(live_);
         movie_.endCycle = now.cycles - base_.cycles;
+        dropCheckpointsFrom(movie_.endCycle + 1);
         movie_.endHash = endHash;
         state_ = State::Idle;
         return std::move(movie_);
@@ -221,6 +322,8 @@ public:
         base_ = now;
         next_ = 0;
         live_ = 0;
+        nextCheckpoint_ = 0;
+        lastGood_ = divergedAt_ = 0;
         verdict_ = Verdict::None;
         state_ = State::Playing;
     }
@@ -231,6 +334,9 @@ public:
     {
         if (state_ != State::Playing) return false;
         movie_.keys.resize(next_);
+        movie_.checkpoints.resize(nextCheckpoint_);      // those the replay has passed
+        nextCheckpointAt_ = (movie_.checkpoints.empty() ? 0 : movie_.checkpoints.back().cycle)
+                            + kCheckpointCycles;
         live_ = next_;
         next_ = 0;
         verdict_ = Verdict::None;
@@ -253,6 +359,9 @@ public:
                 return Rewind::Restarted;
             }
             live_ = static_cast<std::size_t>(k);
+            // What was hashed after this point belongs to a future being left.
+            dropCheckpointsFrom(at.cycles - base_.cycles + 1);
+            nextCheckpointAt_ = at.cycles - base_.cycles + kCheckpointCycles;
             return Rewind::Followed;
         case State::Playing:
             if (before || k > movie_.keys.size()) {
@@ -260,6 +369,10 @@ public:
                 return Rewind::Stopped;
             }
             next_ = static_cast<std::size_t>(k);
+            nextCheckpoint_ = 0;
+            while (nextCheckpoint_ < movie_.checkpoints.size() &&
+                   movie_.checkpoints[nextCheckpoint_].cycle <= at.cycles - base_.cycles)
+                ++nextCheckpoint_;
             return Rewind::Followed;
         default:
             return Rewind::Unaffected;
@@ -280,8 +393,10 @@ public:
     uint64_t cyclesToNextStop(Clock now) const
     {
         const uint64_t at = now.cycles - base_.cycles;
-        const uint64_t stop = next_ < movie_.keys.size() ? movie_.keys[next_].cycle
-                                                         : movie_.endCycle;
+        uint64_t stop = next_ < movie_.keys.size() ? movie_.keys[next_].cycle : movie_.endCycle;
+        if (nextCheckpoint_ < movie_.checkpoints.size() &&
+            movie_.checkpoints[nextCheckpoint_].cycle < stop)
+            stop = movie_.checkpoints[nextCheckpoint_].cycle;
         return stop > at ? stop - at : 0;
     }
 
@@ -295,6 +410,7 @@ public:
     void finishPlaying(uint64_t hashNow)
     {
         verdict_ = hashNow == movie_.endHash ? Verdict::Verified : Verdict::Diverged;
+        if (verdict_ == Verdict::Diverged) divergedAt_ = movie_.endCycle;
         state_ = State::Idle;
     }
 
@@ -312,6 +428,15 @@ private:
     Clock base_;
     std::size_t next_ = 0;   // playing: the next key to hand over
     std::size_t live_ = 0;   // recording: keys on the current timeline (<= movie_.keys.size())
+    uint64_t nextCheckpointAt_ = kCheckpointCycles;   // recording: when the next one is due
+    std::size_t nextCheckpoint_ = 0;                  // playing: the next one to compare
+    uint64_t lastGood_ = 0, divergedAt_ = 0;
+
+    void dropCheckpointsFrom(uint64_t cycle)
+    {
+        while (!movie_.checkpoints.empty() && movie_.checkpoints.back().cycle >= cycle)
+            movie_.checkpoints.pop_back();
+    }
 };
 
 } // namespace pom1::movie
