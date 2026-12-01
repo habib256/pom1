@@ -74,6 +74,15 @@ public:
     // Receives the RAW value (before & 0x7F) so 8-bit mode works
     void onDisplayWrite(uint8_t rawValue);
 
+    /// Bumped every time the program uses the card's registers (or the card
+    /// moves bytes with the host). Never serialised and never rewound: Step
+    /// Back compares it with the value a rewind frame was stamped with, and
+    /// refuses to replay a stretch in which the card was used.
+    uint64_t hostTouches() const { return hostTouches_; }
+private:
+    uint64_t hostTouches_ = 0;
+public:
+
     // Called from Memory::advanceCycles to poll for incoming TCP data
     void advanceCycles(int cycles);
 

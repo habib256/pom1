@@ -170,6 +170,9 @@ void SID::clockChipLocked(int cycles)
         const int produced = chip->clock(static_cast<unsigned int>(batch), staging);
         remaining -= batch;
 
+        // A replay (Step Back) clocks the chip so its state follows the
+        // machine, but what it renders was already heard once.
+        if (discardOutput_) continue;
         for (int i = 0; i < produced; ++i) {
             const float sample = static_cast<float>(staging[i]) * (1.0f / 32768.0f);
 

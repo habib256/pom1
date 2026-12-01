@@ -10,6 +10,171 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 
 ## [Unreleased]
 
+### Repris de POM2 — lot D : movies et snapshots
+
+- **Un movie dit OÙ il diverge.** Format v2 : une empreinte de l'état par
+  seconde émulée. Un rejeu s'arrête sur chacune et compare ; la divergence est
+  annoncée entre deux empreintes (« between cycle 1002422 and cycle 2004345 »),
+  plus seulement à la toute fin d'un longplay. Les fichiers v1 se lisent
+  toujours.
+- **La touche RESET est dans le movie.** C'est une entrée comme une autre :
+  l'enregistrement note le cycle et le vecteur, le rejeu la presse au même
+  cycle. Un longplay peut traverser un reset. Le reset MATÉRIEL (remise sous
+  tension, qui resème la RAM) n'est pas une entrée et ferme toujours le movie.
+- **Un movie se ferme proprement quand la machine change sous lui.** Un reset
+  matériel, un chargement de programme ou de snapshot, une édition mémoire, un changement
+  de carte, un saut : rien de cela n'est dans un movie, et le rejeu finissait
+  « DIVERGED » sans dire pourquoi. L'enregistrement est maintenant clos à
+  l'instant d'avant, gardé, rejouable, et la raison est affichée. Un rejeu
+  touché par la même chose s'arrête sans verdict : interrompu, pas faux.
+- **Un movie en cours est sauvé quand on quitte POM1** (`src/MovieTake.h`) ; il
+  était perdu.
+- **L'A1-IO RTC lit la même heure à chaque rejeu.** Elle lisait l'horloge de
+  l'hôte, dans son fuseau. Pendant un movie elle est épinglée à sa lecture de
+  départ, comptée en cycles émulés et décomposée sans fuseau ; le movie porte
+  cette lecture. `a1io_rtc_smoke` le vérifie dans quatre fuseaux.
+- **Un snapshot pris arrêté revient arrêté** (`src/SnapshotRunState.h`). Une
+  section `RUNSTATE` en fin de FICHIER seulement : ni le rewind ni les movies ne
+  la portent, et un fichier sans elle se charge comme avant.
+- **Chaque carte du registre fait l'aller-retour snapshot** : sauvée, rechargée
+  dans une machine configurée autrement, sauvée de nouveau — mêmes octets, pour
+  les 16 cartes. La boucle est sur `CardId` : une carte ajoutée est couverte le
+  jour même. `rewind_seek_cost_smoke` §5.
+- **Emplacements de sauvegarde rapide** (`src/QuickSlots.h`) : Ctrl+Alt+Maj+1…9
+  sauve, Ctrl+Alt+1…9 charge, Ctrl+Alt+0 annule le dernier chargement (et le
+  refait). Fichiers ordinaires dans `quicksaves/`. Aucune de ces combinaisons
+  n'atteint l'Apple-1, vérifié contre la vraie table de touches. Aussi dans
+  File ▸ Quick Slots et dans Help ▸ Keyboard Shortcuts.
+- **Le contrôleur maigrit encore** : l'orchestration des movies sort dans
+  `src/MovieCoordinator.h`, et le corps de la console de débogage (registres,
+  instruction, pile, journal) rejoint les panneaux du débogueur.
+  `controller_lines` 3358 → 3261, `mainwindow_lines` 17371 → 17265.
+
+Tests : `input_movie_smoke` §1, §6b à §6e, `rewind_seek_cost_smoke` §5,
+`debugger_steps_smoke` §9, `quick_slots_smoke`, `a1io_rtc_smoke`.
+
+**Essayé par injection** : `--ui-event F:key:K:MODS` fait passer une touche par
+le gestionnaire de touches de POM1. Ctrl+Alt+Maj+1, Ctrl+Alt+1 puis Ctrl+Alt+0
+ont écrit `slot1.snap`, `undo-last-load.snap` et consommé le fichier d'échange.
+La barre d'état n'a pas pu être lue : la fenêtre, lancée en arrière-plan, était
+entièrement recouverte et macOS n'en présentait plus les trames.
+
+
+### Les sept limites du lot C, reprises une à une
+
+- **Step Back avec une carte qui parle à l'hôte.** Il refusait dès qu'une
+  microSD, une CFFA1, un lecteur IEC, le modem Wi-Fi, la Terminal Card, l'horloge
+  RTC ou la PR-40 était BRANCHÉE. Chacune compte maintenant ses usages
+  (`hostTouches()`), une trame du rewind porte le total, et seul un tronçon où
+  ce total a bougé n'est pas rejoué. Une carte branchée mais inactive n'est plus
+  un obstacle ; une carte utilisée refuse toujours, parce que rejouer répéterait
+  l'effet. `debugger_steps_smoke` §8, avec une vraie microSD.
+- **Le SID n'est plus rejoué à l'oreille** : il est cadencé pendant le rejeu
+  pour que son état suive, mais ne met rien en file.
+- **Carte de chaleur par octet** : 256×256, un point par adresse, jamais sous un
+  pixel par octet ; un clic ouvre le listing à l'adresse.
+- **`--trace <fichier>` en headless** : la file est vidée entre les runs du
+  pilote et n'est pas bornée dans ce mode. Test `headless_trace`.
+- **Preset changé par le DevBench.** Seule la moitié ImGui d'un changement de
+  preset (vider le magasin de réglages, charger l'ini entrant) posait problème
+  en pleine trame. Elle attend maintenant `beforeFrame()` ; la moitié machine
+  reste immédiate, ce dont le DevBench a besoin pour charger son programme à la
+  ligne suivante. Le menu et la palette passent par le même chemin, et la file
+  `PendingPresetSwitch` disparaît.
+- **Les boutons ont été pressés.** `--ui-event <trame:genre:…>` injecte clics,
+  molette, texte et Entrée dans la file d'ImGui : ni événement système, ni
+  curseur, ni focus. Avec `--show`, POM1 lancé en arrière-plan et la capture de
+  sa seule fenêtre, cela a permis d'essayer sans prendre la souris : la case
+  Profile et la table des points chauds, Export callgrind, l'onglet Heat et sa
+  case de comptage, Start / Stop trace (590 291 instructions écrites), la
+  gouttière du listing, son menu contextuel, « Run to here », la molette,
+  Step Over, Step Out, Step Back (refus affiché), Settings ▸ Mute Sound
+  (enregistré), deux changements de preset au menu et un par le sélecteur de
+  mode du DevBench, et le zoom à 150 %.
+- **Un bug trouvé en cliquant** : Export callgrind, la trace et l'historique
+  échouaient tant que `logs/` n'existait pas.
+
+**Toujours ouvert** : Step Back à travers un tronçon où une carte hôte a
+RÉELLEMENT servi (il faudrait enregistrer ses échanges) ; MSVC, que seule la CI
+peut trancher.
+
+### Limites levées après le lot C
+
+- **Step Back rejoue les touches.** Il refusait dès qu'une touche avait été
+  tapée depuis la dernière trame du rewind. Le coordinateur retient maintenant
+  les 64 dernières touches avec leur cycle d'arrivée et les retape au même
+  cycle pendant le rejeu ; une touche arrivée après l'instant rejoint est remise
+  dans la file.
+- **Le headless a un vrai écran.** Son afficheur est un `pom1::Apple1Terminal`
+  (il ne gardait qu'un flux de caractères). `--dump-text-frame <png>` capture
+  l'écran texte en 280×192, et `--movie-frames` produit les trames d'une machine
+  sans carte graphique au lieu de refuser. Test `text_frame_dump`.
+- **`--show <fenêtre>`** ouvre une fenêtre au démarrage par sa clé de registre.
+- **Watch, Disassembly et Profiler ont un emplacement d'ancrage** (à droite, à
+  droite, en bas à côté du débogueur). Ils s'ouvraient empilés au même endroit
+  et imposaient leur taille, ce que les règles de l'interface interdisent.
+  Trouvé en regardant enfin ces fenêtres : POM1 lancé en arrière-plan avec
+  `--show`, capture de sa seule fenêtre, aucune interaction.
+- **Mute / Volume** : les deux lignes de menu sont un widget portable
+  (`src/MasterAudioMenu_ImGui.h`).
+
+**Toujours ouvert**, et inscrit au TODO : Step Back avec une carte qui parle à
+l'hôte ; le son du SID rejoué pendant un pas en arrière ; la carte de chaleur par
+octet ; la trace d'instructions en headless ; le preset changé par le DevBench en
+pleine trame. **Vu sans interaction seulement** : aucun bouton des nouvelles
+fenêtres n'a été cliqué.
+
+### Débogueur, suite, et le terminal sorti de l'interface
+
+- **Carte de chaleur en lecture et écriture.** Les accès bus du CPU passent par
+  `M6502::busRead` / `busWrite`, qui comptent par adresse quand la carte est
+  armée (Profiler ▸ Heat, couche execute / read / write). Les cycles factices
+  NMOS ne sont pas comptés. La façade `Memory` n'a pas bougé ; désarmé, c'est
+  une branche prédite par accès (`klaus_6502_functional` : 0,61 s avant et après).
+- **Trace continue** (Profiler ▸ Trace) : chaque instruction exécutée et ses
+  registres dans `logs/pom1-trace.txt`. Le fil d'émulation ne fait qu'empiler ;
+  le fichier est écrit par le fil d'interface, hors de `stateMutex`. Ce qui
+  déborde de la file est abandonné et compté, la machine n'est jamais retenue.
+- **Step Back** (`src/StepBack.h`) : une instruction en arrière. La dernière
+  trame du rewind est restaurée et la machine rejouée deux fois — pour compter
+  les instructions jusqu'à « maintenant », puis pour s'arrêter une avant. On
+  compte des instructions et non des cycles, ce qui rend l'arrêt exact malgré les
+  vols de cycles du rafraîchissement DRAM. **Refusé, avec la raison**, quand le
+  rejeu aurait un effet hors de la machine ou ne serait pas reproductible :
+  microSD, CFFA1, IEC, Wi-Fi, Terminal Card, RTC, PR-40, cassette en mouvement,
+  movie, télémétrie, touche tapée depuis la trame. Demande le rewind activé.
+- **Canal de contrôle** : `continue`, `stepover`, `stepout`, `runto <adr>`. Les
+  trois derniers répondent quand le pas s'est arrêté (5 s au plus).
+- **Une « limite connue » qui n'en était pas une** : j'avais écrit que Step Over
+  suivait de mauvais opcodes dans le firmware CFFA1, lu hors du miroir de la
+  RAM. Faux : `Memory::loadCFFA1Rom` recopie la ROM dans l'image de 64 Ko que le
+  débogueur lit. Rien à corriger ; le commentaire le dit maintenant.
+- **Le terminal Apple-1 est sorti de `Screen_ImGui`** (`src/Apple1Terminal.{h,cpp}`,
+  sans ImGui ni GL) : grille 40×24, défilement, curseur, séquence d'allumage,
+  snapshot, rastérisation 280×192. `Screen_ImGui` en hérite et ne garde que le
+  dessin. C'est le premier pas du cœur libretro (`doc/LIBRETRO_FR.md`), et la
+  première fois que cette logique est dans un test. Le format de snapshot est
+  identique à l'octet. **Deux changements de comportement** : la séquence
+  d'allumage et le clignotement comptent des trames à 60 Hz au lieu de secondes
+  murales (même durée, 1,5 s + 1,5 s, 1 Hz) ; et les `@` du motif d'allumage
+  clignotent même quand le curseur est masqué.
+
+Tests : `apple1_terminal_smoke`, `debugger_steps_smoke` §5b et §7,
+`debug_seams_smoke` §4b, `command_port_smoke` §10.
+
+**Vu à l'écran, sans interaction** : l'écran Apple-1 du bureau, rebranché sur le modèle,
+affiche l'invite du Monitor, le curseur et les points de rafraîchissement comme
+avant (une capture de la fenêtre, POM1 lancé en arrière-plan). La séquence
+d'allumage, la frappe et le défilement n'ont pas été regardés à l'écran ; ils
+sont testés dans le modèle.
+
+**Le contrôleur est scindé** : l'orchestration du débogueur (commande, Step
+Back, arrêt après une tranche) est sortie d'`EmulationController.cpp` dans
+`src/DebugCoordinator.h`, sur le modèle de POM2. Trois couches : `DebugSession.h`
+décide, `DebugCoordinator` agit sur la machine, le contrôleur garde trois relais.
+`controller_lines` descend de 3442 à **3358**, sous son niveau d'avant le lot C
+(3418) ; le plafond est abaissé d'autant.
+
 ### Repris de POM2 — lot C : le débogueur, et trois brouillons audio finis
 
 - **Points d'arrêt multiples, avec propriétaire et conditions** (`src/DebugSession.h`,
@@ -55,9 +220,9 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 - **`--record-wav <fichier>`** (`src/WavRecorder.h`) : ce que joue la machine,
   après le volume maître, dans un WAV 16 bits mono, écrit dans un fichier
   temporaire et publié à la sortie.
-- **Un preset choisi au menu ou à la palette est appliqué entre deux trames**
-  (`PendingPresetSwitch`) : il vidait et rechargeait l'ini d'ImGui au milieu
-  d'une trame.
+- **Un preset choisi au menu ou à la palette est appliqué entre deux trames** :
+  il vidait et rechargeait l'ini d'ImGui au milieu d'une trame. (Repris plus
+  haut : c'est la moitié ImGui de tout changement de preset qui attend.)
 - **WASM** : les aides de l'échelle de tampon audio étaient sous
   `#if !POM1_IS_WASM` alors que le chemin commun les appelle ; le job wasm ne
   compilait plus.

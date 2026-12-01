@@ -6,11 +6,15 @@
 #include <mutex>
 #include <array>
 #include "imgui.h"
-#include "DisplayDevice.h"
+#include "Apple1Terminal.h"
 
 namespace pom1 { struct Texture; class Pom1CrtEffects; }   // PomRenderer.h / Pom1CrtEffects.h — fwd-decls to keep this header GL-free
 
-class Screen_ImGui : public DisplayDevice
+// The desktop's view of the Apple-1 terminal. The MODEL — grid, scroll, cursor,
+// power-on sequence, snapshot, rasteriser — is pom1::Apple1Terminal, which has
+// no ImGui in it and which a headless frame export or a libretro core uses
+// alone. What is left here is drawing: tints, the CRT overlays, the texture.
+class Screen_ImGui : public pom1::Apple1Terminal
 {
 public:
     enum class CharacterRenderMode {
@@ -32,11 +36,6 @@ public:
     // Idempotent — the atlas rebuilds lazily on the next render. Call before
     // GLFW teardown so ~Screen_ImGui's delete doesn't run on a dead context.
     void releaseGL() { destroyScreenFramebuffer(); }
-    void writeChar(char c);
-    void clear() override;
-    void resetDisplay() override;   // garbage screen → auto-clear → welcome (cold boot / hard reset)
-    void setShowBanner(bool show) { showBanner = show; }
-    void setCursorPosition(int x, int y);
 
     // Optional universal CRT post-process (owned by MainWindow). When active,
     // the text framebuffer is routed through it and drawn as a single
@@ -44,22 +43,7 @@ public:
     // the built-in ImGui phosphor-glow + scanline overlay is skipped.
     void setCrtEffects(pom1::Pom1CrtEffects* fx) { crtEffects = fx; }
 
-    // True when the display has un-rendered output pending: characters written
-    // since the last render() (dirty) or a boot-sequence phase in flight. The
-    // adaptive-UI throttle uses this to keep full frame rate while the Apple-1
-    // is actually printing; a racy unlocked read is fine for that hint.
-    bool hasPendingOutput() const {
-        return dirty || garbageClearTimer > 0.0f || blackScreenTimer > 0.0f;
-    }
-
-    // DisplayDevice interface — Memory calls this on every $D012 write.
-    void onChar(char c) override { writeChar(c); }
-
-    // Snapshot hooks — the Apple-1 text grid (screenBuffer + scroll + cursor)
-    // is not in RAM, so it must be captured for rewind / save-state to restore
-    // the *visible* screen. Transient render state (atlas, blink, boot phases)
-    // is not serialised; deserialize() forces a re-render.
-    void serialize(pom1::SnapshotWriter& w) const override;
+    // The model restored a grid: the cached framebuffer is stale.
     void deserialize(pom1::SnapshotReader& r) override;
 
     /** Colonnes / lignes de la grille texte Apple 1 */
@@ -106,31 +90,6 @@ private:
     static constexpr int SCREEN_HEIGHT = kApple1Rows;
     static constexpr int BUFFER_SIZE = SCREEN_WIDTH * SCREEN_HEIGHT;
 
-    // Linear buffer with circular row indexing
-    std::vector<char> screenBuffer;
-    int topRow = 0;          // circular buffer: index of the top visible row
-    int cursorX = 0;
-    int cursorY = 0;         // logical row (0 = top visible line)
-
-    // Cursor blink state
-    float blinkTimer = 0.0f;
-    bool blinkOn = false;
-
-    // Boot sequence: power-on pattern → CLRSCR (lonely blinking '@') → RESET + welcome.
-    // Blink period is ~1 s (NE555 @ ~1 Hz), so each phase must last long enough for
-    // at least one full on→off→on cycle to be visible.
-    bool showBanner = true;            // show POM1 banner on boot (only for POM1 Fantasy preset)
-    float garbageClearTimer = -1.0f;   // > 0 = "_@_@_@..." pattern visible, counting down
-    float blackScreenTimer = -1.0f;    // > 0 = single blinking '@' at (0,0), counting down
-    static constexpr float GARBAGE_DURATION = 1.5f;       // ~1.5 blinks of the _@_@ pattern
-    static constexpr float BLACK_SCREEN_DURATION = 1.5f;  // ~1.5 blinks of the solitary '@'
-
-    // Dirty tracking
-    bool dirty = true;       // content changed since last render
-    mutable std::mutex bufferMutex;
-    bool charmapLoaded = false;
-    std::vector<std::array<unsigned char, 8>> charmapGlyphs;
-
     // Native-resolution screen framebuffer. The whole 40×24 text grid is
     // rasterised into ONE RGBA texture at the Apple-1 dot resolution
     // (kNativeCellW × kNativeCellH per character → kFbWidth × kFbHeight), then
@@ -142,11 +101,10 @@ private:
     // Filter::Nearest (as the graphics cards use) keeps the dots crisp; the tint
     // comes from the AddImage(col) parameter, so mode/brightness changes need no
     // rebuild — the framebuffer is re-rasterised only when the grid changes.
-    static constexpr int kNativeCellW = 7;   // Apple-1 char cell = 7 dots wide
-    static constexpr int kNativeCellH = 8;   // …× 8 scanlines
-    static constexpr int kGlyphXOffset = 1;  // 5-dot glyph inset in the 7-dot cell
-    static constexpr int kFbWidth  = SCREEN_WIDTH  * kNativeCellW;   // 280
-    static constexpr int kFbHeight = SCREEN_HEIGHT * kNativeCellH;   // 192
+    static constexpr int kNativeCellW = kCellWidth;      // Apple1Terminal's raster
+    static constexpr int kNativeCellH = kCellHeight;
+    static constexpr int kFbWidth  = kRasterWidth;       // 280
+    static constexpr int kFbHeight = kRasterHeight;      // 192
     // Opaque renderer texture (kept fully GL-free in this header). Owned by the
     // renderer, allocated lazily by buildScreenFramebuffer, released by
     // destroyScreenFramebuffer.
@@ -166,20 +124,6 @@ private:
     bool screenFbContentValid = false;
 
     // Map logical row (0..23) to buffer index accounting for circular offset
-    int bufferIndex(int logicalY, int x) const {
-        return ((topRow + logicalY) % SCREEN_HEIGHT) * SCREEN_WIDTH + x;
-    }
-
-    void scrollUp();
-    void newLine();
-    void writeCharUnlocked(char c);
-    void clearUnlocked();
-    void setCursorPositionUnlocked(int x, int y);
-    void scrollUpUnlocked();
-    void newLineUnlocked();
-    void initializeScreen();
-    void autoClearAndWelcome();
-    bool loadCharmap();
     void drawCharmapGlyph(ImDrawList* drawList, float x, float y, float cellWidth, float cellHeight,
                           unsigned char glyphIndex, ImU32 color, bool crispGlow) const;
     // CRT overlay is rendered in two passes: the phosphor band backdrop is drawn

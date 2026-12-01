@@ -25,7 +25,7 @@ contribuer : [`CONTRIBUTING.md`](CONTRIBUTING.md). Invariants et pièges :
 
 ## Où en est le projet
 
-173 tests verts (~2 min en parallèle), deux oracles CPU cycle-exacts, quatre campagnes de
+177 tests verts (~2 min en parallèle), deux oracles CPU cycle-exacts, quatre campagnes de
 fuzzing dont deux ont trouvé de vrais défauts, ordre des verrous prouvé, cinq
 tiers de CI en warnings-as-errors. Un clone neuf compile et passe la suite.
 
@@ -70,9 +70,7 @@ avant de coder.
 
 ### Lot A — défauts de POM1 que POM2 a déjà corrigés chez lui
 
-Livré (`CHANGELOG.md`). Reste :
-
-- [ ] **Preset changé par le DevBench : encore en pleine trame** `[M · nice]` — les presets choisis au menu et à la palette sont appliqués entre deux trames (`PendingPresetSwitch`). Le DevBench (`Pom1BenchHost::applyTargetPreset`) applique toujours le sien sur-le-champ : la compilation et le chargement qui suivent dans la même fonction ont besoin de la machine prête. Le mettre en file demande de couper `build()` en deux temps.
+Livré (`CHANGELOG.md`).
 
 ### Lot B — cadence audio
 
@@ -84,25 +82,16 @@ Livré (`CHANGELOG.md`). Reste ce qu'aucun test ne peut faire :
 
 ### Lot C — débogueur
 
-Livré (`CHANGELOG.md`) : points d'arrêt multiples, Step Over / Out / Run-to sur le fil d'émulation, Watch, compteur de cycles, listing, profileur et historique, cross-développement en ligne de commande. Reste :
+Livré (`CHANGELOG.md`), fenêtres essayées par clics injectés (`--ui-event`). Reste :
 
-- [ ] **Essayer les fenêtres du débogueur à la main** `[S · solid]` — Watch, Disassembly, Profiler, la zone des points d'arrêt, Settings ▸ Mute / Volume : compilées, logique testée, jamais affichées. Vérifier la mise en page au zoom 100 % et 150 %, la molette du listing, les menus contextuels.
-- [ ] **Step Over / Out / Run-to par le canal de contrôle** `[S · solid]` — `debugCommand` les exécute déjà sur une machine déterministe ; il manque les verbes `stepover`, `stepout`, `runto` dans `CommandPort.cpp`.
-- [ ] **Lecture sans effet de bord du bus** `[S · nice]` — le suivi de pile lit le miroir plat de la RAM : dans une ROM hors miroir (firmware CFFA1) Step Over suit de mauvais opcodes. Demande une lecture de bus sans effet de bord, que `Memory` (façade gelée) n'a pas.
-- [ ] **Memory Heatmap en lecture et écriture** `[M · nice]` — la chaleur d'EXÉCUTION par page est livrée (Profiler ▸ Heat). Lecture et écriture par octet demandent un crochet sur chaque accès bus : +1 sur la façade `Memory`, ou 70 sites dans `M6502.cpp`. À justifier avant de coder ; exclure les accès factices NMOS (`inDummyAccess()`).
-- [ ] **Trace d'instructions en continu vers un fichier** `[M · nice]` — l'historique garde 256 instructions et s'enregistre à la demande. Une trace continue demande un tampon vidé hors de `stateMutex`.
-- [ ] **Step Back par le rewind** `[L · nice]` — le plus coûteux : barrières à poser sur toute E/S hôte (Terminal Card, Wi-Fi, écritures microSD/CFFA1/IEC, RTC, cassette, télémétrie), son coupé pendant le rejeu, interaction avec le re-recording des movies.
+- [ ] **Step Back à travers un échange avec l'hôte** `[L · nice]` — une carte hôte branchée mais inactive ne gêne plus ; un tronçon où elle a servi est refusé (`src/StepBack.h`), tout comme la cassette en mouvement, un movie et la télémétrie. Le lever demande d'enregistrer les échanges pour les resservir au rejeu, comme le fait POM2.
+- [ ] **Une suite de tests d'interface** `[M · solid]` — `--ui-event` et `--show` permettent de piloter la GUI sans souris ; les essais du lot C ont été faits à la main avec, capture à l'appui. En faire des tests ctest demande un oracle (hash de capture, ou un verbe qui lit l'état d'un widget) et un affichage en CI (Xvfb).
 
 ### Lot D — movies et snapshots
 
-Complète la case « Movies : finir l'export longplay » de la section 1.
+Livré (`CHANGELOG.md`). Reste :
 
-- [ ] **Couper un movie proprement quand la machine change sous lui** `[M · solid]` — reset, chargement de snapshot, édition mémoire, chargement de programme ou changement de carte pendant l'enregistrement : aujourd'hui « DIVERGED » à la toute fin du rejeu, sans dire où. Arrêter à la dernière frontière valide et dire pourquoi ; une empreinte toutes les N trames (format v2) pour localiser une divergence.
-- [ ] **Movie sauvé à la fermeture, noms qui n'écrasent rien** `[S · solid]` — rapporté : `~MainWindow_ImGui` vide `--save-tape` mais pas le movie en cours ; le nom horodaté à la seconde écrase une prise de la même seconde.
-- [ ] **RTC reproductible dans un movie** `[S · solid]` — rapporté : l'A1-IO RTC lit `system_clock` en heure locale, donc un movie rejoué un autre jour ou dans un autre fuseau diverge. Le mode « pinned » qui compte en cycles existe : l'armer sur l'instant de départ du movie, en UTC.
-- [ ] **État marche/arrêt dans le snapshot** `[S · solid]` — un snapshot pris arrêté sur un point d'arrêt repart en marche. Section `RUNSTATE` optionnelle en fin de fichier (jamais pour le rewind ni les movies), le lecteur ignorant déjà les sections inconnues.
-- [ ] **Cliquet d'aller-retour snapshot sur tout le registre des cartes** `[S · solid]` — pour chaque ligne de `Memory::cardSlots()` : brancher, exécuter, sauver, recharger dans une machine d'un autre preset, recapturer octet pour octet.
-- [ ] **Emplacements de sauvegarde rapide** `[M · nice]` — Ctrl+Alt+chiffre, annulation du dernier chargement. Vérifier d'abord dans `Apple1KeyMap` qu'aucune de ces combinaisons n'atteint l'Apple-1. Modèle : `QuickSlots.h`.
+- [ ] **Chargements et changements de carte comme événements du movie** `[M · nice]` — la touche RESET est enregistrée et rejouée ; un reset matériel, un chargement, une édition mémoire ou un changement de carte FERMENT encore l'enregistrement. Les porter demande d'embarquer leurs données (le binaire chargé, la configuration) dans le movie.
 
 ### Lot E — interface
 
@@ -148,7 +137,7 @@ agrégés). *Réactiver si* : le besoin concret apparaît, et il doit être nomm
 
 Le travail qu'on peut réellement terminer, par ordre de rendement.
 
-- [ ] **Movies : finir l'export longplay** `[M · solid]` — l'issue #40 est close : re-record par le rewind, reprise d'un rejeu, `--movie-play` (code de sortie = verdict) et `--movie-frames` (PNG par trame, TMS9918 ou GEN2) existent (`input_movie_smoke`, `movie_play_cli`). Reste : (1) le son — le mixeur n'a pas de sortie fichier ; un WAV aligné sur les trames ; (2) les trames de l'écran texte Apple-1, qui n'a de rendu que dans l'UI (`Screen_ImGui`) ; (3) un snapshot chargé pendant un enregistrement ne porte pas l'horloge du movie — aujourd'hui divergence déclarée ; (4) les resets pendant l'enregistrement pourraient devenir des événements du movie plutôt qu'une divergence.
+- [ ] **Movies : finir l'export longplay** `[M · solid]` — l'issue #40 est close : re-record par le rewind, reprise d'un rejeu, `--movie-play` (code de sortie = verdict) et `--movie-frames` (PNG par trame, TMS9918 ou GEN2) existent (`input_movie_smoke`, `movie_play_cli`). Reste : (1) le son — le mixeur n'a pas de sortie fichier ; un WAV aligné sur les trames ; (2) ~~les trames de l'écran texte Apple-1~~ fait : `--movie-frames` rend le terminal quand la machine n'a pas de carte graphique ; (3) un snapshot chargé pendant un enregistrement ne porte pas l'horloge du movie — aujourd'hui divergence déclarée ; (4) les resets pendant l'enregistrement pourraient devenir des événements du movie plutôt qu'une divergence.
 - [ ] **Donner un second observable aux micro-tests** `[M · solid]` — `tools/test_lib_micro.py` ne lit qu'une boîte aux lettres en RAM, donc il ne peut rien dire des bibliothèques dont l'effet est un affichage ou une écriture sans relecture : `text40/`, `apple1/print*`, `gt6144/`. POM1 capture déjà le texte de l'écran en headless (`headless display capture:` dans le journal, et le verbe `screen` du canal de contrôle). Exposer cette capture au harnais — un en-tête `EXPECT-SCREEN:` — rendrait ces trois-là testables ; c'est ce qui manque pour finir l'item « dix micro-tests ».
 - [ ] **Trancher le sort de `dev/lib/gt6144/`** `[S · nice]` — son propre en-tête dit *« STATUS: not yet adopted — both demos still carry inline copies; migrate them onto this module or retire it »*. Deux ans que le module attend son premier consommateur. Migrer `gt6144_demo_hello` et `gt6144_demo_life` dessus, ou le retirer — mais pas le laisser en dette.
 - [ ] **Corriger la dérive de `sdcard/TMS/DIAPO#060300`** `[S · solid]` — l'artefact livré fait 580 octets, une reconstruction depuis `sketchs/tms9918/tool_diapo/` en produit 600. Le binaire embarqué n'a pas été bâti depuis la source présente. Rebâtir et recommiter, ou retrouver pourquoi la source a divergé — mais les deux ne peuvent pas rester en désaccord.
@@ -167,7 +156,7 @@ isolément.
 - [ ] **Ajouter les variables chaîne au BASIC natif** `[L · nice]` — descripteurs ptr+len, heap, runtime chaîne, expressions typées et tests de pression mémoire.
 - [ ] **Ajouter un périphérique SpeakJet/TTS optionnel** `[M · nice]` — router l’UART vers un backend TTS injecté sans dupliquer 6522/6551 ni rendre le service obligatoire.
 - [ ] **Étendre le débogage source au C et au WASM** `[M · solid]` — transporter les `.dbg` via cl65/cc65 web et prendre en charge plusieurs points d’arrêt.
-- [ ] **Cœur libretro** `[L · solid]` — aucun cœur Apple-1 dédié chez libretro. Carte de la frontière, deux écrans composés en une image, chantiers et règles : [`doc/LIBRETRO_FR.md`](doc/LIBRETRO_FR.md). Premier pas : sortir le terminal de `Screen_ImGui`. Licence des ROM Apple à trancher avec libretro avant la soumission.
+- [ ] **Cœur libretro** `[L · solid]` — aucun cœur Apple-1 dédié chez libretro. Carte de la frontière, deux écrans composés en une image, chantiers et règles : [`doc/LIBRETRO_FR.md`](doc/LIBRETRO_FR.md). Premier pas fait : le terminal est sorti de `Screen_ImGui` (`pom1::Apple1Terminal`). Le headless et `--movie-frames` l'utilisent (`--dump-text-frame`). Suivant : la vraie bibliothèque du cœur. Licence des ROM Apple à trancher avec libretro avant la soumission.
 
 > **La paire est livrée.** `--cmd-port` pilote POM1 de l'extérieur, `--preset-file`
 > le configure de l'extérieur : une machine définie par l'utilisateur, validée

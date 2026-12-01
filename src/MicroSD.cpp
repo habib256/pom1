@@ -87,6 +87,7 @@ void MicroSD::setSDCardPath(const std::string& path)
 
 uint8_t MicroSD::readRegister(uint16_t address)
 {
+    ++hostTouches_;   // the program used this card (Step Back barrier, StepBack.h)
     uint8_t reg = address & 0x0F;
 
     switch (reg) {
@@ -160,6 +161,7 @@ uint8_t MicroSD::readRegister(uint16_t address)
 
 void MicroSD::writeRegister(uint16_t address, uint8_t value)
 {
+    ++hostTouches_;   // the program used this card (Step Back barrier, StepBack.h)
     uint8_t reg = address & 0x0F;
 
     switch (reg) {

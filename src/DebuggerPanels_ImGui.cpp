@@ -10,15 +10,21 @@
 #include "Disassembler6502.h"
 #include "DisasmListing.h"
 #include "EmulationController.h"
+#include "PomRenderer.h"
 #include "Symbols.h"
+#include "Utf8Path.h"
 
+#include "Logger.h"
 #include "imgui.h"
 
 #include <algorithm>
+#include <sstream>
+#include <iomanip>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 
 namespace pom1 {
 
@@ -46,6 +52,7 @@ const char* stopName(debug::Stop s)
         case debug::Stop::StepOver:   return "STEP OVER done";
         case debug::Stop::StepOut:    return "STEP OUT done";
         case debug::Stop::RunTo:      return "RUN TO reached";
+        case debug::Stop::StepBack:   return "STEPPED BACK";
         case debug::Stop::None:       break;
     }
     return "";
@@ -60,6 +67,15 @@ void send(const DebuggerPanels_ImGui::Host& host, Verb verb, uint16_t address = 
 }
 
 } // namespace
+
+DebuggerPanels_ImGui::DebuggerPanels_ImGui() = default;
+
+DebuggerPanels_ImGui::~DebuggerPanels_ImGui()
+{
+    // The renderer may already be gone at exit; then the texture went with it.
+    if (heatTexture_)
+        if (PomRenderer* r = pom1::renderer()) r->destroyTexture(heatTexture_);
+}
 
 // ── Inside the CPU Debug Console ────────────────────────────────────────────
 
@@ -101,6 +117,16 @@ void DebuggerPanels_ImGui::renderStepButtons(const Host& host)
         ImGui::SetTooltip("One instruction; a JSR runs its whole subroutine.\n"
                           "The return is found by stack frame, so a routine that\n"
                           "returns past inline data still ends the step.");
+    ImGui::SameLine();
+    if (ImGui::Button("Step Back")) {
+        host.go(Verb::StepBack, 0);
+        const debug::State after = host.emulation->debugState();
+        if (after.note && host.status) host.status(after.note);
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("One instruction backwards, by replaying from the rewind timeline.\n"
+                          "Needs rewind recording on. Refused, with the reason, when the stretch to\n"
+                          "replay used a card that talks to the host (microSD, Wi-Fi, RTC...).");
     ImGui::SameLine();
     if (ImGui::Button("Step Out")) host.go(Verb::StepOut, 0);
     if (ImGui::IsItemHovered())
@@ -249,11 +275,171 @@ void DebuggerPanels_ImGui::renderBreakpoints(const Host& host)
     }
 }
 
+// ── The console's read-only sections (moved from MainWindow_DebugWindows) ──────
+
+void DebuggerPanels_ImGui::renderRegisters(const Host& host)
+{
+    const EmulationSnapshot& snap = *host.snapshot;
+    // Informations sur les registres
+    if (ImGui::CollapsingHeader("Registers", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::Columns(2, "RegisterColumns");
+        
+        ImGui::Text("Program Counter (PC):");
+        ImGui::NextColumn();
+        ImGui::Text("0x%04X", snap.programCounter);
+        ImGui::NextColumn();
+        
+        ImGui::Text("Accumulator (A):");
+        ImGui::NextColumn();
+        ImGui::Text("0x%02X (%d)", snap.accumulator, snap.accumulator);
+        ImGui::NextColumn();
+        
+        ImGui::Text("X Register:");
+        ImGui::NextColumn();
+        ImGui::Text("0x%02X (%d)", snap.xRegister, snap.xRegister);
+        ImGui::NextColumn();
+        
+        ImGui::Text("Y Register:");
+        ImGui::NextColumn();
+        ImGui::Text("0x%02X (%d)", snap.yRegister, snap.yRegister);
+        ImGui::NextColumn();
+        
+        ImGui::Text("Stack Pointer (SP):");
+        ImGui::NextColumn();
+        ImGui::Text("0x%02X", snap.stackPointer);
+        ImGui::NextColumn();
+        
+        ImGui::Text("Status Register:");
+        ImGui::NextColumn();
+        uint8_t status = snap.statusRegister;
+        ImGui::Text("0x%02X [%c%c%c%c%c%c%c%c]", status,
+                   (status & 0x80) ? 'N' : 'n',  // Negative
+                   (status & 0x40) ? 'V' : 'v',  // Overflow
+                   (status & 0x20) ? '1' : '0',  // Unused
+                   (status & 0x10) ? 'B' : 'b',  // Break
+                   (status & 0x08) ? 'D' : 'd',  // Decimal
+                   (status & 0x04) ? 'I' : 'i',  // Interrupt disable
+                   (status & 0x02) ? 'Z' : 'z',  // Zero
+                   (status & 0x01) ? 'C' : 'c'); // Carry
+        
+        ImGui::Columns(1);
+    }
+}
+
+void DebuggerPanels_ImGui::renderInstructionStackLog(const Host& host)
+{
+    const EmulationSnapshot& snap = *host.snapshot;
+    // Désassemblage de l'instruction courante
+    if (ImGui::CollapsingHeader("Current Instruction", ImGuiTreeNodeFlags_DefaultOpen)) {
+        uint16_t pc = snap.programCounter;
+        int instrLen = 1;
+        std::string disasm = disassemble6502(snap.memory.data(), pc, instrLen, host.symbols);
+
+        ImGui::Text("PC: $%04X", pc);
+        // Show raw bytes
+        std::stringstream rawBytes;
+        for (int i = 0; i < instrLen; i++) {
+            if (i > 0) rawBytes << " ";
+            rawBytes << std::hex << std::uppercase << std::setw(2) << std::setfill('0')
+                     << (int)snap.memory[(pc + i) & 0xFFFF];
+        }
+        ImGui::Text("Bytes: %s", rawBytes.str().c_str());
+        ImGui::Text("  %s", disasm.c_str());
+
+        // Operand annotation: resolve the effective address + value (using
+        // the live X/Y) and, for the branch under the PC, whether it will
+        // be taken — the AppleWin-style "what does this touch right now?".
+        std::string annot = pom1::annotateOperand6502(
+            snap.memory.data(), pc,
+            snap.xRegister, snap.yRegister,
+            snap.statusRegister, /*evalBranch=*/true);
+        if (!annot.empty())
+            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1.0f),
+                               "  -> %s", annot.c_str());
+    }
+    
+    // Pile
+    if (ImGui::CollapsingHeader("Stack", ImGuiTreeNodeFlags_DefaultOpen)) {
+        uint8_t sp = snap.stackPointer;
+        ImGui::Text("Stack Pointer: 0x01%02X", sp);
+        
+        ImGui::Text("Top 8 stack bytes:");
+        ImGui::Columns(2, "StackColumns");
+        for (int i = 0; i < 8; i++) {
+            uint16_t addr = 0x0100 + ((sp + i + 1) & 0xFF);
+            uint8_t value = snap.memory[addr];
+            ImGui::Text("0x01%02X:", (sp + i + 1) & 0xFF);
+            ImGui::NextColumn();
+            ImGui::Text("0x%02X", value);
+            ImGui::NextColumn();
+        }
+        ImGui::Columns(1);
+    }
+    
+    // System log: snapshot the process-wide RingBufferLogger captured by
+    // pom1::initDefaultTeeLogger(). One pass of filtering by level.
+    if (ImGui::CollapsingHeader("System Log")) {
+        static int filterLevelIdx = static_cast<int>(pom1::LogLevel::Info);
+        const char* kLevelLabels[] = { "DEBUG", "INFO", "WARN", "ERROR" };
+        ImGui::SetNextItemWidth(120);
+        ImGui::Combo("Min level", &filterLevelIdx, kLevelLabels, IM_ARRAYSIZE(kLevelLabels));
+        ImGui::SameLine();
+        if (ImGui::Button("Clear Log")) {
+            pom1::uiRingBuffer().clear();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Empty the in-app log ring buffer");
+        ImGui::SameLine();
+        bool brkTrace = host.emulation->isCpuBrkTraceEnabled();
+        if (ImGui::Checkbox("BRK trace", &brkTrace)) {
+            host.emulation->setCpuBrkTraceEnabled(brkTrace);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(
+                "When on, every BRK opcode logs CPU state, stack, recent\n"
+                "control-flow transfers, and bus state at WARN level.\n"
+                "Helpful to diagnose unexpected resets (BRK → Woz Monitor).");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Dump PC trace")) {
+            host.emulation->dumpCpuPcTrace("manual PC trace");
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(
+                "Dump the CPU's ring buffer of recent non-sequential PC\n"
+                "transitions (JMP/JSR/RTS/branch/IRQ) to the log right now.");
+        }
+
+        ImGui::BeginChild("SystemLog", ImVec2(0, 220), true,
+                          ImGuiWindowFlags_HorizontalScrollbar);
+        const auto entries = pom1::uiRingBuffer().snapshot(
+            static_cast<pom1::LogLevel>(filterLevelIdx));
+        for (const auto& e : entries) {
+            ImVec4 col;
+            switch (e.level) {
+                case pom1::LogLevel::Error: col = ImVec4(1.0f, 0.45f, 0.45f, 1.0f); break;
+                case pom1::LogLevel::Warn:  col = ImVec4(1.0f, 0.85f, 0.40f, 1.0f); break;
+                case pom1::LogLevel::Info:  col = ImVec4(0.85f, 0.95f, 1.00f, 1.0f); break;
+                case pom1::LogLevel::Debug: col = ImVec4(0.65f, 0.65f, 0.65f, 1.0f); break;
+            }
+            ImGui::TextColored(col, "[%s] [%-5s] %s",
+                               e.tag.c_str(),
+                               pom1::levelName(e.level),
+                               e.message.c_str());
+        }
+        // Auto-scroll to bottom when the user is already there.
+        if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4.0f) {
+            ImGui::SetScrollHereY(1.0f);
+        }
+        ImGui::EndChild();
+        ImGui::TextDisabled("Capacity: %zu entries", pom1::uiRingBuffer().capacity());
+    }
+}
+
 // ── Watch ───────────────────────────────────────────────────────────────────
 
 void DebuggerPanels_ImGui::renderWatchWindow(bool* open, const Host& host)
 {
-    ImGui::SetNextWindowSize(ImVec2(em(22.0f), em(16.0f)), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Watch", open)) { ImGui::End(); return; }
     const uint8_t* memory = host.snapshot->memory.data();
     watch_.refresh(memory);
@@ -303,7 +489,6 @@ void DebuggerPanels_ImGui::renderWatchWindow(bool* open, const Host& host)
 
 void DebuggerPanels_ImGui::renderListingWindow(bool* open, const Host& host)
 {
-    ImGui::SetNextWindowSize(ImVec2(em(30.0f), em(26.0f)), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Disassembly", open)) { ImGui::End(); return; }
     const EmulationSnapshot& snap = *host.snapshot;
     const uint8_t* memory = snap.memory.data();
@@ -392,13 +577,33 @@ void DebuggerPanels_ImGui::renderListingWindow(bool* open, const Host& host)
     ImGui::End();
 }
 
+// The trace queue is drained here, on the UI thread, and written with no lock
+// held: the emulation thread only ever pushes into a vector under its own lock.
+void DebuggerPanels_ImGui::drainTrace(const Host& host)
+{
+    if (!traceFile_) return;
+    debug::Report report;
+    report.wantTrace = true;
+    host.emulation->debugReport(report);
+    traceDropped_ = report.traceDropped;
+    char line[64];
+    for (const debug::Regs& r : report.trace) {
+        int len = 1;
+        const std::string op = disassemble6502(host.snapshot->memory.data(), r.pc, len, host.symbols);
+        debug::traceLine(r, line, sizeof line);
+        std::fprintf(traceFile_.get(), "%s  %s\n", line, op.c_str());
+    }
+    traceLines_ += report.trace.size();
+}
+
 // ── Profiler and history ────────────────────────────────────────────────────
 
 void DebuggerPanels_ImGui::renderProfilerWindow(bool* open, const Host& host)
 {
-    ImGui::SetNextWindowSize(ImVec2(em(30.0f), em(28.0f)), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Profiler", open)) { ImGui::End(); return; }
     const debug::State st = host.emulation->debugState();
+
+    if (st.tracing) drainTrace(host);
 
     bool profiling = st.profiling;
     if (ImGui::Checkbox("Profile", &profiling)) send(host, Verb::Profile, 0, 0, profiling);
@@ -417,9 +622,16 @@ void DebuggerPanels_ImGui::renderProfilerWindow(bool* open, const Host& host)
     // The report is ~770 KB copied under the machine's lock: four times a
     // second is plenty for a table a human reads.
     const double now = ImGui::GetTime();
-    if ((st.profiling || st.history) && (reportAt_ < 0.0 || now - reportAt_ > 0.25)) {
+    if ((st.profiling || st.history || st.heat) && (reportAt_ < 0.0 || now - reportAt_ > 0.25)) {
         reportAt_ = now;
-        host.emulation->debugReport(&visits_, &cycles_, &history_);
+        debug::Report report;
+        report.wantProfile = st.profiling;
+        report.wantHistory = st.history;
+        report.wantHeat = st.heat;
+        host.emulation->debugReport(report);
+        if (st.profiling) { visits_.swap(report.visits); cycles_.swap(report.cycles); }
+        if (st.history) history_.swap(report.history);
+        if (st.heat) heat_.swap(report.heat);
         hottest_.clear();
         for (std::size_t pc = 0; pc < visits_.size(); ++pc)
             if (visits_[pc]) hottest_.push_back(static_cast<uint16_t>(pc));
@@ -432,6 +644,8 @@ void DebuggerPanels_ImGui::renderProfilerWindow(bool* open, const Host& host)
 
     const auto writeText = [&host](const char* path, const std::string& text) {
         std::string error;
+        std::error_code ec;
+        std::filesystem::create_directories("logs", ec);   // a first run has no logs/ yet
         const bool ok = writeFileAtomic(std::string(path), text.data(), text.size(), error);
         if (host.status) host.status(ok ? std::string("Wrote ") + path : error);
     };
@@ -489,42 +703,89 @@ void DebuggerPanels_ImGui::renderProfilerWindow(bool* open, const Host& host)
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Heat")) {
-            // Where the CPU spends its time, one cell per 256-byte page: $00xx
-            // top left, $FFxx bottom right. Execution only — read and write
-            // heat would need a hook on every bus access.
-            std::array<uint64_t, 256> page{};
-            uint64_t hottestPage = 1;
-            for (std::size_t pc = 0; pc < cycles_.size(); ++pc) page[pc >> 8] += cycles_[pc];
-            for (const uint64_t c : page) hottestPage = std::max(hottestPage, c);
-            const float cell = std::max(4.0f, std::min(ImGui::GetContentRegionAvail().x,
-                                                       ImGui::GetContentRegionAvail().y) / 16.0f);
-            const ImVec2 origin = ImGui::GetCursorScreenPos();
-            ImDrawList* draw = ImGui::GetWindowDrawList();
-            for (int p = 0; p < 256; ++p) {
-                const ImVec2 a(origin.x + static_cast<float>(p % 16) * cell,
-                               origin.y + static_cast<float>(p / 16) * cell);
-                // Log scale: a loop body and the code around it are both visible.
-                const float heat = page[static_cast<std::size_t>(p)] == 0 ? 0.0f
-                    : 0.15f + 0.85f * std::log1p(static_cast<float>(page[static_cast<std::size_t>(p)])) /
-                                      std::log1p(static_cast<float>(hottestPage));
-                draw->AddRectFilled(a, ImVec2(a.x + cell - 1.0f, a.y + cell - 1.0f),
-                                    ImGui::GetColorU32(ImVec4(heat, heat * 0.45f, 0.10f + 0.10f * (1.0f - heat), 1.0f)));
-            }
-            ImGui::InvisibleButton("##heat", ImVec2(cell * 16.0f, cell * 16.0f));
-            if (ImGui::IsItemHovered()) {
-                const ImVec2 m = ImGui::GetIO().MousePos;
-                const int p = std::clamp(static_cast<int>((m.y - origin.y) / cell), 0, 15) * 16 +
-                              std::clamp(static_cast<int>((m.x - origin.x) / cell), 0, 15);
-                ImGui::SetTooltip("$%02Xxx: %llu cycles", static_cast<unsigned>(p),
-                                  static_cast<unsigned long long>(page[static_cast<std::size_t>(p)]));
-                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && page[static_cast<std::size_t>(p)]) {
-                    // Open the listing on the page's hottest instruction.
-                    std::size_t best = static_cast<std::size_t>(p) << 8;
-                    for (std::size_t pc = best; pc < best + 256; ++pc)
-                        if (cycles_[pc] > cycles_[best]) best = pc;
-                    showInListing(static_cast<uint16_t>(best));
+            // The whole 64 KB, one dot per byte: 256 x 256, the page down the
+            // side ($00xx at the top) and the low byte across. Execute comes
+            // from the profile; reads and writes are counted on the CPU's bus
+            // accesses (the NMOS dummy cycles excluded).
+            bool heatOn = st.heat;
+            if (ImGui::Checkbox("Count reads and writes", &heatOn)) send(host, Verb::Heat, 0, 0, heatOn);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(em(7.0f));
+            if (ImGui::Combo("##layer", &heatLayer_, "execute\0read\0write\0")) heatPixelsAt_ = -3.0;
+            const auto count = [this](std::size_t address) -> uint64_t {
+                if (heatLayer_ == 0) return address < cycles_.size() ? cycles_[address] : 0;
+                const std::size_t at = (heatLayer_ == 1 ? 0u : 0x10000u) + address;
+                return at < heat_.size() ? heat_[at] : 0;
+            };
+            PomRenderer* renderer = pom1::renderer();
+            if (renderer && heatPixelsAt_ != reportAt_) {          // repaint when the report moved
+                heatPixelsAt_ = reportAt_;
+                uint64_t hottest = 1;
+                for (std::size_t a = 0; a < 0x10000; ++a) hottest = std::max(hottest, count(a));
+                const float scale = 1.0f / std::log1p(static_cast<float>(hottest));
+                heatPixels_.resize(0x10000);
+                for (std::size_t a = 0; a < 0x10000; ++a) {
+                    const uint64_t c = count(a);
+                    // Log scale: a loop body and the code around it are both visible.
+                    const float heat = c ? 0.25f + 0.75f * std::log1p(static_cast<float>(c)) * scale : 0.0f;
+                    heatPixels_[a] = c ? IM_COL32(static_cast<int>(255.0f * heat),
+                                                  static_cast<int>(120.0f * heat),
+                                                  static_cast<int>(40.0f * (1.0f - heat)), 255)
+                                       : IM_COL32(18, 18, 24, 255);
                 }
+                if (!heatTexture_) heatTexture_ = renderer->createTexture(256, 256, PomRenderer::Filter::Nearest);
+                renderer->updateTexture(heatTexture_, heatPixels_.data());
             }
+            if (renderer && heatTexture_) {
+                // Never under one screen pixel per byte: a smaller map drops dots
+                // (nearest sampling), and a lone hot byte is what one looks for.
+                const float side = std::max(256.0f, std::floor(std::min(ImGui::GetContentRegionAvail().x,
+                                                                        ImGui::GetContentRegionAvail().y)));
+                const ImVec2 origin = ImGui::GetCursorScreenPos();
+                ImGui::Image(renderer->asImTextureID(heatTexture_), ImVec2(side, side));
+                if (ImGui::IsItemHovered()) {
+                    const ImVec2 m = ImGui::GetIO().MousePos;
+                    const int lo = std::clamp(static_cast<int>((m.x - origin.x) * 256.0f / side), 0, 255);
+                    const int hi = std::clamp(static_cast<int>((m.y - origin.y) * 256.0f / side), 0, 255);
+                    const uint16_t address = static_cast<uint16_t>((hi << 8) | lo);
+                    const std::string* name = host.symbols ? host.symbols->find(address) : nullptr;
+                    ImGui::SetTooltip("$%04X %s: %llu %s", static_cast<unsigned>(address),
+                                      name ? name->c_str() : "",
+                                      static_cast<unsigned long long>(count(address)),
+                                      heatLayer_ == 0 ? "cycles" : heatLayer_ == 1 ? "reads" : "writes");
+                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) showInListing(address);
+                }
+            } else {
+                ImGui::TextDisabled("No renderer: the heat map needs a window.");
+            }
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Trace")) {
+            if (!st.tracing) {
+                if (ImGui::Button("Start trace")) {
+                    std::error_code ec;
+                    std::filesystem::create_directories("logs", ec);
+                    traceFile_.reset(fopenUtf8("logs/pom1-trace.txt", "wb"));
+                    traceLines_ = 0; traceDropped_ = 0;
+                    if (traceFile_) send(host, Verb::Trace, 0, 0, true);
+                    else if (host.status) host.status("Cannot create logs/pom1-trace.txt");
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Every instruction the CPU executes, with its registers,\n"
+                                      "to logs/pom1-trace.txt (about 12 MB per second at 1 MHz).");
+            } else if (ImGui::Button("Stop trace")) {
+                send(host, Verb::Trace, 0, 0, false);
+                drainTrace(host);
+                traceFile_.reset();
+                if (host.status) host.status("Wrote logs/pom1-trace.txt");
+            }
+            ImGui::Text("%llu instructions written", static_cast<unsigned long long>(traceLines_));
+            if (traceDropped_)
+                ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.3f, 1.0f),
+                                   "%llu dropped: the window was not drawn often enough to keep up",
+                                   static_cast<unsigned long long>(traceDropped_));
+            ImGui::TextWrapped("The mnemonics are read from memory when the line is written: "
+                               "self-modifying code shows its form at that instant, give or take a frame.");
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("History")) {

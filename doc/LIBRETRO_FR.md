@@ -111,7 +111,7 @@ Hybride (défaut)        Côte à côte          Haut / bas      Un seul écran
 | Besoin libretro | Ce que POM1 offre | Verdict |
 |---|---|---|
 | `retro_run` : une trame, puis rendre la main | `EmulationController` en `ExecutionMode::Deterministic` : le fil d'émulation reste garé, seul `runCyclesSync(cycles)` avance le CPU, et les touches en file partent en tête de tranche | **Prêt** (le fil garé existe quand même, voir « Fils ») |
-| Image du **terminal** | La grille 40×24, le défilement, le curseur, la séquence de démarrage et la rastérisation 280×192 vivent dans `Screen_ImGui`, **côté UI**. Le headless n'a que `HeadlessDisplayCapture` (texte brut, `src/main_imgui.cpp`) | **À adapter** : « Terminal hors de l'UI » |
+| Image du **terminal** | `pom1::Apple1Terminal` : grille 40×24, défilement, curseur, séquence de démarrage, rastérisation 280×192, sans ImGui. Le headless l'utilise (`--dump-text-frame`) | **Prêt** |
 | Image **GEN2** | `GraphicsCard::render(mémoire, latch, journal)` rastérise 280×192 sur CPU, à partir du journal de `Gen2VideoScanner`. `--dump-gen2-frame` le prouve au pixel | **Prêt**. Le `Gen2FieldPacer` du bureau ne sert pas : une trame libretro = un champ |
 | Image **TMS9918** | `TMS9918::renderToBufferWithBorder` (288×216) et le framebuffer progressif, sur CPU. `--dump-tms-frame` le prouve | **Prêt** |
 | Image **GT-6144** | `GT6144::renderToBuffer` (64×96) | **Prêt** (agrandissement dans la composition) |
@@ -136,26 +136,25 @@ Hybride (défaut)        Côte à côte          Haut / bas      Un seul écran
 
 ## Les chantiers « à adapter »
 
-### Terminal hors de l'UI
+### Terminal hors de l'UI — fait
 
-Le plus gros morceau, et **il profite aussi au bureau**. Aujourd'hui la grille de l'Apple-1
-vit dans `Screen_ImGui` (classe UI, GL), qui est aussi le `DisplayDevice` de la machine.
-Il faut en sortir, sans ImGui ni GL :
+`pom1::Apple1Terminal` (`src/Apple1Terminal.{h,cpp}`, sans ImGui ni GL) porte la grille
+40×24, le défilement circulaire, le curseur, `writeChar`, la séquence de mise sous
+tension, `serialize` / `deserialize` et la rastérisation CPU 280×192 en blanc.
+`Screen_ImGui` en hérite et ne garde que le dessin. Épinglé par `apple1_terminal_smoke`.
 
-- la grille 40×24, le défilement circulaire, le curseur, `writeChar` ;
-- la séquence de mise sous tension (écran de garbage, effacement) ;
-- `serialize` / `deserialize`, **dans le même format** : les états restent échangeables
-  entre le bureau et RetroArch ;
-- la rastérisation CPU 280×192 (`buildScreenFramebuffer`, cellules 7×8, glyphes de
-  `charmap.rom`), en blanc ; la teinte est appliquée par le frontend.
+- **Le format de snapshot n'a pas changé** : le test le compare octet pour octet à un
+  blob reconstruit champ par champ. Les états restent échangeables entre le bureau et
+  RetroArch.
+- **La séquence de démarrage et le clignotement comptent des trames à 60 Hz**, plus des
+  secondes murales. Un frontend à une trame par appel utilise `tickFrame()` ; le bureau
+  donne son temps écoulé à `advanceSeconds()`.
+- **La phase (allumage, clignotement) n'est pas dans le snapshot** : un frontend qui en a
+  besoin à travers une restauration (run-ahead) la porte lui-même par `phase()` /
+  `setPhase()`.
 
-**Piège de déterminisme** : les durées de la séquence de démarrage sont en **secondes
-murales** (`GARBAGE_DURATION = 1.5f`, `BLACK_SCREEN_DURATION`). Dans le modèle sorti de
-l'UI, elles doivent compter des trames ou des cycles. Sinon deux exécutions du même film
-ne montrent pas la même image.
-
-`Screen_ImGui` deviendrait l'afficheur de ce modèle, et le headless gagnerait un vrai
-écran (une capture `--dump-text-frame` deviendrait possible).
+Le headless l'utilise : son afficheur est un `Apple1Terminal` déjà allumé,
+`--dump-text-frame` en tire un PNG et `--movie-frames` les trames texte d'un longplay.
 
 ### Une vraie bibliothèque du cœur
 

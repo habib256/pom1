@@ -59,6 +59,10 @@ std::size_t defaultRewindBudgetBytes();
 struct TimelineStamp {
     uint64_t cycles = 0;
     uint64_t keys = 0;
+    /// How often the program had used the cards that talk to the host
+    /// (StepBack.h) when the frame was taken. Step Back replays a stretch only
+    /// if this has not moved since.
+    uint64_t hostTouches = 0;
 };
 
 class RewindBuffer {

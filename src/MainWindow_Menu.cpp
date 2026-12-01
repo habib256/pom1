@@ -5,6 +5,7 @@
 // renderers: the menu bar, the toolbar, and the bottom status bar.
 // Extracted from MainWindow_ImGui.cpp to keep the original .cpp manageable.
 
+#include "MasterAudioMenu_ImGui.h"
 #include "MainWindow_ImGui.h"
 #include "MainWindow_Internal.h"
 #include "ShortcutTable.h"
@@ -100,6 +101,25 @@ void MainWindow_ImGui::renderMenuBar()
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Save current POM1 state to snapshots/ as a versioned .snap file.\n"
                                   "Same format as the --snapshot-save CLI flag.");
+            if (ImGui::BeginMenu("Quick Slots")) {            // QuickSlots.h; also Ctrl+Alt+digit
+                using A = pom1::QuickSlot::Action;
+                for (int n = 1; n <= 9; ++n) {
+                    char label[24], chord[24];
+                    std::snprintf(label, sizeof label, "Save slot %d", n);
+                    std::snprintf(chord, sizeof chord, "Ctrl+Alt+Shift+%d", n);
+                    if (ImGui::MenuItem(label, chord)) runQuickSlot({A::Save, n});
+                }
+                ImGui::Separator();
+                for (int n = 1; n <= 9; ++n) {
+                    char label[24], chord[24];
+                    std::snprintf(label, sizeof label, "Load slot %d", n);
+                    std::snprintf(chord, sizeof chord, "Ctrl+Alt+%d", n);
+                    if (ImGui::MenuItem(label, chord)) runQuickSlot({A::Load, n});
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Undo last quick load", "Ctrl+Alt+0")) runQuickSlot({A::UndoLoad, 0});
+                ImGui::EndMenu();
+            }
             if (ImGui::MenuItem(uiSnapshot.movieState == 1 ? "Stop Recording Input Movie"
                                 : uiSnapshot.movieState == 2 ? "Take Over Replay (Record From Here)"
                                                               : "Record Input Movie",
@@ -192,20 +212,8 @@ void MainWindow_ImGui::renderMenuBar()
             if (ImGui::MenuItem("Display Options")) {
                 configScreen();
             }
-            // Master stage (AudioMix.h): everything the machine plays — the
-            // A1-SID, the cassette, the editors' previews — through one gain.
-            if (injectedAudio_) {
-                bool muted = injectedAudio_->masterMuted();
-                if (ImGui::MenuItem("Mute Sound", nullptr, &muted)) {
-                    injectedAudio_->setMasterMuted(muted);
-                    saveUiSettings();
-                }
-                float volume = injectedAudio_->masterVolume() * 100.0f;
-                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
-                if (ImGui::SliderFloat("Volume", &volume, 0.0f, 200.0f, "%.0f %%"))
-                    injectedAudio_->setMasterVolume(volume / 100.0f);
-                if (ImGui::IsItemDeactivatedAfterEdit()) saveUiSettings();
-            }
+            // Master stage: everything the machine plays, through one gain.
+            if (injectedAudio_ && pom1::drawMasterAudioMenu(*injectedAudio_)) saveUiSettings();
             if (ImGui::MenuItem("CRT Effects (sliders)...", nullptr,
                                 &showCrtSettings)) {}
             if (ImGui::IsItemHovered())
@@ -919,7 +927,7 @@ void MainWindow_ImGui::renderMenuBar()
                 if (!entry) return;
                 std::snprintf(ramLabel, sizeof(ramLabel), "%d KB RAM", entry->ramKB);
                 if (ImGui::MenuItem(entry->name, ramLabel))
-                    requestPreset(i);
+                    applyMachineConfig(i);
             };
             // Re-open the full-screen boot profile chooser mid-session — a
             // one-click way back to "pick a machine / language / editor" without
@@ -1716,8 +1724,9 @@ void MainWindow_ImGui::renderStatusBar()
         } else if (lastMovieState_ == 2 && uiSnapshot.movieVerdict != 0) {
             setStatusMessage(uiSnapshot.movieVerdict == 1
                 ? "Input movie replay verified: same machine state as the recording"
-                : "Input movie replay DIVERGED: see logs/pom1.log", 6.0f);
+                : uiSnapshot.movieNote, 8.0f);
         }
+        if (uiSnapshot.movieCutPending) saveMovieTake();   // closed by the machine itself: keep it
         lastMovieState_ = uiSnapshot.movieState;
         std::ostringstream ramOss;
         ramOss << "| RAM: " << presetRamKB << " KB";
@@ -1906,7 +1915,7 @@ void MainWindow_ImGui::runPaletteEntry(const pom1::palette::Entry& e)
             runShortcutCommand(pom1::shortcuts::kBindings[e.index].command);
         break;
     case Kind::Preset:
-        requestPreset(e.index);
+        applyMachineConfig(e.index);
         break;
     }
     showCommandPalette = false;

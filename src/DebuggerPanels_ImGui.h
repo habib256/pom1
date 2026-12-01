@@ -15,6 +15,8 @@
 #include "WatchList.h"
 
 #include <cstdint>
+#include <cstdio>
+#include <memory>
 #include <functional>
 #include <string>
 #include <vector>
@@ -25,9 +27,15 @@ struct EmulationSnapshot;
 namespace pom1 {
 
 class SymbolTable;
+struct Texture;
 
 class DebuggerPanels_ImGui {
 public:
+    DebuggerPanels_ImGui();
+    ~DebuggerPanels_ImGui();
+    DebuggerPanels_ImGui(const DebuggerPanels_ImGui&) = delete;
+    DebuggerPanels_ImGui& operator=(const DebuggerPanels_ImGui&) = delete;
+
     struct Host {
         EmulationController*     emulation = nullptr;
         const EmulationSnapshot* snapshot = nullptr;
@@ -43,6 +51,8 @@ public:
     void renderStopBanner(const Host& host);
     void renderStepButtons(const Host& host);
     void renderBreakpoints(const Host& host);
+    void renderRegisters(const Host& host);
+    void renderInstructionStackLog(const Host& host);
 
     void renderWatchWindow(bool* open, const Host& host);
     void renderListingWindow(bool* open, const Host& host);
@@ -81,6 +91,15 @@ private:
     std::vector<uint32_t>  visits_;
     std::vector<uint64_t>  cycles_;
     std::vector<debug::Regs> history_;
+    std::vector<uint32_t>  heat_;                 // reads, then writes
+    std::vector<uint32_t>  heatPixels_;           // 256 x 256, one dot per byte
+    Texture*               heatTexture_ = nullptr;
+    double                 heatPixelsAt_ = -2.0;  // the report the pixels were painted from
+    int                    heatLayer_ = 0;        // 0 execute, 1 read, 2 write
+    struct FileCloser { void operator()(std::FILE* f) const { if (f) std::fclose(f); } };
+    std::unique_ptr<std::FILE, FileCloser> traceFile_;
+    uint64_t               traceLines_ = 0, traceDropped_ = 0;
+    void drainTrace(const Host& host);
     std::vector<uint16_t>  hottest_;
 };
 

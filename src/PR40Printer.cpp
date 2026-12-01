@@ -33,6 +33,7 @@ void PR40Printer::reset()
 
 void PR40Printer::onDisplayWrite(uint8_t rawValue)
 {
+    ++hostTouches_;   // the program used this card (Step Back barrier, StepBack.h)
     std::lock_guard<decltype(cardMutex)> lock(cardMutex);
     if (mode == SwitchMode::Off) return;
 

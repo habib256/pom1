@@ -138,6 +138,7 @@ pom1::CardConfigurationResult EmulationController::applyCardConfiguration(
     const pom1::StagedJukeBoxRom jukeRom = pom1::stageJukeBoxRom(memory->resources(),
         memory->getJukeBox(), request.cards.contains(pom1::CardId::JukeBox));
     std::lock_guard<PriorityMutex> lock(stateMutex);
+    if (request.cards.bits() != memory->enabledCards().bits()) movieMachineChanged("a card change");
 
     // Reject an invalid target before applying any of the optional machine
     // settings carried by the same DTO. MachineCoordinator validates again at
@@ -271,6 +272,7 @@ void EmulationController::setCardEnabled(pom1::CardId card, bool enabled)
     const pom1::StagedJukeBoxRom jukeRom = pom1::stageJukeBoxRom(memory->resources(),
         memory->getJukeBox(), enabled && card == pom1::CardId::JukeBox);
     std::lock_guard<PriorityMutex> lock(stateMutex);
+    movieMachineChanged("a card change");
     pom1::installStagedJukeBoxRom(memory->getJukeBox(), memory->isJukeBoxEnabled(), jukeRom);
     pom1::MachineCoordinator::setCardEnabled(*memory, card, enabled);
     publisher.publish(*memory, *cpu, runRequested.load());

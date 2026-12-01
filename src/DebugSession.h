@@ -32,6 +32,7 @@
 #ifndef POM1_DEBUG_SESSION_H
 #define POM1_DEBUG_SESSION_H
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -66,7 +67,7 @@ struct WatchValue {
     uint8_t  value = 0;
 };
 
-enum class Stop : uint8_t { None, Breakpoint, StepOver, StepOut, RunTo };
+enum class Stop : uint8_t { None, Breakpoint, StepOver, StepOut, RunTo, StepBack };
 
 enum class Verb : uint8_t {
     SetBreakpoint,      // bp (same address + owner replaces)
@@ -81,19 +82,32 @@ enum class Verb : uint8_t {
     SetPc,              // bp.address — the CPU must be stopped
     Profile,            // on
     History,            // on
-    ResetProfile,
+    ResetProfile,       // the profile and the access heat
+    Heat,               // on — count reads and writes per address
+    Trace,              // on — queue every instruction for a file
+    StepBack,           // one instruction backwards, through the rewind timeline (StepBack.h)
 };
 
 struct Command {
     Verb       verb = Verb::Continue;
     Breakpoint bp{};
     bool       on = false;
+    /// Verb::Trace only: let the queue grow instead of dropping past
+    /// kTraceCapacity. For a cycle-bounded headless run, whose driver drains
+    /// between runs it cannot interrupt; 8 bytes per instruction.
+    bool       unbounded = false;
 };
 
 /// The two commands every caller writes: arm one breakpoint, drop an owner's.
 inline Command breakAt(uint16_t address, Owner owner = Owner::User)
 {
     Command c; c.verb = Verb::SetBreakpoint; c.bp.address = address; c.bp.owner = owner;
+    return c;
+}
+/// Continue / Step Over / Step Out / Step Back / Run-to (address) / Set PC (address).
+inline Command go(Verb verb, uint16_t address = 0)
+{
+    Command c; c.verb = verb; c.bp.address = address;
     return c;
 }
 inline Command clearOwned(Owner owner)
@@ -111,6 +125,22 @@ constexpr bool resumes(Verb v)
 inline constexpr int kMaxBreakpoints = 32;
 inline constexpr int kMaxWatchValues = 16;
 inline constexpr std::size_t kHistorySize = 256;
+/// Instructions the trace queue holds between two drains. At 1 MHz the CPU
+/// retires ~300 000 a second and the UI drains sixty times a second; this is
+/// thirteen frames of slack. Past it instructions are DROPPED and counted —
+/// never the machine held: a trace must not change what it observes.
+inline constexpr std::size_t kTraceCapacity = 1u << 16;
+
+/// What debugReport() copies out. Set the `want` flags; the rest is filled.
+struct Report {
+    bool wantProfile = false, wantHistory = false, wantHeat = false, wantTrace = false;
+    std::vector<uint32_t> visits;        // per address
+    std::vector<uint64_t> cycles;        // per address
+    std::vector<Regs>     history;       // oldest first
+    std::vector<uint32_t> heat;          // 65536 read counts, then 65536 write counts
+    std::vector<Regs>     trace;         // everything queued since the last drain
+    uint64_t              traceDropped = 0;   // total, since tracing was armed
+};
 
 /// What the UI reads back, by value.
 struct State {
@@ -123,6 +153,10 @@ struct State {
     bool       stepping = false;       // a Step Over / Out / Run-to is in flight
     bool       profiling = false;
     bool       history = false;
+    bool       heat = false;
+    bool       tracing = false;
+    /// Why the last command did nothing (a refused Step Back), or nullptr.
+    const char* note = nullptr;
 
     /// The first enabled breakpoint of `owner`, or nullptr.
     const Breakpoint* first(Owner owner) const
@@ -247,8 +281,25 @@ public:
     /// Does the CPU need to offer instructions at all?
     bool armed() const
     {
-        return enabledCount_ > 0 || step_.active() || runToArmed_ || profiling_ || history_;
+        return enabledCount_ > 0 || step_.active() || runToArmed_ || profiling_ || history_ ||
+               tracing_ || replaying_;
     }
+
+    // ── Step Back's replay ───────────────────────────────────────────────
+    // The machine is re-executed from a rewind frame twice: once to COUNT the
+    // instruction boundaries up to "now", once to stop one boundary short.
+    // Counting instructions, not cycles, is what makes the stop exact whatever
+    // a DRAM-refresh stall or an interrupt entry added to the cycle count.
+    // While replaying nothing else is consulted: a breakpoint must not stop
+    // the replay, and the profile and the trace must not see it twice.
+    void beginReplay(bool stopArmed, uint64_t stopAt)
+    {
+        replaying_ = true; replayCount_ = 0; replayStopArmed_ = stopArmed; replayStopAt_ = stopAt;
+    }
+    uint64_t endReplay() { replaying_ = false; return replayCount_; }
+    void setNote(const char* note) { note_ = note; }
+    /// The counters the CPU increments while heat is on (2 x 65536), else null.
+    uint32_t* heatCounters() { return heatOn_ ? heat_.data() : nullptr; }
     /// A stop the machine made on its own (not the Stop button).
     void noteStop(Stop why, uint16_t pc) { halt(why, pc); cancelTransient(); }
 
@@ -313,6 +364,7 @@ public:
     void resetProfile()
     {
         if (!visits_.empty()) { visits_.assign(0x10000, 0); cycles_.assign(0x10000, 0); }
+        if (!heat_.empty()) std::fill(heat_.begin(), heat_.end(), 0u);   // in place: the CPU holds the pointer
         prevValid_ = false;
     }
     void setHistory(bool on)
@@ -322,13 +374,14 @@ public:
     }
 
     /// What the controller must do to the CPU after a command was applied.
-    enum class Action : uint8_t { None, Run, SingleStep, SetPc };
+    enum class Action : uint8_t { None, Run, SingleStep, SetPc, StepBack };
 
     /// Apply one command. `opcode` is the byte under the PC (it decides
     /// whether Step Over is a single step or a tracked call).
     template <class Peek>
     Action apply(const Command& c, const Regs& r, uint8_t opcode, Peek&& peek)
     {
+        note_ = nullptr;
         switch (c.verb) {
         case Verb::SetBreakpoint:   setBreakpoint(c.bp); break;
         case Verb::ClearBreakpoint: clearBreakpoint(c.bp.address, c.bp.owner); break;
@@ -338,7 +391,17 @@ public:
         case Verb::Profile:         setProfiling(c.on); break;
         case Verb::History:         setHistory(c.on); break;
         case Verb::ResetProfile:    resetProfile(); break;
+        case Verb::Heat:
+            if (c.on && heat_.empty()) heat_.assign(0x20000, 0);
+            heatOn_ = c.on;
+            break;
+        case Verb::Trace:
+            if (c.on && !tracing_) { trace_.clear(); trace_.reserve(kTraceCapacity); traceDropped_ = 0; }
+            tracing_ = c.on;
+            traceLimit_ = c.unbounded ? static_cast<std::size_t>(-1) : kTraceCapacity;
+            break;
         case Verb::SetPc:           return Action::SetPc;
+        case Verb::StepBack:        return Action::StepBack;
         case Verb::Continue:        resume(r); return Action::Run;
         case Verb::RunTo:           armRunTo(r, c.bp.address); return Action::Run;
         case Verb::StepOut:         armStepOut(r, peek); return Action::Run;
@@ -358,6 +421,25 @@ public:
     /// just vectored to.
     template <class Peek>
     bool offer(const Regs& r, int lastCycles, bool interruptEntered, Peek&& peek)
+    {
+        if (replaying_) {
+            if (replayStopArmed_ && replayCount_ == replayStopAt_) return halt(Stop::StepBack, r.pc);
+            ++replayCount_;
+            return false;
+        }
+        const bool stop = decide(r, lastCycles, interruptEntered, peek);
+        // The trace lists what EXECUTED: the instruction a stop lands on has
+        // not run, and is traced when the machine resumes through it.
+        if (tracing_ && !stop) {
+            if (trace_.size() < traceLimit_) trace_.push_back(r);
+            else ++traceDropped_;
+        }
+        return stop;
+    }
+
+private:
+    template <class Peek>
+    bool decide(const Regs& r, int lastCycles, bool interruptEntered, Peek&& peek)
     {
         if (profiling_) {
             if (prevValid_ && lastCycles > 0) cycles_[prevPc_] += static_cast<uint64_t>(lastCycles);
@@ -401,6 +483,7 @@ public:
         return false;
     }
 
+public:
     /// A memory watchpoint tripped on `address`, which now holds `value`: is
     /// that a stop? No value condition on the address = yes.
     bool watchStops(uint16_t address, uint8_t value) const
@@ -420,7 +503,22 @@ public:
         s.stop = stop_; s.stopAddress = stopAddress_;
         s.stepping = step_.active() || runToArmed_;
         s.profiling = profiling_; s.history = history_;
+        s.heat = heatOn_; s.tracing = tracing_;
+        s.note = note_;
         return s;
+    }
+    /// Copy out what `report` asks for. The trace is DRAINED: taken once.
+    void fill(Report& report)
+    {
+        if (report.wantProfile) { report.visits = visits_; report.cycles = cycles_; }
+        if (report.wantHistory) report.history = history();
+        if (report.wantHeat)    report.heat = heat_;
+        if (report.wantTrace) {
+            report.trace.clear();
+            report.trace.swap(trace_);
+            trace_.reserve(kTraceCapacity);
+            report.traceDropped = traceDropped_;
+        }
     }
     const std::vector<uint32_t>& visits() const { return visits_; }
     const std::vector<uint64_t>& cycles() const { return cycles_; }
@@ -497,6 +595,14 @@ private:
     uint16_t prevPc_ = 0;
     std::vector<uint32_t> visits_;
     std::vector<uint64_t> cycles_;
+    bool replaying_ = false, replayStopArmed_ = false;
+    uint64_t replayCount_ = 0, replayStopAt_ = 0;
+    const char* note_ = nullptr;
+    std::vector<uint32_t> heat_;
+    bool heatOn_ = false, tracing_ = false;
+    std::vector<Regs> trace_;
+    uint64_t traceDropped_ = 0;
+    std::size_t traceLimit_ = kTraceCapacity;
     std::vector<Regs> historyRing_;
     std::size_t historyHead_ = 0, historyCount_ = 0;
 };
@@ -525,6 +631,16 @@ std::string callgrindText(const std::vector<uint32_t>& visits,
         out += line;
     }
     return out;
+}
+
+/// One trace line: "0300  A=00 X=00 Y=00 SP=FD P=24". The caller appends the
+/// mnemonic if it has a disassembler. Returns the length written.
+inline int traceLine(const Regs& r, char* out, std::size_t size)
+{
+    return std::snprintf(out, size, "%04X  A=%02X X=%02X Y=%02X SP=%02X P=%02X",
+                         static_cast<unsigned>(r.pc), static_cast<unsigned>(r.a),
+                         static_cast<unsigned>(r.x), static_cast<unsigned>(r.y),
+                         static_cast<unsigned>(r.sp), static_cast<unsigned>(r.p));
 }
 
 /// Default grouping: the page.

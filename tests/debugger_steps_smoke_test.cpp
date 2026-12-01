@@ -17,11 +17,18 @@
 
 #include "DebugSession.h"
 #include "EmulationController.h"
+#include "AtomicFile.h"
+#include "FileBytes.h"
+#include "SnapshotIO.h"
+#include "SnapshotRunState.h"
+#include "Utf8Path.h"
 
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <memory>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -180,14 +187,49 @@ int main()
         on.verb = Verb::History;
         emu->debugCommand(on);
         go(*emu, Verb::RunTo, 0x0309);
-        std::vector<uint32_t> visits; std::vector<uint64_t> cycles; std::vector<Regs> history;
-        emu->debugReport(&visits, &cycles, &history);
+        Report report;
+        report.wantProfile = report.wantHistory = true;
+        emu->debugReport(report);
+        const auto& visits = report.visits; const auto& cycles = report.cycles;
+        const auto& history = report.history;
         assert(visits[0x0318] == 2 && visits[0x0300] == 1 && visits[0x0306] == 0);
         assert(cycles[0x0318] == 4 && "INY, twice");
         assert(cycles[0x0300] == 6 && "JSR");
         assert(!history.empty() && history.front().pc == 0x0300 && history.back().pc == 0x0309);
         std::printf("[5] profile: sub2 visited %u times, %zu instructions of history\n",
                     visits[0x0318], history.size());
+    }
+
+    // ---- 5b: access heat and the continuous trace --------------------------------
+    {
+        auto emu = machine(Mode::Deterministic);
+        Command on; on.on = true;
+        on.verb = Verb::Heat;  emu->debugCommand(on);
+        on.verb = Verb::Trace; emu->debugCommand(on);
+        go(*emu, Verb::RunTo, 0x0309);
+        Report report;
+        report.wantHeat = report.wantTrace = true;
+        emu->debugReport(report);
+        const uint32_t* reads = report.heat.data();
+        const uint32_t* writes = report.heat.data() + 0x10000;
+        std::printf("[5b] heat: $0010 read %u, written %u; trace of %zu instructions, %llu dropped\n",
+                    reads[0x0010], writes[0x0010], report.trace.size(),
+                    static_cast<unsigned long long>(report.traceDropped));
+        assert(writes[0x0010] == 2 && reads[0x0010] == 2 && "STA, LDA, STA, LDA on $10");
+        assert(writes[0x0011] == 1 && reads[0x0011] == 1);
+        assert(reads[0x0318] == 2 && "an opcode fetch is a read");
+        assert(writes[0x0300] == 0 && reads[0x0306] == 0 && "the inline data is never touched");
+        // The trace is every instruction, in order, taken once.
+        assert(report.trace.size() == 24 && report.traceDropped == 0);
+        assert(report.trace.front().pc == 0x0300 && report.trace.back().pc == 0x0308);
+        assert(report.trace[1].pc == 0x0310 && report.trace[2].pc == 0x0318);
+        Report again;
+        again.wantTrace = true;
+        emu->debugReport(again);
+        assert(again.trace.empty() && "drained");
+        char line[64];
+        traceLine(report.trace[2], line, sizeof line);
+        assert(std::string(line).rfind("0318  A=", 0) == 0);
     }
 
     // ---- 6: on the emulation thread ---------------------------------------------
@@ -203,6 +245,199 @@ int main()
         assert(s->programCounter == 0x0303 && !s->cpuRunning && "parked where the step ended");
         std::printf("[6] live: Step Over ran on the emulation thread and parked at $%04X\n",
                     s->programCounter);
+    }
+
+    // ---- 7: Step Back -------------------------------------------------------------
+    // A live machine with the rewind timeline on runs a counter; stopped, it is
+    // stepped forward once and back once, and must be EXACTLY where it was:
+    // registers, the 64 KB, and the cycle count.
+    {
+        auto emu = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Live);
+        emu->stopCpu();
+        // $0400  INC $10 ; BNE $0400 ; INC $11 ; JSR $0410 ; JMP $0400     $0410  INX ; RTS
+        emu->writeMemoryBatch({{uint16_t{0x0400}, uint8_t{0xE6}}, {uint16_t{0x0401}, uint8_t{0x10}},
+                               {uint16_t{0x0402}, uint8_t{0xD0}}, {uint16_t{0x0403}, uint8_t{0xFC}},
+                               {uint16_t{0x0404}, uint8_t{0xE6}}, {uint16_t{0x0405}, uint8_t{0x11}},
+                               {uint16_t{0x0406}, uint8_t{0x20}}, {uint16_t{0x0407}, uint8_t{0x10}},
+                               {uint16_t{0x0408}, uint8_t{0x04}}, {uint16_t{0x0409}, uint8_t{0x4C}},
+                               {uint16_t{0x040A}, uint8_t{0x00}}, {uint16_t{0x040B}, uint8_t{0x04}},
+                               {uint16_t{0x0410}, uint8_t{0xE8}}, {uint16_t{0x0411}, uint8_t{0x60}}});
+
+        // Refused without a timeline, and the refusal says why and changes nothing.
+        emu->jumpToPaused(0x0400);
+        emu->stepCpu(3);
+        const auto untouched = snap(*emu);
+        go(*emu, Verb::StepBack);
+        assert(emu->debugState().note != nullptr);
+        assert(snap(*emu)->programCounter == untouched->programCounter);
+        assert(snap(*emu)->emulatedCycles == untouched->emulatedCycles);
+
+        emu->setRewindEnabled(true);
+        emu->jumpTo(0x0400);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (emu->getRewindStatus().frameCount < 3 && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        emu->stopCpu();
+        assert(emu->getRewindStatus().frameCount >= 3);
+
+        const auto here = snap(*emu);
+        emu->stepCpu(1);
+        const auto ahead = snap(*emu);
+        assert(ahead->emulatedCycles > here->emulatedCycles);
+        go(*emu, Verb::StepBack);
+        const auto back = snap(*emu);
+        if (emu->debugState().note) std::printf("    note: %s\n", emu->debugState().note);
+        std::printf("[7] step back: $%04X -> $%04X -> back to $%04X, cycles %llu -> %llu -> %llu\n",
+                    here->programCounter, ahead->programCounter, back->programCounter,
+                    static_cast<unsigned long long>(here->emulatedCycles),
+                    static_cast<unsigned long long>(ahead->emulatedCycles),
+                    static_cast<unsigned long long>(back->emulatedCycles));
+        assert(emu->debugState().note == nullptr && emu->debugState().stop == Stop::StepBack);
+        assert(back->programCounter == here->programCounter && back->emulatedCycles == here->emulatedCycles);
+        assert(back->accumulator == here->accumulator && back->xRegister == here->xRegister &&
+               back->stackPointer == here->stackPointer && back->statusRegister == here->statusRegister);
+        assert(back->memory == here->memory && "the whole 64 KB");
+        assert(!back->cpuRunning);
+
+        // Twice more, then forward again: the same two instructions, the same place.
+        go(*emu, Verb::StepBack);
+        go(*emu, Verb::StepBack);
+        assert(emu->debugState().note == nullptr);
+        assert(snap(*emu)->emulatedCycles < here->emulatedCycles);
+        emu->stepCpu(2);
+        const auto again = snap(*emu);
+        assert(again->programCounter == here->programCounter &&
+               again->emulatedCycles == here->emulatedCycles && again->memory == here->memory);
+
+        // A key typed since the frame is replayed at the cycle it arrived at:
+        // stepping back across it lands on the same machine, key included.
+        emu->queueKey('A');
+        emu->deliverQueuedKeys();
+        const auto typed = snap(*emu);
+        assert(typed->keyReady && "the key is in the machine");
+        emu->stepCpu(2);
+        go(*emu, Verb::StepBack);
+        go(*emu, Verb::StepBack);
+        if (emu->debugState().note) std::printf("    note: %s\n", emu->debugState().note);
+        const auto retyped = snap(*emu);
+        assert(emu->debugState().note == nullptr);
+        assert(retyped->emulatedCycles == typed->emulatedCycles && retyped->keyReady &&
+               retyped->lastKey == typed->lastKey && retyped->memory == typed->memory);
+        std::printf("    a key typed since the frame was replayed at its cycle\n");
+
+        // A user breakpoint between the frame and now does not stop the replay.
+        emu->debugCommand(breakAt(0x0400));
+        emu->stepCpu(1);
+        go(*emu, Verb::StepBack);
+        assert(emu->debugState().note == nullptr && snap(*emu)->emulatedCycles == here->emulatedCycles);
+    }
+
+    // ---- 8: the host-card barrier ---------------------------------------------------
+    // A card that talks to the host no longer forbids Step Back by being
+    // plugged: only a stretch in which the program USED it is not replayed.
+    {
+        auto emu = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Live);
+        emu->stopCpu();
+        emu->setCardEnabled(pom1::CardId::MicroSD, true);
+        // $0400  INC $10 ; JMP $0400          (never touches the card)
+        // $0420  LDA $A000 ; JMP $0420        (reads the microSD's VIA, forever)
+        emu->writeMemoryBatch({{uint16_t{0x0400}, uint8_t{0xE6}}, {uint16_t{0x0401}, uint8_t{0x10}},
+                               {uint16_t{0x0402}, uint8_t{0x4C}}, {uint16_t{0x0403}, uint8_t{0x00}},
+                               {uint16_t{0x0404}, uint8_t{0x04}},
+                               {uint16_t{0x0420}, uint8_t{0xAD}}, {uint16_t{0x0421}, uint8_t{0x00}},
+                               {uint16_t{0x0422}, uint8_t{0xA0}}, {uint16_t{0x0423}, uint8_t{0x4C}},
+                               {uint16_t{0x0424}, uint8_t{0x20}}, {uint16_t{0x0425}, uint8_t{0x04}}});
+        emu->setRewindEnabled(true);
+        const auto runUntilFrames = [&emu](uint16_t at, std::size_t more) {
+            const std::size_t base = emu->getRewindStatus().frameCount;
+            emu->jumpTo(at);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (emu->getRewindStatus().frameCount < base + more &&
+                   std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            emu->stopCpu();
+            assert(emu->getRewindStatus().frameCount >= base + more);
+        };
+
+        runUntilFrames(0x0400, 3);
+        const auto here = snap(*emu);
+        emu->stepCpu(1);
+        go(*emu, Verb::StepBack);
+        if (emu->debugState().note) std::printf("    note: %s\n", emu->debugState().note);
+        assert(emu->debugState().note == nullptr && "plugged but unused: no obstacle");
+        assert(snap(*emu)->emulatedCycles == here->emulatedCycles);
+
+        runUntilFrames(0x0420, 3);
+        const auto used = snap(*emu);
+        emu->stepCpu(1);
+        const auto ahead = snap(*emu);
+        go(*emu, Verb::StepBack);
+        assert(emu->debugState().note != nullptr && "the stretch used the card: not replayed");
+        assert(snap(*emu)->emulatedCycles == ahead->emulatedCycles && "and nothing moved");
+        (void)used;
+        std::printf("[8] host-card barrier: idle microSD steps back, a used one refuses\n");
+    }
+
+    // ---- 9: a snapshot taken stopped comes back stopped ------------------------------
+    // Stopped on a breakpoint, saved, reloaded: the machine came back RUNNING —
+    // the file held the machine and not whether it was going (SnapshotRunState.h).
+    {
+        namespace fs = std::filesystem;
+        const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+        const fs::path dir = fs::temp_directory_path() / pom1::fsPath("pom1_runstate_" + std::to_string(nonce));
+        fs::create_directories(dir);
+        const auto file = [&dir](const char* name) { return pom1::utf8(dir / pom1::fsPath(name)); };
+        const auto running = [](EmulationController& emu) { return snap(emu)->cpuRunning; };
+        const auto program = [](EmulationController& emu, uint8_t seed) {
+            emu.writeMemoryBatch({{uint16_t{0x0280}, uint8_t{0xE6}}, {uint16_t{0x0281}, uint8_t{0x10}},
+                                  {uint16_t{0x0282}, uint8_t{0x4C}}, {uint16_t{0x0283}, uint8_t{0x80}},
+                                  {uint16_t{0x0284}, uint8_t{0x02}}, {uint16_t{0x0012}, seed}});
+            emu.jumpTo(0x0280);
+        };
+        const auto readAll = [](const std::string& path) {
+            std::vector<uint8_t> bytes;
+            std::string error;
+            const bool ok = pom1::readFileBounded(path, pom1::kMaxSnapshotBytes, "snapshot", bytes, error);
+            assert(ok);
+            return bytes;
+        };
+        std::string err;
+        std::vector<uint8_t> blob = {1, 2, 3};
+        assert(!pom1::readRunState(blob));
+        pom1::appendRunState(blob, false);
+        assert(blob.size() == 3 + pom1::kRunStateBytes && pom1::readRunState(blob) == false);
+        blob.resize(3);
+        pom1::appendRunState(blob, true);
+        assert(pom1::readRunState(blob) == true);
+        blob.back() = 0; blob[blob.size() - 2] = 9;          // a length that is not 1
+        assert(!pom1::readRunState(blob));
+
+        auto stopped = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Live);
+        program(*stopped, 1);
+        stopped->stopCpu();
+        assert(stopped->saveSnapshot(file("stopped.snap"), err));
+        auto going = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Live);
+        program(*going, 2);
+        assert(running(*going));
+        assert(going->saveSnapshot(file("going.snap"), err));
+
+        assert(going->loadSnapshot(file("stopped.snap"), err));
+        assert(!running(*going) && "taken stopped, comes back stopped");
+        assert(stopped->loadSnapshot(file("going.snap"), err));
+        assert(running(*stopped) && "taken running, comes back running");
+
+        // A file without the section — every snapshot written before it — loads
+        // and leaves the run state alone.
+        std::vector<uint8_t> old = readAll(file("going.snap"));
+        old.resize(old.size() - pom1::kRunStateBytes);
+        assert(pom1::writeFileAtomic(file("old.snap"), old.data(), old.size(), err));
+        stopped->stopCpu();
+        assert(stopped->loadSnapshot(file("old.snap"), err) && !running(*stopped));
+        assert(going->loadSnapshot(file("going.snap"), err) && running(*going));
+        assert(going->loadSnapshot(file("old.snap"), err) && running(*going));
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        std::printf("[9] run state: stopped stays stopped, running stays running, old files unchanged\n");
     }
 
     std::printf("debugger_steps_smoke: OK\n");

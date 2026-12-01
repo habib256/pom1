@@ -301,6 +301,7 @@ constexpr CliFlagHelp kCliFlagHelp[] = {
     {'A', "--telemetry-log <path>",             "Dev-only: tee the telemetry frame stream to a file."},
     {'A', "--dump-gen2-frame <path>",           "Headless: write the GEN2 HGR framebuffer to a PNG, then exit."},
     {'A', "--dump-tms-frame <path>",            "Headless: same for the TMS9918 framebuffer."},
+    {'A', "--dump-text-frame <path>",           "Headless: same for the Apple-1 text screen (280x192)."},
     {'A', "--dump-after-cycles <N>",            "Deterministic settle before a --dump-*-frame capture."},
     {'A', "--dump-settle-ms <N>",               "Wall-clock settle before a --dump-*-frame capture (default 1000)."},
     {'A', "--exit-after-cycles <N>",            "Headless: run exactly N emulated cycles after the deferred verbs, then exit 0."},
@@ -309,6 +310,9 @@ constexpr CliFlagHelp kCliFlagHelp[] = {
     {'A', "--tape <path>",                      "Preload a cassette and auto-Play (.aci .wav .aiff .ogg .mp3 .flac)."},
     {'A', "--save-tape <path>",                 "Dump the deck on clean shutdown."},
     {'A', "--record-wav <path>",                "Record what the machine plays to a WAV, written on exit."},
+    {'A', "--ui-event <frame:kind:...>",        "Test channel: inject a click, wheel, text or Enter into the GUI at a frame."},
+    {'A', "--show <window>",                    "Open a window at start, by name (Debugger, Watch, Disassembly, Profiler...). Repeatable."},
+    {'A', "--trace <path>",                     "Headless: write every instruction executed, with its registers."},
     {'A', "--symbols <path>",                   "Load a label file for the disassembler and the debugger (GUI)."},
     {'A', "--save-tape-format <aci|wav|aiff>",  "Format for --save-tape."},
     {'A', "--save-tape-profile <auto|computer|phone>", "WAV/AIFF rendering (auto: aiff=phone)."},
@@ -456,6 +460,55 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& cleanExitOut)
             plan.recordWavPath = argv[++i];
             continue;
         }
+        if (arg == "--ui-event") {
+            if (!needArg(i, "--ui-event")) return std::nullopt;
+            // F:click:x:y | F:rclick:x:y | F:wheel:x:y:lines | F:text:STRING | F:enter | F:key:K:MODS
+            const std::string spec = argv[++i];
+            std::vector<std::string> f;
+            for (std::size_t at = 0; f.size() < 4;) {
+                const std::size_t colon = spec.find(':', at);
+                f.push_back(spec.substr(at, colon == std::string::npos ? colon : colon - at));
+                if (colon == std::string::npos) break;
+                at = colon + 1;
+                if (f.size() == 2 && f[1] == "text") { f.push_back(spec.substr(at)); break; }
+                if (f.size() == 4) { f.push_back(spec.substr(at)); break; }
+            }
+            CliUiEvent e;
+            using K = CliUiEvent::Kind;
+            const std::string kind = f.size() > 1 ? f[1] : "";
+            const bool pointer = kind == "click" || kind == "rclick" || kind == "wheel" || kind == "key";
+            if (kind == "click") e.kind = K::Click;
+            else if (kind == "rclick") e.kind = K::RightClick;
+            else if (kind == "wheel") e.kind = K::Wheel;
+            else if (kind == "text") e.kind = K::Text;
+            else if (kind == "enter") e.kind = K::Enter;
+            else if (kind == "key") e.kind = K::Key;
+            else {
+                pom1::log().error("CLI", "--ui-event: unknown kind in '" + spec + "'");
+                return std::nullopt;
+            }
+            if (f[0].empty() || (pointer && f.size() < 4) || (e.kind == K::Wheel && f.size() < 5) ||
+                (e.kind == K::Text && f.size() < 3)) {
+                pom1::log().error("CLI", "--ui-event: malformed '" + spec + "'");
+                return std::nullopt;
+            }
+            e.frame = std::atoi(f[0].c_str());
+            if (pointer) { e.x = static_cast<float>(std::atof(f[2].c_str())); e.y = static_cast<float>(std::atof(f[3].c_str())); }
+            if (e.kind == K::Wheel) e.wheel = static_cast<float>(std::atof(f[4].c_str()));
+            if (e.kind == K::Text) e.text = f[2];
+            plan.uiEvents.push_back(std::move(e));
+            continue;
+        }
+        if (arg == "--show") {
+            if (!needArg(i, "--show")) return std::nullopt;
+            plan.showWindows.push_back(argv[++i]);
+            continue;
+        }
+        if (arg == "--trace") {
+            if (!needArg(i, "--trace")) return std::nullopt;
+            plan.tracePath = argv[++i];
+            continue;
+        }
         if (arg == "--symbols") {
             if (!needArg(i, "--symbols")) return std::nullopt;
             plan.symbolsPath = argv[++i];
@@ -547,6 +600,12 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& cleanExitOut)
             if (!needArg(i, "--dump-gen2-frame")) return std::nullopt;
             plan.dumpGen2Path = argv[++i];
             plan.headless = true;   // a frame capture is a headless one-shot
+            continue;
+        }
+        if (arg == "--dump-text-frame") {
+            if (!needArg(i, "--dump-text-frame")) return std::nullopt;
+            plan.dumpTextPath = argv[++i];
+            plan.headless = true;
             continue;
         }
         if (arg == "--dump-tms-frame") {

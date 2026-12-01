@@ -65,6 +65,15 @@ public:
     /// $D012 write sniff. `rawValue` is the unmasked byte (bit 7 may be set
     /// by programs — the real PR-40 treats bit 7 as don't-care, we strip it).
     void onDisplayWrite(uint8_t rawValue);
+
+    /// Bumped every time the program uses the card's registers (or the card
+    /// moves bytes with the host). Never serialised and never rewound: Step
+    /// Back compares it with the value a rewind frame was stamped with, and
+    /// refuses to replay a stretch in which the card was used.
+    uint64_t hostTouches() const { return hostTouches_; }
+private:
+    uint64_t hostTouches_ = 0;
+public:
     /// Pumped once per CPU slice by Memory::advanceCycles(cycles).
     void advanceCycles(int cycles);
 

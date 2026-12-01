@@ -49,7 +49,7 @@ constexpr size_t kMaxKeyBytes = 4096;
 
 constexpr const char* kVerbs =
     "ping status help quit | key expect screen screen-clear | "
-    "reset hardreset start stop step cycles break | "
+    "reset hardreset start stop step cycles break continue stepover stepout runto | "
     "tape tape-play tape-stop tape-rewind tape-eject | "
     "peek poke load run snapshot-save snapshot-load";
 
@@ -383,6 +383,32 @@ std::string CommandPort::execute(const std::string& line)
         const bool wasRunning = takeSnapshot(emu_)->cpuRunning;
         emu_.runCyclesSync(n);          // leaves the CPU stopped, by contract
         if (wasRunning) emu_.startCpu();
+        return "OK pc=$" + hexWord(takeSnapshot(emu_)->programCounter);
+    }
+
+    // Step Over / Step Out / Run-to: the step runs on the emulation thread
+    // (DebugSession.h); the reply waits for it to park, bounded.
+    if (verb == "stepover" || verb == "stepout" || verb == "runto" || verb == "continue") {
+        pom1::debug::Command c;
+        c.verb = verb == "stepover" ? pom1::debug::Verb::StepOver
+               : verb == "stepout"  ? pom1::debug::Verb::StepOut
+               : verb == "runto"    ? pom1::debug::Verb::RunTo : pom1::debug::Verb::Continue;
+        if (verb == "runto") {
+            uint32_t addr = 0;
+            if (words.size() < 2 || !parseAddress(words[1], addr)) return "ERR usage: runto <addr>";
+            c.bp.address = static_cast<uint16_t>(addr);
+        }
+        emu_.debugCommand(c);
+        if (verb == "continue") return "OK";
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (takeSnapshot(emu_)->cpuRunning) {
+            if (std::chrono::steady_clock::now() >= deadline) {
+                emu_.stopCpu();
+                return "ERR " + verb + ": not reached after 5 s - stopped at pc=$" +
+                       hexWord(takeSnapshot(emu_)->programCounter);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         return "OK pc=$" + hexWord(takeSnapshot(emu_)->programCounter);
     }
 

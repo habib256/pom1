@@ -255,6 +255,28 @@ int main()
         std::puts("  [PASS] 9. a load keeps the breakpoint; snapshots are replaced whole");
     }
 
+
+    // ── 10. stepping verbs, on the live machine ──────────────────────────
+    {
+        emu.debugCommand(pom1::debug::clearOwned(pom1::debug::Owner::User));
+        assert(isOk(port.execute("stop")));
+        // $0400 JSR $0410 ; NOP ; JMP $0403      $0410 INY ; RTS
+        assert(isOk(port.execute("poke 0400 20 10 04 EA 4C 03 04")));
+        assert(isOk(port.execute("poke 0410 C8 60")));
+        assert(isOk(port.execute("break 0400")));
+        assert(isOk(port.execute("run 0400")));          // parks on the breakpoint at once
+        const std::string over = port.execute("stepover");
+        if (over != "OK pc=$0403") std::fprintf(stderr, "  stepover: %s\n", over.c_str());
+        assert(over == "OK pc=$0403");
+        assert(port.execute("runto 0404") == "OK pc=$0404");
+        assert(isOk(port.execute("run 0400")));
+        assert(port.execute("step") == "OK pc=$0410");
+        assert(port.execute("stepout") == "OK pc=$0403");
+        assert(isErr(port.execute("runto")));
+        emu.debugCommand(pom1::debug::clearOwned(pom1::debug::Owner::User));
+        std::puts("  [PASS] 10. stepover, stepout and runto reply once the step has parked");
+    }
+
     std::puts("command_port_smoke: all sections passed");
     return 0;
 }

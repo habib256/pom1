@@ -41,6 +41,22 @@ M6502::M6502()
    running = 0;
 }
 
+// Every bus access of the CPU goes through these two. The access heat map
+// (DebugSession.h) counts here rather than in Memory, whose facade is frozen:
+// one predicted branch per access while it is off. The NMOS dummy cycles are
+// on the bus but are not accesses a program made, so they are not counted.
+inline uint8_t M6502::busRead(uint16_t address)
+{
+    if (heat_ && !dummyAccess_) ++heat_[address];
+    return memory->memRead(address);
+}
+
+inline void M6502::busWrite(uint16_t address, uint8_t value)
+{
+    if (heat_ && !dummyAccess_) ++heat_[0x10000u + address];
+    memory->memWrite(address, value);
+}
+
 M6502::M6502(Memory * mem)
 {
    statusRegister = 0x24;
@@ -67,14 +83,14 @@ M6502::M6502(Memory * mem)
 
 uint16_t M6502::memReadAbsolute(uint16_t adr)
 {
-  return (memory->memRead(adr) | memory->memRead((unsigned short)(adr + 1)) << 8);
+  return (busRead(adr) | busRead((unsigned short)(adr + 1)) << 8);
 }
 
 void M6502::pushProgramCounter(void)
 {
-    memory->memWrite((unsigned short)(stackPointer + 0x100), (unsigned char)(programCounter >> 8));
+    busWrite((unsigned short)(stackPointer + 0x100), (unsigned char)(programCounter >> 8));
     stackPointer--;
-   memory->memWrite((unsigned short)(stackPointer + 0x100), (unsigned char)programCounter);
+   busWrite((unsigned short)(stackPointer + 0x100), (unsigned char)programCounter);
    stackPointer--;
     cycles += 2;
 }
@@ -84,9 +100,9 @@ void M6502::popProgramCounter(void)
     // Sur le 6502, on push d'abord le high byte, puis le low byte
     // Donc on pop d'abord le low byte, puis le high byte
     stackPointer++;
-    uint8_t lowByte = memory->memRead((unsigned short)(stackPointer + 0x100));
+    uint8_t lowByte = busRead((unsigned short)(stackPointer + 0x100));
     stackPointer++;
-    uint8_t highByte = memory->memRead((unsigned short)(stackPointer + 0x100));
+    uint8_t highByte = busRead((unsigned short)(stackPointer + 0x100));
     programCounter = lowByte | (highByte << 8);
     cycles += 2;
 }
@@ -94,7 +110,7 @@ void M6502::popProgramCounter(void)
 void M6502::handleIRQ(void)
 {
     pushProgramCounter();
-  memory->memWrite((unsigned short)(0x100 + stackPointer), (unsigned char)((statusRegister & ~0x10) | 0x20));
+  busWrite((unsigned short)(0x100 + stackPointer), (unsigned char)((statusRegister & ~0x10) | 0x20));
 stackPointer--;
 statusRegister |= M6502::Status::I;
 programCounter = memReadAbsolute(0xFFFE);
@@ -105,7 +121,7 @@ programCounter = memReadAbsolute(0xFFFE);
 void M6502::handleNMI(void)
 {
     pushProgramCounter();
-    memory->memWrite((unsigned short)(0x100 + stackPointer), (unsigned char)((statusRegister & ~0x10) | 0x20));
+    busWrite((unsigned short)(0x100 + stackPointer), (unsigned char)((statusRegister & ~0x10) | 0x20));
     stackPointer--;
     statusRegister |= M6502::Status::I;
     NMI = 0;
@@ -127,19 +143,19 @@ void M6502::Imm(void)
 
 void M6502::Zero(void)
 {
-    op = memory->memRead(programCounter++);
+    op = busRead(programCounter++);
     cycles++;
 }
 
 void M6502::ZeroX(void)
 {
-    op = (memory->memRead(programCounter++) + xRegister) & 0xFF;
+    op = (busRead(programCounter++) + xRegister) & 0xFF;
     cycles += 2;   // zp base read (1) + index-add dummy read (1)
 }
 
 void M6502::ZeroY(void)
 {
-    op = (memory->memRead(programCounter++) + yRegister) & 0xFF;
+    op = (busRead(programCounter++) + yRegister) & 0xFF;
     cycles += 2;   // zp base read (1) + index-add dummy read (1)
 }
 
@@ -152,8 +168,8 @@ void M6502::Abs(void)
 
 void M6502::AbsX(void)
 {
-    uint16_t base = memory->memRead(programCounter++);
-    base |= (uint16_t)memory->memRead(programCounter++) << 8;
+    uint16_t base = busRead(programCounter++);
+    base |= (uint16_t)busRead(programCounter++) << 8;
     op = base + xRegister;
     cycles += 2;
     if ((base & 0xFF00) != (op & 0xFF00)) {
@@ -164,8 +180,8 @@ void M6502::AbsX(void)
 
 void M6502::AbsY(void)
 {
-    uint16_t base = memory->memRead(programCounter++);
-    base |= (uint16_t)memory->memRead(programCounter++) << 8;
+    uint16_t base = busRead(programCounter++);
+    base |= (uint16_t)busRead(programCounter++) << 8;
     op = base + yRegister;
     cycles += 2;
     if ((base & 0xFF00) != (op & 0xFF00)) {
@@ -176,27 +192,27 @@ void M6502::AbsY(void)
 
 void M6502::Ind(void)
 {
-    uint8_t lo = memory->memRead(programCounter++);
-    uint16_t hi = (uint16_t)memory->memRead(programCounter++) << 8;
-    op = memory->memRead((uint16_t)(hi + lo));
+    uint8_t lo = busRead(programCounter++);
+    uint16_t hi = (uint16_t)busRead(programCounter++) << 8;
+    op = busRead((uint16_t)(hi + lo));
     lo = (lo + 1) & 0xFF;
-    op |= (uint16_t)memory->memRead((uint16_t)(hi + lo)) << 8;
+    op |= (uint16_t)busRead((uint16_t)(hi + lo)) << 8;
     cycles += 4;
 }
 
 void M6502::IndZeroX(void)
 {
-    uint8_t zp = (memory->memRead(programCounter++) + xRegister) & 0xFF;
-    op = memory->memRead(zp);
-    op |= (uint16_t)memory->memRead((uint8_t)((zp + 1) & 0xFF)) << 8;
+    uint8_t zp = (busRead(programCounter++) + xRegister) & 0xFF;
+    op = busRead(zp);
+    op |= (uint16_t)busRead((uint8_t)((zp + 1) & 0xFF)) << 8;
     cycles += 4;   // ptr fetch (1) + index dummy (1) + 2 pointer reads
 }
 
 void M6502::IndZeroY(void)
 {
-    uint8_t zp = memory->memRead(programCounter++);
-    uint16_t base = memory->memRead(zp);
-    base |= (uint16_t)memory->memRead((uint8_t)((zp + 1) & 0xFF)) << 8;
+    uint8_t zp = busRead(programCounter++);
+    uint16_t base = busRead(zp);
+    base |= (uint16_t)busRead((uint8_t)((zp + 1) & 0xFF)) << 8;
     op = base + yRegister;
     cycles += 3;
     if ((base & 0xFF00) != (op & 0xFF00)) {
@@ -207,7 +223,7 @@ void M6502::IndZeroY(void)
 
 void M6502::Rel(void)
 {
-    uint8_t offset = memory->memRead(programCounter++);
+    uint8_t offset = busRead(programCounter++);
     if (offset & 0x80)
         op = (programCounter + offset - 256) & 0xFFFF;
     else
@@ -247,7 +263,7 @@ void M6502::Rel(void)
 void M6502::dummyRead(uint16_t address)
 {
     dummyAccess_ = true;
-    (void)memory->memRead(address);
+    (void)busRead(address);
     dummyAccess_ = false;
 }
 
@@ -255,17 +271,17 @@ void M6502::rmwWriteBack(uint8_t original, uint8_t result)
 {
     cycles++;                                   // the modify cycle...
     dummyAccess_ = true;
-    memory->memWrite(op, original);             // ...writes the old value back
+    busWrite(op, original);             // ...writes the old value back
     dummyAccess_ = false;
     cycles++;
-    memory->memWrite(op, result);
+    busWrite(op, result);
     cycles++;
 }
 
 void M6502::WAbsX(void)
 {
-    uint16_t base = memory->memRead(programCounter++);
-    base |= (uint16_t)memory->memRead(programCounter++) << 8;
+    uint16_t base = busRead(programCounter++);
+    base |= (uint16_t)busRead(programCounter++) << 8;
     op = base + xRegister;
     cycles += 2;
     dummyRead(static_cast<uint16_t>((base & 0xFF00) | (op & 0x00FF)));
@@ -274,8 +290,8 @@ void M6502::WAbsX(void)
 
 void M6502::WAbsY(void)
 {
-    uint16_t base = memory->memRead(programCounter++);
-    base |= (uint16_t)memory->memRead(programCounter++) << 8;
+    uint16_t base = busRead(programCounter++);
+    base |= (uint16_t)busRead(programCounter++) << 8;
     op = base + yRegister;
     cycles += 2;
     dummyRead(static_cast<uint16_t>((base & 0xFF00) | (op & 0x00FF)));
@@ -284,9 +300,9 @@ void M6502::WAbsY(void)
 
 void M6502::WIndZeroY(void)
 {
-    uint8_t zp = memory->memRead(programCounter++);
-    uint16_t base = memory->memRead(zp);
-    base |= (uint16_t)memory->memRead((uint8_t)((zp + 1) & 0xFF)) << 8;
+    uint8_t zp = busRead(programCounter++);
+    uint16_t base = busRead(zp);
+    base |= (uint16_t)busRead((uint8_t)((zp + 1) & 0xFF)) << 8;
     op = base + yRegister;
     cycles += 3;
     dummyRead(static_cast<uint16_t>((base & 0xFF00) | (op & 0x00FF)));
@@ -308,40 +324,40 @@ void M6502::setStatusRegisterNZ(uint8_t val)
 
 void M6502::LDA(void)
 {
-    accumulator = memory->memRead(op);
+    accumulator = busRead(op);
     setStatusRegisterNZ(accumulator);
     cycles++;
 }
 
 void M6502::LDX(void)
 {
-  xRegister = memory->memRead(op);
+  xRegister = busRead(op);
     setStatusRegisterNZ(xRegister);
     cycles++;
 }
 
 void M6502::LDY(void)
 {
-    yRegister = memory->memRead(op);
+    yRegister = busRead(op);
     setStatusRegisterNZ(yRegister);
     cycles++;
 }
 
 void M6502::STA(void)
 {
-memory->memWrite(op, accumulator);
+busWrite(op, accumulator);
     cycles++;
 }
 
 void M6502::STX(void)
 {
-memory->memWrite(op, xRegister);
+busWrite(op, xRegister);
     cycles++;
 }
 
 void M6502::STY(void)
 {
-memory->memWrite(op, yRegister);
+busWrite(op, yRegister);
     cycles++;
 }
 
@@ -355,7 +371,7 @@ void M6502::setFlagCarry(int val)
 
 void M6502::ADC(void)
 {
- uint8_t Op1 = accumulator, Op2 = memory->memRead(op);
+ uint8_t Op1 = accumulator, Op2 = busRead(op);
     cycles++;
 
     if (statusRegister & M6502::Status::D)
@@ -415,7 +431,7 @@ void M6502::setFlagBorrow(int val)
 
 void M6502::SBC(void)
 {
-uint8_t Op1 = accumulator, Op2 = memory->memRead(op);
+uint8_t Op1 = accumulator, Op2 = busRead(op);
     cycles++;
 
     if (statusRegister & M6502::Status::D)
@@ -455,7 +471,7 @@ uint8_t Op1 = accumulator, Op2 = memory->memRead(op);
 
 void M6502::CMP(void)
 {
- tmp = accumulator - memory->memRead(op);
+ tmp = accumulator - busRead(op);
     cycles++;
     setFlagBorrow(tmp);
     setStatusRegisterNZ((uint8_t)tmp);
@@ -463,7 +479,7 @@ void M6502::CMP(void)
 
 void M6502::CPX(void)
 {
-  tmp = xRegister - memory->memRead(op);
+  tmp = xRegister - busRead(op);
     cycles++;
     setFlagBorrow(tmp);
     setStatusRegisterNZ((uint8_t)tmp);
@@ -471,7 +487,7 @@ void M6502::CPX(void)
 
 void M6502::CPY(void)
 {
-    tmp = yRegister - memory->memRead(op);
+    tmp = yRegister - busRead(op);
     cycles++;
     setFlagBorrow(tmp);
     setStatusRegisterNZ((uint8_t)tmp);
@@ -479,7 +495,7 @@ void M6502::CPY(void)
 
 void M6502::AND(void)
 {
- accumulator &= memory->memRead(op);
+ accumulator &= busRead(op);
     cycles++;
     setStatusRegisterNZ(accumulator);
 }
@@ -489,7 +505,7 @@ void M6502::ANC(void)
     // Undocumented ANC ($0B/$2B): AND #imm, then copy bit 7 of the result
     // (== the N flag) into C. Plain AND leaves C untouched, which desyncs any
     // demo/cracktro relying on the ANC carry side effect.
-    accumulator &= memory->memRead(op);
+    accumulator &= busRead(op);
     cycles++;
     setStatusRegisterNZ(accumulator);
     if (accumulator & 0x80) statusRegister |=  M6502::Status::C;
@@ -498,21 +514,21 @@ void M6502::ANC(void)
 
 void M6502::ORA(void)
 {
-    accumulator |= memory->memRead(op);
+    accumulator |= busRead(op);
     cycles++;
     setStatusRegisterNZ(accumulator);
 }
 
 void M6502::EOR(void)
 {
-   accumulator ^= memory->memRead(op);
+   accumulator ^= busRead(op);
     cycles++;
     setStatusRegisterNZ(accumulator);
 }
 
 void M6502::ASL(void)
 {
-    uint8_t val = memory->memRead(op);
+    uint8_t val = busRead(op);
     const uint8_t original = val;
 
     if (val & 0x80)
@@ -535,7 +551,7 @@ void M6502::ASL_A(void)
 
 void M6502::LSR(void)
 {
-    uint8_t val = memory->memRead(op);
+    uint8_t val = busRead(op);
     const uint8_t original = val;
 
     if (val & 1)
@@ -561,7 +577,7 @@ void M6502::LSR_A(void)
 
 void M6502::ROL(void)
 {
-    uint8_t val = memory->memRead(op);
+    uint8_t val = busRead(op);
     const uint8_t original = val;
     uint8_t newCarry = val & 0x80;
     val = (val << 1) | (statusRegister & M6502::Status::C ? 1 : 0);
@@ -585,7 +601,7 @@ void M6502::ROL_A(void)
 
 void M6502::ROR(void)
 {
-    uint8_t val = memory->memRead(op);
+    uint8_t val = busRead(op);
     const uint8_t original = val;
     int newCarry = val & 1;
     val = (val >> 1) | (statusRegister & M6502::Status::C ? 0x80 : 0);
@@ -614,7 +630,7 @@ void M6502::ROR_A(void)
 
 void M6502::INC(void)
 {
-    uint8_t val = memory->memRead(op);
+    uint8_t val = busRead(op);
     const uint8_t original = val;
     val++;
     setStatusRegisterNZ(val);
@@ -623,7 +639,7 @@ void M6502::INC(void)
 
 void M6502::DEC(void)
 {
-    uint8_t val = memory->memRead(op);
+    uint8_t val = busRead(op);
     const uint8_t original = val;
     val--;
     setStatusRegisterNZ(val);
@@ -656,7 +672,7 @@ void M6502::DEY(void)
 
 void M6502::BIT(void)
 {
-    uint8_t val = memory->memRead(op);
+    uint8_t val = busRead(op);
 
     if (val & 0x40)
         statusRegister |= M6502::Status::V;
@@ -678,7 +694,7 @@ void M6502::BIT(void)
 
 void M6502::PHA(void)
 {
-memory->memWrite((uint16_t)(0x100 + stackPointer), accumulator);
+busWrite((uint16_t)(0x100 + stackPointer), accumulator);
     stackPointer--;
     cycles++;
 }
@@ -690,7 +706,7 @@ void M6502::PHP(void)
     // the CPU — they're synthesised only when the status byte is pushed to
     // the stack by PHP or BRK. IRQ/NMI handlers push bit 5 set and bit 4
     // cleared instead; see handleIRQ / handleNMI.
-    memory->memWrite((uint16_t)(0x100 + stackPointer),
+    busWrite((uint16_t)(0x100 + stackPointer),
                      statusRegister | M6502::Status::B | 0x20);
     stackPointer--;
     cycles++;
@@ -699,7 +715,7 @@ void M6502::PHP(void)
 void M6502::PLA(void)
 {
     stackPointer++;
-accumulator = memory->memRead((uint16_t)(stackPointer + 0x100));
+accumulator = busRead((uint16_t)(stackPointer + 0x100));
     setStatusRegisterNZ(accumulator);
     cycles += 2;
 }
@@ -709,7 +725,7 @@ void M6502::PLP(void)
     stackPointer++;
   // bit 5 reads as 1 and bit 4 (B) is not a real register flag — the pulled
   // byte's bits 4/5 are discarded: force bit5=1, bit4=0 (matches real 6502).
-  statusRegister = (memory->memRead((uint16_t)(stackPointer + 0x100)) | 0x20) & ~0x10;
+  statusRegister = (busRead((uint16_t)(stackPointer + 0x100)) | 0x20) & ~0x10;
     cycles += 2;
 }
 
@@ -732,7 +748,7 @@ void M6502::BRK(void)
         for (int i = 1; i <= 6; ++i) {
             uint8_t sp = static_cast<uint8_t>(stackPointer + i);
             oss << " " << std::setw(2)
-                << static_cast<int>(memory->memRead(0x100 + sp));
+                << static_cast<int>(busRead(0x100 + sp));
         }
         pom1::log().warn("CPU", oss.str());
         dumpPcTrace("BRK trace");
@@ -747,7 +763,7 @@ void M6502::BRK(void)
     // signature byte (which the CPU then tries to execute as an opcode).
     programCounter++;
     pushProgramCounter();
-    memory->memWrite((uint16_t)(0x100 + stackPointer), statusRegister | M6502::Status::B | 0x20);
+    busWrite((uint16_t)(0x100 + stackPointer), statusRegister | M6502::Status::B | 0x20);
     stackPointer--;
     statusRegister |= M6502::Status::I;
     programCounter = memReadAbsolute(0xFFFE);
@@ -775,9 +791,9 @@ void M6502::RTS(void)
 
 void M6502::JSR(void)
 {
-    uint8_t lo = memory->memRead(programCounter++);
+    uint8_t lo = busRead(programCounter++);
     pushProgramCounter();
-    programCounter = lo + (memory->memRead(programCounter) << 8);
+    programCounter = lo + (busRead(programCounter) << 8);
     cycles += 3;            // base fetch 1 + pushPC 2 + 3 = 6: JSR = 6 cycles
 }
 
@@ -980,14 +996,14 @@ void M6502::Unoff3(void)
 {
     bool indexByY = false;
     if (isAbsIndexedIllegalRead(lastFetchedOpcode, indexByY)) {
-        uint16_t base = memory->memRead(programCounter++);
-        base |= static_cast<uint16_t>(memory->memRead(programCounter++)) << 8;
+        uint16_t base = busRead(programCounter++);
+        base |= static_cast<uint16_t>(busRead(programCounter++)) << 8;
         const uint8_t index = indexByY ? yRegister : xRegister;
         const uint16_t eff = static_cast<uint16_t>(base + index);
         cycles = kIllegalTotalCycles[lastFetchedOpcode];
         if ((base & 0xFF00) != (eff & 0xFF00))
             cycles++;
-        (void)memory->memRead(eff);
+        (void)busRead(eff);
         return;
     }
     programCounter += 2;
@@ -1309,7 +1325,7 @@ void M6502::executeOpcode(void)
     g_prevPc = programCounter;
     g_prevValid = true;
 
-    unsigned char opcode = memory->memRead(programCounter++);
+    unsigned char opcode = busRead(programCounter++);
     lastFetchedOpcode = opcode;
 
     const OpcodeEntry& entry = opcodeTable[opcode];
@@ -1343,7 +1359,7 @@ void M6502::hardReset(void)
 
     if (memory != nullptr) {
         for (int i = 0x100; i <= 0x1FF; i++) {
-            memory->memWrite(static_cast<uint16_t>(i), 0x00);
+            busWrite(static_cast<uint16_t>(i), 0x00);
         }
     }
 

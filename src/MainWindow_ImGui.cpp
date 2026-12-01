@@ -91,15 +91,12 @@ MainWindow_ImGui::~MainWindow_ImGui()
     // no longer guards.
     if (!saveTapePath.empty() && emulation) {
         std::string err;
-        if (emulation->saveTape(saveTapePath, err, saveTapeProfile)) {
-            pom1::log().info("POM1",
-                std::string("Saved cassette capture to ") + saveTapePath);
-        } else {
-            pom1::log().error("POM1",
-                std::string("Failed to save cassette capture to '") +
-                saveTapePath + "': " + err);
-        }
+        if (emulation->saveTape(saveTapePath, err, saveTapeProfile))
+            pom1::log().info("POM1", "Saved cassette capture to " + saveTapePath);
+        else
+            pom1::log().error("POM1", "Failed to save cassette capture to '" + saveTapePath + "': " + err);
     }
+    if (emulation && uiSnapshot.movieState == 1) saveMovieTake();   // quitting must not lose a take
     destroyPom1();
 }
 
@@ -1147,26 +1144,24 @@ std::string MainWindow_ImGui::stepCpu()
     return pcLabel;
 }
 
-// Continue / Step Over / Step Out / Run-to. The step itself runs on the
-// emulation thread (DebugSession.h); the window only follows.
+// Continue / Step Over / Step Out / Run-to: the emulation thread steps, the window follows.
 void MainWindow_ImGui::debugGo(pom1::debug::Verb verb, uint16_t address)
 {
     stepMode = true;
     codeTankPendingWozRunAt = 0.0;
-    pom1::debug::Command command;
-    command.verb = verb;
-    command.bp.address = address;
-    emulation->debugCommand(command);
+    emulation->debugCommand(pom1::debug::go(verb, address));
     emulation->copySnapshot(uiSnapshot);
     cpuRunning = uiSnapshot.cpuRunning;
 }
 
-void MainWindow_ImGui::loadSymbols(const std::string& path)
+void MainWindow_ImGui::beforeFrame()
 {
-    std::string error;
-    const int added = memoryViewer->loadSymbolsFile(path, error);
-    if (error.empty()) pom1::log().info("CLI", "--symbols " + path + ": " + std::to_string(added) + " labels");
-    else               pom1::log().error("CLI", "--symbols " + error);
+    if (const int p = deferredLayoutPreset_; p >= 0) { deferredLayoutPreset_ = -1; loadIncomingLayout(p); }
+    if (showAtStart_.empty() || ImGui::GetFrameCount() <= 30) return;   // --show: once the layout settled
+    for (const WindowDescriptor& w : windowRegistry())
+        for (const std::string& wanted : showAtStart_)
+            if (pom1::palette::sameIgnoringCase(w.key, wanted)) this->*(w.show) = true;
+    showAtStart_.clear();
 }
 
 pom1::DebuggerPanels_ImGui::Host MainWindow_ImGui::debugHost()

@@ -39,10 +39,16 @@
 
 #include "EmulationController.h"
 #include "EmulationSnapshot.h"
+#include "CardTypes.h"
+#include "FileBytes.h"
+#include "SnapshotIO.h"
+#include "Utf8Path.h"
 #include "Logger.h"
 
 #include <cassert>
 #include <cstdio>
+#include <filesystem>
+#include <utility>
 #include <chrono>
 #include <memory>
 #include <thread>
@@ -91,6 +97,85 @@ bool captureFrames(EmulationController& emu, std::size_t want)
     }
     emu.stopCpu();
     return false;
+}
+
+
+// ---------------------------------------------------------------------------
+// 5 — every card of the registry round-trips through a snapshot FILE.
+//
+// For each CardId: plug it, run a program, save; load that file into a machine
+// configured DIFFERENTLY that had run something else; save again. The two
+// files must be the same bytes. A card that restores less than it saves — a
+// field forgotten in deserialize, a flag left over from the other machine —
+// shows up here as a difference, where it used to show up months later as a
+// rewind that "mostly" worked. The loop is over CardId: a card added to the
+// registry is covered the day it is added.
+// ---------------------------------------------------------------------------
+int registryRoundTrip()
+{
+    namespace fs = std::filesystem;
+    using Mode = EmulationController::ExecutionMode;
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path dir = fs::temp_directory_path() / pom1::fsPath("pom1_snapreg_" + std::to_string(nonce));
+    fs::create_directories(dir);
+    const auto file = [&dir](const char* name) { return pom1::utf8(dir / pom1::fsPath(name)); };
+    const auto slurp = [](const fs::path& p) {
+        std::vector<uint8_t> bytes;
+        std::string error;
+        const bool ok = pom1::readFileBounded(pom1::utf8(p), pom1::kMaxSnapshotBytes, "snapshot", bytes, error);
+        assert(ok);
+        return bytes;
+    };
+    // A counter at $0280: INC $10 ; BNE ; INC $11 ; JMP.
+    const auto program = [](EmulationController& emu, uint8_t seed) {
+        emu.writeMemoryBatch({{uint16_t{0x0280}, uint8_t{0xE6}}, {uint16_t{0x0281}, uint8_t{0x10}},
+                              {uint16_t{0x0282}, uint8_t{0xD0}}, {uint16_t{0x0283}, uint8_t{0xFC}},
+                              {uint16_t{0x0284}, uint8_t{0xE6}}, {uint16_t{0x0285}, uint8_t{0x11}},
+                              {uint16_t{0x0286}, uint8_t{0x4C}}, {uint16_t{0x0287}, uint8_t{0x80}},
+                              {uint16_t{0x0288}, uint8_t{0x02}}, {uint16_t{0x0012}, seed}});
+        emu.jumpTo(0x0280);
+    };
+    std::string err;
+    int failures = 0, cards = 0;
+    for (std::size_t i = 0; i < pom1::kCardCount; ++i) {
+        const pom1::CardId card = static_cast<pom1::CardId>(i);
+        // The machine the snapshot is taken of.
+        auto a = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+        a->setCardEnabled(card, true);
+        a->setRtcOverrideTime(1784022067);          // the RTC section holds an offset from the host clock
+        program(*a, 0xA5);
+        a->runCyclesSync(300000);
+        assert(a->saveSnapshot(file("a.snap"), err));
+
+        // Another machine: a different card set, another program, further along.
+        auto b = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+        b->setCardEnabled(card == pom1::CardId::Gen2 ? pom1::CardId::Tms9918 : pom1::CardId::Gen2, true);
+        b->setCardEnabled(card == pom1::CardId::Sid ? pom1::CardId::Pr40 : pom1::CardId::Sid, true);
+        program(*b, 0x5A);
+        b->runCyclesSync(777777);
+        if (!b->loadSnapshot(file("a.snap"), err)) {
+            std::fprintf(stderr, "  [FAIL] card %zu: its own snapshot does not load: %s\n", i, err.c_str());
+            ++failures;
+            continue;
+        }
+        assert(b->saveSnapshot(file("b.snap"), err));
+
+        const std::vector<uint8_t> first = slurp(dir / pom1::fsPath("a.snap"));
+        const std::vector<uint8_t> second = slurp(dir / pom1::fsPath("b.snap"));
+        ++cards;
+        if (first == second) continue;
+        std::size_t at = 0;
+        while (at < first.size() && at < second.size() && first[at] == second[at]) ++at;
+        std::fprintf(stderr, "  [FAIL] card %zu: saved %zu bytes, reloaded and saved %zu; first difference "
+                             "at byte %zu\n", i, first.size(), second.size(), at);
+        ++failures;
+    }
+
+    std::printf("  [%s] 5. %d cards saved, loaded into another machine and saved again: %d differ\n",
+                failures ? "FAIL" : "PASS", cards, failures);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    return failures;
 }
 
 } // namespace
@@ -204,6 +289,8 @@ int main()
             std::puts("  [SKIP] 4. could not capture enough frames");
         }
     }
+
+    if (registryRoundTrip()) return 1;
 
     std::puts("rewind_seek_cost_smoke: all sections passed");
     return 0;

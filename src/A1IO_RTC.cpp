@@ -76,6 +76,7 @@ void A1IO_RTC::reset()
     virtualRegisters.fill(0);
     rtcOffsetSeconds = 0;
     pinned = false;
+    zoneless = false;
     pinnedAnchor = 0;
     pinnedCycles = 0;
 
@@ -85,6 +86,76 @@ void A1IO_RTC::reset()
 
     rwModeActive = false;
 
+    updateVirtualRegisters();
+}
+
+// ── Movie time ──────────────────────────────────────────────────────────────
+// An input movie must read the same clock on every replay — another day, another
+// time zone. While one records or plays the card is pinned to the instant the
+// movie started, counts EMULATED cycles from there, and breaks the instant down
+// with no time zone at all: the anchor already holds the wall-clock reading
+// (the local time, stored as if it were UTC), so what the program reads while
+// recording is the time on the user's wall, and what a replay reads is that
+// same time, wherever it runs.
+namespace {
+// Days since 1970-01-01 for a proleptic Gregorian date (H. Hinnant's algorithm).
+long long daysFromCivil(long long y, unsigned m, unsigned d)
+{
+    y -= m <= 2;
+    const long long era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + static_cast<long long>(doe) - 719468;
+}
+std::time_t zonelessSeconds(const std::tm& tm)
+{
+    return static_cast<std::time_t>(
+        daysFromCivil(tm.tm_year + 1900LL, static_cast<unsigned>(tm.tm_mon + 1),
+                      static_cast<unsigned>(tm.tm_mday)) * 86400LL +
+        tm.tm_hour * 3600LL + tm.tm_min * 60LL + tm.tm_sec);
+}
+}
+
+std::tm* A1IO_RTC::brokenDown(std::time_t tt) const
+{
+    return zoneless ? std::gmtime(&tt) : std::localtime(&tt);
+}
+
+std::time_t A1IO_RTC::fromBrokenDown(std::tm tm) const
+{
+    return zoneless ? zonelessSeconds(tm) : std::mktime(&tm);
+}
+
+std::time_t A1IO_RTC::wallClockReading() const
+{
+    if (zoneless) return rtcNow();
+    const std::time_t tt = rtcNow();
+    const std::tm* lt = std::localtime(&tt);
+    return lt ? zonelessSeconds(*lt) : tt;
+}
+
+void A1IO_RTC::setMovieTime(std::time_t wallClock, uint64_t cyclesSince)
+{
+    pinned = true;
+    zoneless = true;
+    pinnedAnchor = wallClock;
+    pinnedCycles = cyclesSince;
+    updateVirtualRegisters();
+}
+
+void A1IO_RTC::endMovieTime()
+{
+    if (!zoneless) return;
+    // Back to the host clock, showing the same time: the wall-clock reading is
+    // turned back into an instant through the local zone.
+    const std::time_t reading = rtcNow();
+    std::tm tm{};
+    if (const std::tm* g = std::gmtime(&reading)) tm = *g;
+    tm.tm_isdst = -1;
+    zoneless = false;
+    pinned = false;
+    setRtcNow(std::mktime(&tm));
     updateVirtualRegisters();
 }
 
@@ -112,7 +183,7 @@ void A1IO_RTC::setRtcNow(std::time_t t)
 void A1IO_RTC::updateVirtualRegisters()
 {
     std::time_t tt = rtcNow();
-    std::tm* lt = std::localtime(&tt);
+    std::tm* lt = brokenDown(tt);
 
     if (lt) {
         virtualRegisters[0] = static_cast<uint8_t>(lt->tm_hour);
@@ -190,6 +261,7 @@ uint8_t A1IO_RTC::getBroadcastPortB() const
 // --- VIA register read ---
 uint8_t A1IO_RTC::readRegister(uint16_t address)
 {
+    ++hostTouches_;   // the program used this card (Step Back barrier, StepBack.h)
     uint8_t reg = address & 0x0F;
 
     switch (reg) {
@@ -252,6 +324,7 @@ uint8_t A1IO_RTC::readRegister(uint16_t address)
 // --- VIA register write ---
 void A1IO_RTC::writeRegister(uint16_t address, uint8_t value)
 {
+    ++hostTouches_;   // the program used this card (Step Back barrier, StepBack.h)
     uint8_t reg = address & 0x0F;
 
     switch (reg) {
@@ -273,7 +346,7 @@ void A1IO_RTC::writeRegister(uint16_t address, uint8_t value)
                 if (regIndex <= 5 && regIndex != 0) {
                     // Registers 1-5: min, sec, day, month, year
                     std::time_t tt = rtcNow();
-                    std::tm* lt = std::localtime(&tt);
+                    std::tm* lt = brokenDown(tt);
                     if (!lt) break;  // out-of-range time_t (e.g. corrupt snapshot offset)
                     std::tm ltCopy = *lt;
 
@@ -285,18 +358,18 @@ void A1IO_RTC::writeRegister(uint16_t address, uint8_t value)
                     case 5: ltCopy.tm_year = dataValue + 2000 - 1900; break;
                     }
 
-                    setRtcNow(std::mktime(&ltCopy));
+                    setRtcNow(fromBrokenDown(ltCopy));
                     updateVirtualRegisters();
                 } else if (regIndex == 0) {
                     // Hour. Midnight (0) is a legitimate value — the DDR==0xFF +
                     // RW-edge gate above already filters spurious power-up writes
                     // (DDRs read back 0 at reset), so no hour-zero special case.
                     std::time_t tt = rtcNow();
-                    std::tm* lt = std::localtime(&tt);
+                    std::tm* lt = brokenDown(tt);
                     if (!lt) break;  // out-of-range time_t (e.g. corrupt snapshot offset)
                     std::tm ltCopy = *lt;
                     ltCopy.tm_hour = dataValue;
-                    setRtcNow(std::mktime(&ltCopy));
+                    setRtcNow(fromBrokenDown(ltCopy));
                     updateVirtualRegisters();
                 }
             }
@@ -470,9 +543,16 @@ void A1IO_RTC::serialize(pom1::SnapshotWriter& w) const
     // The format holds an offset from the host clock. A pinned clock is saved
     // as the offset that lands on its current instant: a restore resumes from
     // there, on the host clock (pinning is not in the format).
+    std::time_t instant = rtcNow();
+    if (zoneless) {                      // a wall-clock reading: back through the local zone
+        std::tm tm{};
+        if (const std::tm* g = std::gmtime(&instant)) tm = *g;
+        tm.tm_isdst = -1;
+        instant = std::mktime(&tm);
+    }
     const int offset = pinned
-        ? static_cast<int>(rtcNow() - std::chrono::system_clock::to_time_t(
-                                          std::chrono::system_clock::now()))
+        ? static_cast<int>(instant - std::chrono::system_clock::to_time_t(
+                                         std::chrono::system_clock::now()))
         : rtcOffsetSeconds;
     w.writeU32(static_cast<uint32_t>(offset));
     w.writeBytes(analogInputs.data(),  analogInputs.size());
@@ -505,6 +585,7 @@ void A1IO_RTC::deserialize(pom1::SnapshotReader& r)
     r.readBytes(virtualRegisters.data(), virtualRegisters.size());
     rtcOffsetSeconds = static_cast<int>(r.readU32());
     pinned = false;
+    zoneless = false;
     // Clamp the untrusted offset to ±50 years so now()+offset stays in localtime's
     // representable range (the write path also null-checks localtime defensively).
     constexpr int kMaxOffset = 50 * 365 * 24 * 3600;

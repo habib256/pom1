@@ -79,7 +79,10 @@ OK bye
 | `start` / `stop` | `OK` | run / pause the CPU |
 | `step [n]` | `OK pc=$…` | stops the CPU first, then steps; leaves it stopped |
 | `cycles <n>` | `OK pc=$…` | runs exactly n cycles synchronously, then restores the run state |
-| `break <addr>` | `OK` | arms the single PC-matched halt |
+| `break <addr>` | `OK` | arms a PC breakpoint (up to 32; survives `load` and resets) |
+| `continue` | `OK` | runs on from a breakpoint: the instruction under the PC executes once before it can fire again |
+| `stepover` / `stepout` | `OK pc=$…` / `ERR … not reached` | a JSR runs its whole subroutine / runs until the current one returns; followed by stack frame, waits up to 5 s |
+| `runto <addr>` | `OK pc=$…` / `ERR … not reached` | runs until the PC reaches `<addr>` or a breakpoint, waits up to 5 s |
 | `peek <addr> [len]` | `OK HH HH …` | len 1..256 |
 | `poke <addr> <hex>…` | `OK <n>` | one locked batch |
 | `load <addr> <path>` | `OK <bytes>` | extension-routed exactly like `--load` |

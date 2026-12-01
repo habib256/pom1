@@ -28,6 +28,15 @@ public:
 
     // VIA 65C22 register interface (called from Memory::memRead / memWrite)
     uint8_t readRegister(uint16_t address);
+
+    /// Bumped every time the program uses the card's registers (or the card
+    /// moves bytes with the host). Never serialised and never rewound: Step
+    /// Back compares it with the value a rewind frame was stamped with, and
+    /// refuses to replay a stretch in which the card was used.
+    uint64_t hostTouches() const { return hostTouches_; }
+private:
+    uint64_t hostTouches_ = 0;
+public:
     void    writeRegister(uint16_t address, uint8_t value);
 
     // Broadcast cycle tick (called from Memory::advanceCycles)
@@ -69,6 +78,13 @@ public:
     // t16_a1io_rtc took 50 s and read two different seconds. A snapshot
     // restore or reset() returns the card to the host clock, as before.
     void setOverrideTime(std::time_t target);
+
+    // Movie time (see the .cpp): pinned to the movie's start, counting emulated
+    // cycles, with no time zone. `wallClockReading()` is what to pin to when a
+    // recording starts; a replay passes the value the movie carries.
+    std::time_t wallClockReading() const;
+    void setMovieTime(std::time_t wallClock, uint64_t cyclesSince = 0);
+    void endMovieTime();
 
     // /IRQ line state. Real 65C22 keeps IFR bit 7 dynamically equal to
     // `(IFR & IER & 0x7F) != 0` — i.e., set whenever any IRQ source flag
@@ -135,6 +151,9 @@ private:
     // setOverrideTime(): the clock is anchored to an instant and counts
     // emulated cycles from it instead of reading the host.
     bool        pinned = false;
+    bool        zoneless = false;   // movie time: the anchor is a wall-clock reading
+    std::tm*    brokenDown(std::time_t tt) const;
+    std::time_t fromBrokenDown(std::tm tm) const;
     std::time_t pinnedAnchor = 0;
     uint64_t    pinnedCycles = 0;
     // The RTC's current instant, and setting it (the 6502 writing the DS3231).

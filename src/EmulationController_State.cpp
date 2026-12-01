@@ -15,6 +15,7 @@
 // Anything touching `memory` or `cpu` takes `stateMutex` first; the pacing
 // constants and the emulation thread itself stay in EmulationController.cpp.
 
+#include "SnapshotRunState.h"
 #include "EmulationController.h"
 #include "AtomicFile.h"
 #include "MemoryRangeText.h"
@@ -35,6 +36,7 @@ bool EmulationController::loadBinaryToRam(const std::string& path, uint16_t addr
     // so it's race-free against a running slice.
     if (pauseCpu) stopCpu();
     std::lock_guard<PriorityMutex> lock(stateMutex);
+    movieMachineChanged("a program load");
 
     int result = memory->loadBinary(path.c_str(), address);
     if (result != 0) {
@@ -70,6 +72,7 @@ bool EmulationController::loadHexDump(const std::string& path, uint16_t& startAd
 {
     stopCpu();
     std::lock_guard<PriorityMutex> lock(stateMutex);
+    movieMachineChanged("a program load");
 
     uint16_t addr = 0;
     int result = memory->loadHexDump(path.c_str(), addr, bytesLoaded, zones);
@@ -108,6 +111,7 @@ bool EmulationController::loadBinary(const std::string& path, uint16_t startAddr
 {
     stopCpu();
     std::lock_guard<PriorityMutex> lock(stateMutex);
+    movieMachineChanged("a program load");
 
     int result = memory->loadBinary(path.c_str(), startAddress, bytesLoaded);
     if (result != 0) {
@@ -164,6 +168,7 @@ bool EmulationController::saveSnapshot(const std::string& path, std::string& err
         error = "I/O error while writing snapshot";
         return false;
     }
+    pom1::appendRunState(buffer, runRequested.load());   // a FILE says whether it was going
     return pom1::writeFileAtomic(path, buffer.data(), buffer.size(), error);
 }
 
@@ -175,9 +180,16 @@ bool EmulationController::loadSnapshot(const std::string& path, std::string& err
     if (!pom1::readFileBounded(path, pom1::kMaxSnapshotBytes, "snapshot", buffer, error))
         return false;
     std::lock_guard<PriorityMutex> lock(stateMutex);
+    movieMachineChanged("a snapshot load");
     if (!memory->loadSnapshotFromBuffer(buffer, error, cpu.get())) return false;
     // Restored memory: the resident program is whatever the snapshot held.
     programGeneration_.fetch_add(1, std::memory_order_relaxed);
+    // A snapshot taken stopped (on a breakpoint, say) comes back stopped.
+    if (const std::optional<bool> running = pom1::readRunState(buffer)) {
+        runRequested.store(*running);
+        if (*running) cpu->start(); else cpu->stop();
+        wakeCv.notify_all();
+    }
     // Republish so the UI sees the new RAM/state immediately.
     publisher.publish(*memory, *cpu, runRequested.load());
     return true;
@@ -279,21 +291,7 @@ void EmulationController::followRewind(const std::vector<uint8_t>& frame,
     // the frame's state is the state at that cycle, after that many keys.
     emulatedCycles_ = stamp.cycles;
     keysDelivered_ = stamp.keys;
-    using R = pom1::movie::Session::Rewind;
-    switch (movie_.rewindTo(movieClock(), frame)) {
-    case R::Followed:
-        break;
-    case R::Restarted:
-        pom1::log().warn("Movie", "rewound to before the recording started: the "
-                                  "recording restarts from this frame");
-        break;
-    case R::Stopped:
-        pom1::log().warn("Movie", "rewound to before the replay's start: replay stopped");
-        break;
-    case R::Unaffected:
-        return;
-    }
-    publishMovieStatus();
+    movieFollowRewind(frame);
 }
 
 void EmulationController::rewindSeekTo(std::size_t pos)

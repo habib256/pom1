@@ -7,6 +7,9 @@
 #include <vector>
 #include <mutex>
 #include <GLFW/glfw3.h>
+#include "Disassembler6502.h"
+#include "DebugSession.h"
+#include "Apple1Terminal.h"
 #include "POM1Build.h"
 #include "Utf8Path.h"
 #include "AtomicFile.h"
@@ -590,6 +593,38 @@ static void saveLearnedAudioPeriod(uint32_t frames)
         pom1::log().warn("Audio", error);
 }
 
+/// --ui-event: feed the scheduled synthetic inputs of the frame about to start
+/// into ImGui's queue. No OS event, no cursor, no focus needed.
+[[maybe_unused]] static void injectUiEvents(const std::vector<pom1::CliUiEvent>& events,
+                                            MainWindow_ImGui& window)
+{
+    if (events.empty()) return;
+    using K = pom1::CliUiEvent::Kind;
+    ImGuiIO& io = ImGui::GetIO();
+    const int frame = ImGui::GetFrameCount() + 1;      // the frame NewFrame is about to open
+    for (const pom1::CliUiEvent& e : events) {
+        const bool button = e.kind == K::Click || e.kind == K::RightClick;
+        const int which = e.kind == K::RightClick ? 1 : 0;
+        // The pointer is held where the event wants it from two frames before
+        // to two after: the backend also reports the REAL cursor whenever it
+        // crosses the window, and a click needs the item hovered first.
+        if ((button || e.kind == K::Wheel) && frame >= e.frame - 2 && frame <= e.frame + 2)
+            io.AddMousePosEvent(e.x, e.y);
+        if (e.frame == frame) {
+            if (button) io.AddMouseButtonEvent(which, true);
+            if (e.kind == K::Wheel) io.AddMouseWheelEvent(0.0f, e.wheel);
+            if (e.kind == K::Text) io.AddInputCharactersUTF8(e.text.c_str());
+            if (e.kind == K::Enter) io.AddKeyEvent(ImGuiKey_Enter, true);
+            // A host key goes where GLFW would send it: POM1's own key handler.
+            if (e.kind == K::Key)
+                window.handleGlfwKey(static_cast<int>(e.x), 0, GLFW_PRESS, static_cast<int>(e.y));
+        } else if (e.frame + 2 == frame) {
+            if (button) io.AddMouseButtonEvent(which, false);
+            if (e.kind == K::Enter) io.AddKeyEvent(ImGuiKey_Enter, false);
+        }
+    }
+}
+
 /// --record-wav: starts the take, and publishes it when the scope that owns
 /// the device ends — on every exit path of both drivers.
 struct WavTake {
@@ -635,12 +670,32 @@ struct WavTake {
 static std::atomic<bool> g_headlessStop{false};
 static void pom1_headless_signal_handler(int) { g_headlessStop.store(true); }
 
-class HeadlessDisplayCapture final : public DisplayDevice {
+// The headless machine's display: the same terminal model the desktop draws
+// (Apple1Terminal — grid, scroll, rasteriser), plus the raw character stream
+// the scripting channel waits on. It starts already switched on: the power-on
+// pattern drops what the CPU prints, and a headless run has no frames to wait.
+class HeadlessDisplayCapture final : public pom1::Apple1Terminal {
 public:
+    HeadlessDisplayCapture()
+    {
+        setPhase(Phase{});
+        Apple1Terminal::clear();
+    }
+
     void onChar(char c) override
     {
+        Apple1Terminal::onChar(c);
         std::lock_guard<std::mutex> lock(mutex_);
         if (text_.size() < 65536) text_.push_back(c);
+    }
+
+    /// The screen as a 280x192 opaque picture: white dots on black, no cursor.
+    std::vector<uint32_t> picture() const
+    {
+        std::vector<uint32_t> px(static_cast<size_t>(kRasterWidth) * kRasterHeight);
+        render(px.data(), /*showCursor=*/false);
+        for (uint32_t& p : px) if (p == kDotOff) p = 0xFF000000u;
+        return px;
     }
 
     /// Everything the machine has written to $D012 this session, verbatim
@@ -744,6 +799,62 @@ static bool dumpRgbaPng(const char* tag, const std::string& path,
 // two headless runs (e.g. --vram-noise ON vs OFF) land on the SAME game frame
 // regardless of host speed, which the title-screen-gated TMS9918 sprite tests
 // could not reach with wall-clock --paste.
+// --trace: the instruction trace of a headless run. The emulation only queues
+// (DebugSession.h); this drains the queue to the file between runs, with no
+// lock held while it writes.
+struct HeadlessTrace;
+static HeadlessTrace* g_headlessTrace = nullptr;
+
+struct HeadlessTrace {
+    EmulationController* emu = nullptr;
+    std::FILE* file = nullptr;
+    uint64_t lines = 0;
+
+    void open(EmulationController& e, const std::string& path)
+    {
+        file = pom1::fopenUtf8(path, "wb");
+        if (!file) { pom1::log().error("CLI", "--trace: cannot create " + path); return; }
+        emu = &e;
+        pom1::debug::Command c;
+        c.verb = pom1::debug::Verb::Trace; c.on = true; c.unbounded = true;
+        e.debugCommand(c);
+    }
+    void drain()
+    {
+        if (!file) return;
+        pom1::debug::Report report;
+        report.wantTrace = true;
+        emu->debugReport(report);
+        if (report.trace.empty()) return;
+        auto snap = std::make_unique<EmulationSnapshot>();
+        emu->copySnapshot(*snap);
+        char line[64];
+        for (const pom1::debug::Regs& r : report.trace) {
+            int len = 1;
+            pom1::debug::traceLine(r, line, sizeof line);
+            std::fprintf(file, "%s  %s\n", line,
+                         pom1::disassemble6502(snap->memory.data(), r.pc, len).c_str());
+        }
+        lines += report.trace.size();
+    }
+    ~HeadlessTrace()
+    {
+        if (!file) return;
+        drain();
+        std::fclose(file);
+        pom1::log().info("CLI", "--trace: " + std::to_string(lines) + " instructions written");
+        g_headlessTrace = nullptr;
+    }
+};
+
+/// runCyclesSync, then the trace drained: every counted run of the headless
+/// driver goes through here.
+static void runCounted(EmulationController& emu, uint64_t cycles)
+{
+    emu.runCyclesSync(cycles);
+    if (g_headlessTrace) g_headlessTrace->drain();
+}
+
 static void runCyclesWithTimedPastes(EmulationController& emu, uint64_t totalCycles,
                                      std::vector<pom1::CliTimedPaste> pastes)
 {
@@ -763,7 +874,7 @@ static void runCyclesWithTimedPastes(EmulationController& emu, uint64_t totalCyc
             continue;
         }
         if (p.cycle > done) {
-            emu.runCyclesSync(p.cycle - done);
+            runCounted(emu, p.cycle - done);
             done = p.cycle;
         }
         int sent = pom1::queueKeystrokes(emu, p.keys, kTimedPasteCap);
@@ -779,7 +890,7 @@ static void runCyclesWithTimedPastes(EmulationController& emu, uint64_t totalCyc
         pom1::log().info("CLI", m);
     }
     if (done < totalCycles)
-        emu.runCyclesSync(totalCycles - done);
+        runCounted(emu, totalCycles - done);
 }
 
 // --movie-play: replay an input movie on a Deterministic controller and judge
@@ -790,7 +901,8 @@ static void runCyclesWithTimedPastes(EmulationController& emu, uint64_t totalCyc
 // else GEN2) to DIR/frame_NNNNNN.png: `ffmpeg -framerate 60000/1001 -i
 // DIR/frame_%06d.png` makes the longplay's picture.
 // Returns the process exit code: 0 verified, 1 diverged, 2 unusable.
-static int playMovieHeadless(EmulationController& emu, const pom1::CliPlan& plan)
+static int playMovieHeadless(EmulationController& emu, const pom1::CliPlan& plan,
+                             const HeadlessDisplayCapture& display)
 {
     std::vector<uint8_t> bytes;
     std::string err;
@@ -808,15 +920,13 @@ static int playMovieHeadless(EmulationController& emu, const pom1::CliPlan& plan
     // The snapshot is ~260 KB: on the heap, and reused for every frame.
     auto snap = std::make_unique<EmulationSnapshot>();
     emu.copySnapshot(*snap);
-    enum class Source { None, Tms, Gen2 } source = Source::None;
+    // A machine with no graphics card shows its text screen: that is the frame.
+    enum class Source { None, Tms, Gen2, Text } source = Source::None;
+    std::vector<uint32_t> textFrame;
     if (!plan.movieFramesDir.empty()) {
         if (snap->cards.contains(pom1::CardId::Tms9918)) source = Source::Tms;
         else if (snap->gen2Enabled) source = Source::Gen2;
-        else {
-            pom1::log().error("Movie", "--movie-frames: the movie's machine has no TMS9918 "
-                                       "or GEN2 card to capture");
-            return 2;
-        }
+        else source = Source::Text;
         std::error_code ec;
         std::filesystem::create_directories(pom1::fsPath(plan.movieFramesDir), ec);
     }
@@ -826,7 +936,7 @@ static int playMovieHeadless(EmulationController& emu, const pom1::CliPlan& plan
     uint64_t lastCycles = 0;
     const uint64_t frameCycles = POM1_CPU_CYCLES_PER_FRAME_1X_60HZ;
     while (snap->movieState == 2) {
-        emu.runCyclesSync(frameCycles);
+        runCounted(emu, frameCycles);
         emu.copySnapshot(*snap);
         if (snap->movieState == 2 && snap->movieCycles == lastCycles) {
             pom1::log().error("Movie", "--movie-play: the CPU stopped advancing mid-replay");
@@ -844,6 +954,11 @@ static int playMovieHeadless(EmulationController& emu, const pom1::CliPlan& plan
             rgba = snap->tms9918.framebuffer.data();
             w = TMS9918::kFullWidth;
             h = TMS9918::kFullHeight;
+        } else if (source == Source::Text) {
+            textFrame = display.picture();
+            rgba = textFrame.data();
+            w = pom1::Apple1Terminal::kRasterWidth;
+            h = pom1::Apple1Terminal::kRasterHeight;
         } else {
             gen2->render(snap->memory.data(), snap->gen2DisplayState, snap->gen2FrameStartState,
                         snap->gen2VideoEvents,
@@ -905,7 +1020,8 @@ static int runHeadless(pom1::CliPlan& plan)
     // Monitor's boot, the program and every --paste are all counted inside the
     // budget. Not for the two channels that steer a LIVE machine: --cmd-port
     // and the telemetry port's lock-step.
-    const bool dumping = !plan.dumpGen2Path.empty() || !plan.dumpTmsPath.empty();
+    const bool dumping = !plan.dumpGen2Path.empty() || !plan.dumpTmsPath.empty() ||
+                         !plan.dumpTextPath.empty();
     const bool cycleBounded = !plan.moviePlayPath.empty() || (dumping
         ? (plan.dumpAfterCycles > 0 || !plan.timedPastes.empty())
         : plan.exitAfterCycles > 0);
@@ -915,6 +1031,11 @@ static int runHeadless(pom1::CliPlan& plan)
                                           : EmulationController::ExecutionMode::Live);
     if (deterministic)
         pom1::log().info("POM1", "deterministic run: the CPU advances only by counted cycles");
+    HeadlessTrace trace;   // after `emu`: it drains one last time before the machine goes
+    if (!plan.tracePath.empty()) {
+        trace.open(emu, plan.tracePath);
+        g_headlessTrace = &trace;
+    }
 
     // Machine config: apply the preset (RAM + cards + BASIC ROM) immediately —
     // no GUI deferred plug — then explicit --enable/--disable overrides, then
@@ -1081,7 +1202,7 @@ static int runHeadless(pom1::CliPlan& plan)
     // Input-movie replay (--movie-play): the movie brings its own machine
     // state and its own budget, so it runs instead of the captures below.
     if (!plan.moviePlayPath.empty()) {
-        const int rc = playMovieHeadless(emu, plan);
+        const int rc = playMovieHeadless(emu, plan, display);
         saveTapeOnExit(emu, plan);
         return rc;
     }
@@ -1092,7 +1213,7 @@ static int runHeadless(pom1::CliPlan& plan)
     // uses (GraphicsCard::render / the TMS9918 progressive raster), so a headless
     // capture is pixel-identical to the GUI — the basis for automated graphics
     // regression (golden-image diff). The logged FNV hash is a file-free golden.
-    if (!plan.dumpGen2Path.empty() || !plan.dumpTmsPath.empty()) {
+    if (dumping) {
         // Settle the frame: deterministic (run exactly N emulated cycles —
         // host-independent) when --dump-after-cycles is given, else a wall-clock
         // sleep. The cycle path is the one to use for golden-image regression.
@@ -1112,7 +1233,7 @@ static int runHeadless(pom1::CliPlan& plan)
             runCyclesWithTimedPastes(emu, budget, plan.timedPastes);
         }
         else if (plan.dumpAfterCycles > 0)
-            emu.runCyclesSync(static_cast<uint64_t>(plan.dumpAfterCycles));
+            runCounted(emu, static_cast<uint64_t>(plan.dumpAfterCycles));
         else if (plan.dumpSettleMs > 0)
             std::this_thread::sleep_for(std::chrono::milliseconds(plan.dumpSettleMs));
         if (emu.isDramRefreshEnabled()) {
@@ -1142,6 +1263,11 @@ static int runHeadless(pom1::CliPlan& plan)
             ok &= dumpRgbaPng("TMS9918", plan.dumpTmsPath, snap.tms9918.framebuffer.data(),
                               TMS9918::kFullWidth, TMS9918::kFullHeight);
         }
+        if (!plan.dumpTextPath.empty()) {
+            const std::vector<uint32_t> px = display.picture();
+            ok &= dumpRgbaPng("TEXT", plan.dumpTextPath, px.data(),
+                              pom1::Apple1Terminal::kRasterWidth, pom1::Apple1Terminal::kRasterHeight);
+        }
         saveTapeOnExit(emu, plan);
         return ok ? 0 : 1;
     }
@@ -1159,7 +1285,7 @@ static int runHeadless(pom1::CliPlan& plan)
         runCyclesWithTimedPastes(emu, budget, plan.timedPastes);
     }
     else if (plan.exitAfterCycles > 0) {
-        emu.runCyclesSync(static_cast<uint64_t>(plan.exitAfterCycles));
+        runCounted(emu, static_cast<uint64_t>(plan.exitAfterCycles));
     }
 
     // Bounded run (--exit-after-cycles): the machine booted, every plugged card
@@ -1185,6 +1311,7 @@ static int runHeadless(pom1::CliPlan& plan)
     while (!g_headlessStop.load()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         maintainAudio(audio, savedAudioPeriod);
+        if (g_headlessTrace) g_headlessTrace->drain();
     }
     saveTapeOnExit(emu, plan);
     pom1::log().info("POM1", "headless shutdown");
@@ -1616,6 +1743,7 @@ int main(int argc, char* argv[])
         mainWindow.setSaveTapePath(plan.saveTapePath, plan.saveTapeProfile);
     if (!plan.symbolsPath.empty())
         mainWindow.loadSymbols(plan.symbolsPath);
+    mainWindow.showWindowsAtStart(plan.showWindows);
     if (plan.cpuMax)
         mainWindow.setCpuMaxSpeedOnBoot(true);
     if (plan.fullscreen)
@@ -1775,7 +1903,7 @@ int main(int argc, char* argv[])
             glfwSetWindowSize(c->window, targetW, targetH);
         }
 
-        c->mainWindow->beforeFrame();   // a preset picked last frame lands between frames
+        c->mainWindow->beforeFrame();   // the layout half of a preset switch lands between frames
         pom1::renderer()->beginFrame();
         ImGui_ImplGlfw_NewFrame();
 
@@ -1841,9 +1969,10 @@ int main(int argc, char* argv[])
         }
 
         // Start the Dear ImGui frame
-        mainWindow.beforeFrame();   // a preset picked last frame lands between frames
+        mainWindow.beforeFrame();   // the layout half of a preset switch lands between frames
         pom1::renderer()->beginFrame();
         ImGui_ImplGlfw_NewFrame();
+        injectUiEvents(plan.uiEvents, mainWindow);   // --ui-event: after the backend's own, so they win this frame
         ImGui::NewFrame();
 
         // Render application
