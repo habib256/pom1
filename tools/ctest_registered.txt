@@ -1,5 +1,5 @@
 # The tests ctest must REGISTER, by name -- checked by
-# tools/check_ctest_inventory.py on the Linux CI job and in release.yml's
+# tools/check_ctest_inventory.py on the three desktop CI jobs and in release.yml's
 # quality gate, after configure and before ctest.
 #
 # A RATCHET: it grows when a test is added (`check_ctest_inventory.py build

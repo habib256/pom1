@@ -41,8 +41,11 @@ on:
     # the top-of-hour surge on shared runners (same convention as ci.yml).
     - cron: "43 4 * * 1"
 
+# Read by default; `publish` alone asks for write. A packaging job runs build
+# scripts and third-party toolchains and has no business holding a token that
+# can rewrite a Release.
 permissions:
-  contents: write          # publish job attaches packages to the Release
+  contents: read
 
 env:
   POM1_REQUIRE_CC65: "1"   # every packager must end with a verified asm+C cc65 bundle
@@ -620,6 +623,8 @@ jobs:
     needs: [quality, linux, raspberry, macos, windows]
     runs-on: ubuntu-latest
     if: github.ref_type == 'tag'
+    permissions:
+      contents: write        # attaches packages to the Release
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

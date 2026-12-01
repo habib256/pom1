@@ -43,6 +43,16 @@ contient que des corrections courtes.
   `tools/ctest_registered.txt` n'est plus enregistré du tout (treize blocs de
   `tests/CMakeLists.txt` dépendent de `Python3_FOUND`). Leurs analyseurs ont
   leurs propres tests : `ctest_guards_selftest`, `ctest_inventory_selftest`.
+- **Trois trous du lot, refermés à la relecture.** L'inventaire n'était appelé
+  que par le job Linux, alors que la liste porte des noms par plateforme : les
+  jobs macOS et Windows l'appellent aussi (`-C Release` sous MSVC).
+  `nightly-alert` ne dépendait que de sanitizers, fuzz et couverture, alors que
+  le `schedule` relance aussi linux, macos, windows et wasm : les sept sont dans
+  ses `needs`. Et `release.yml` donnait `contents: write` à tout le workflow ;
+  c'est `read` par défaut, `write` pour `publish` seul. **Les étapes macOS et
+  Windows n'ont encore tourné sur aucun runner.**
+- `CLAUDE.md` et `doc/TESTING.md` annonçaient `controller_public_methods` à 203 ;
+  la baseline est à 206 depuis les movies (1.9.8).
 
 ## [1.9.8] — 2026-11-16 — « Ghost Cycles »
 

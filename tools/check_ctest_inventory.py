@@ -14,6 +14,7 @@ It is a RATCHET: it grows when a test is added, and a name leaves it only in
 the commit that deletes the test.
 
   tools/check_ctest_inventory.py build
+  tools/check_ctest_inventory.py build -C Release   # multi-config generator (MSVC)
   tools/check_ctest_inventory.py build --update     # add newly registered names
   tools/check_ctest_inventory.py --self-test
 """
@@ -55,8 +56,13 @@ def parse_ctest_n(text):
     return {m.group(1) for m in map(NAME_LINE.match, text.splitlines()) if m}
 
 
-def registered(build_dir):
-    proc = subprocess.run(["ctest", "-N", "--test-dir", build_dir],
+def registered(build_dir, config=None):
+    # -C matters under a multi-config generator (MSVC): the CI jobs there run
+    # `ctest -C Release`, and the listing should be asked the same question.
+    cmd = ["ctest", "-N", "--test-dir", build_dir]
+    if config:
+        cmd += ["-C", config]
+    proc = subprocess.run(cmd,
                           capture_output=True, text=True, encoding="utf-8",
                           errors="replace", check=False)
     if proc.returncode != 0:
@@ -83,7 +89,8 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     try:
-        have = registered(argv[1])
+        config = argv[argv.index("-C") + 1] if "-C" in argv[:-1] else None
+        have = registered(argv[1], config)
     except (RuntimeError, OSError) as exc:
         print(f"check_ctest_inventory: {exc}", file=sys.stderr)
         return 2

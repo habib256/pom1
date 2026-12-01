@@ -170,6 +170,11 @@ jobs:
           cmake -S . -B build -DPOM1_WERROR=ON
           cmake --build build -j"$(sysctl -n hw.ncpu)"
 
+      # The list carries per-platform names (`imgui_pin_sync linux macos`); a
+      # check that runs on Linux only never reads the `macos` ones.
+      - name: Every listed test is registered (tools/ctest_registered.txt)
+        run: python3 tools/check_ctest_inventory.py build
+
       - name: Run ctest (Metal build)
         # The suite used to run on Linux only: this job built 50 test binaries
         # and threw them away. "It links on macOS" is not "it works on macOS",
@@ -254,6 +259,10 @@ jobs:
                 -DVCPKG_TARGET_TRIPLET=x64-windows-static \
                 -DPOM1_WERROR=ON
           cmake --build build --config Release -j
+
+      - name: Every listed test is registered (tools/ctest_registered.txt)
+        shell: bash
+        run: python tools/check_ctest_inventory.py build -C Release
 
       - name: Run ctest
         # Until august 2026 NOT ONE POM1 test had ever executed on Windows: this
@@ -599,14 +608,16 @@ jobs:
 
   # ── A red scheduled run is seen by somebody ──────────────────────────────────
   # sanitizers, fuzz and coverage run on `schedule` only. Push CI is a separate
-  # run and stays green, so a red night used to notify nobody. This opens an
+  # run and stays green, so a red night used to notify nobody. The four push
+  # jobs are in `needs` too: the schedule re-runs them, and a night that is red
+  # only because a runner image moved is still a red night. This opens an
   # issue — which notifies the repository's watchers — or comments on the open
   # one, so a string of red nights is one thread. `gh` ships on the runner
   # image: no third-party action, nothing more to pin. Scheduled runs only — a
   # manual dispatch has someone watching it. Ported from POM2's ci.yml.
   nightly-alert:
     name: Report a red nightly
-    needs: [sanitizers, fuzz, coverage]
+    needs: [linux, macos, windows, wasm, sanitizers, fuzz, coverage]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -626,7 +637,7 @@ jobs:
           body_file=$(mktemp)
           log_file=$(mktemp)
           trap 'rm -f "$body_file" "$log_file"' EXIT
-          printf 'A scheduled job (sanitizers, fuzz or coverage) failed on %s: %s\n\n' "$COMMIT" "$RUN_URL" > "$body_file"
+          printf 'A scheduled job failed on %s: %s\n\n' "$COMMIT" "$RUN_URL" > "$body_file"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
             --jq '.jobs[] | select(.conclusion == "failure") | "- " + .name + ": " + ([.steps[] | select(.conclusion == "failure") | .name] | join(", "))' \
             >> "$body_file" || printf 'Job details unavailable; see the run above.\n' >> "$body_file"
