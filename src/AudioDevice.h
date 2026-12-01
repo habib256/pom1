@@ -28,7 +28,9 @@
 #include <vector>
 #include "AudioBufferLadder.h"
 #include "AudioDeviceWatch.h"
+#include "AudioMix.h"
 #include "AudioService.h"        // AudioSource + the pom1::IAudioService seam
+#include "WavRecorder.h"
 #include "RealtimeDiagnostics.h"
 
 #if !POM1_IS_WASM
@@ -61,6 +63,24 @@ public:
     /// production matches what the OS consumes — otherwise music tempo
     /// drifts by the rate ratio. WASM always returns kSampleRate.
     uint32_t getActualSampleRate() const override { return actualSampleRate; }
+
+    // Master stage (AudioMix.h). Written by the UI thread, read by the audio
+    // callback: two atomics, and the callback ramps toward what it reads.
+    void  setMasterMuted(bool muted) override { masterMuted_.store(muted, std::memory_order_relaxed); }
+    bool  masterMuted() const override { return masterMuted_.load(std::memory_order_relaxed); }
+    void  setMasterVolume(float v) override { masterVolume_.store(pom1::clampMasterVolume(v), std::memory_order_relaxed); }
+    float masterVolume() const override { return masterVolume_.load(std::memory_order_relaxed); }
+    // Record what is played — post-master, post-clamp — to a 16-bit mono WAV
+    // (WavRecorder.h). The audio thread only pushes into a ring; the file is
+    // written by whoever calls maintain(), and published on stopRecording().
+    bool startRecording(const std::string& utf8Path, std::string& error);
+    bool stopRecording(std::string& error);
+    bool isRecording() const { return writer_.isOpen(); }
+    uint64_t recordedFrames() const { return writer_.framesWritten(); }
+    uint64_t recordingDroppedSamples() const { return captureRing_ ? captureRing_->droppedSamples() : 0; }
+
+    /// Post-clamp peak of what was last played, with a short release.
+    float outputPeak() const { return mixState_.peak.load(std::memory_order_relaxed); }
 
     /// Called from the audio callback — mixes all sources into output.
     void mixSources(float* output, int frameCount) override;
@@ -138,6 +158,14 @@ private:
     std::atomic<unsigned> activeSourceSnapshot{0};
     std::array<std::atomic<unsigned>, 2> sourceReaders{{0, 0}};
     std::vector<float> tmpBuf;
+    std::atomic<bool>  masterMuted_{false};
+    std::atomic<float> masterVolume_{1.0f};
+    pom1::MixBusState  mixState_;
+    // Allocated on the first recording and never freed before the device: the
+    // audio thread may still hold the pointer it read a moment ago.
+    std::unique_ptr<pom1::AudioCaptureRing> captureRing_;
+    std::atomic<pom1::AudioCaptureRing*>    capture_{nullptr};
+    pom1::WavFileWriter                     writer_;
     bool audioAvailable = false;
     uint32_t actualSampleRate = kSampleRate;
     int preferredLatencyMs_ = 0;   // 0 = miniaudio's default cushion

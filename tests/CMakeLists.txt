@@ -1879,6 +1879,42 @@ add_test(NAME deterministic_run_smoke
          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 set_tests_properties(deterministic_run_smoke PROPERTIES TIMEOUT 30)
 
+# debug_seams_smoke -- the debugger's three pure seams: DebugSession.h
+# (breakpoints with owners, conditions and pass counts; the resume amnesty and
+# its interrupt-at-the-boundary case; watch values; profile; history),
+# WatchList.h and DisasmListing.h. No CPU, no UI.
+add_executable(test_debug_seams debug_seams_smoke_test.cpp)
+target_include_directories(test_debug_seams PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME debug_seams_smoke COMMAND test_debug_seams WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_tests_properties(debug_seams_smoke PROPERTIES TIMEOUT 10)
+
+# debugger_steps_smoke -- the same debugger against the real 6502, through the
+# controller's one structured command: Step Over and Step Out on a routine that
+# returns past inline data (the old "run until PC+3" never came back), owned
+# breakpoints, a watchpoint with a value, the profile, and one step run by the
+# emulation thread itself.
+add_executable(test_debugger_steps
+    debugger_steps_smoke_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/EmulationController.cpp
+    ${CMAKE_SOURCE_DIR}/src/EmulationController_State.cpp
+    ${CMAKE_SOURCE_DIR}/src/EmulationController_Machine.cpp
+    ${CMAKE_SOURCE_DIR}/src/EmulationController_Cards.cpp
+    ${CMAKE_SOURCE_DIR}/src/RewindBuffer.cpp
+    ${CMAKE_SOURCE_DIR}/src/SnapshotPublisher.cpp
+    ${CMAKE_SOURCE_DIR}/src/KeyboardController.cpp
+    ${POM1_TEST_CORE_SOURCES}
+)
+target_include_directories(test_debugger_steps PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/imgui
+)
+target_link_libraries(test_debugger_steps PRIVATE libresidfp_static)
+if(WIN32)
+    target_link_libraries(test_debugger_steps PRIVATE ws2_32)
+endif()
+add_test(NAME debugger_steps_smoke COMMAND test_debugger_steps WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_tests_properties(debugger_steps_smoke PROPERTIES TIMEOUT 30)
+
 # input_movie_smoke -- an input movie recorded on a live machine (DRAM refresh
 # on, keys typed in real time) replays to the same state on a live and on a
 # deterministic machine, cycle for cycle, and a tampered one reports Diverged.
@@ -3389,3 +3425,14 @@ if(pom1_lane_missing)
     message(STATUS
         "POM1: devtools tests not declared in this configuration: ${pom1_lane_missing}")
 endif()
+
+# audio_mix_law -- the master stage (AudioMix.h): a mute or a volume change is a
+# 5 ms ramp, never a step; gain comes before the clamp; a session that starts
+# muted starts silent. Pure, then through the real AudioDevice::mixSources.
+pom1_add_smoke_test(test_audio_mix_law audio_mix_law_test.cpp audio_mix_law TIMEOUT 10)
+
+# wav_recorder_smoke -- WavRecorder.h: the 16-bit file (header, clamp, published
+# only on close, nothing left on discard), the capture ring the audio thread
+# pushes into, the cycle-to-sample clock, and a take recorded through the real
+# AudioDevice::mixSources -- post-master, so a muted machine records silence.
+pom1_add_smoke_test(test_wav_recorder wav_recorder_smoke_test.cpp wav_recorder_smoke TIMEOUT 10)

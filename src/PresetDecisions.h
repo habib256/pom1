@@ -260,6 +260,17 @@ struct PendingWozRun {
     }
 };
 
+/// A preset switch asked for from INSIDE a frame, applied before the next one.
+/// Applying a preset clears ImGui's window settings and loads another ini; done
+/// from a menu item, half of that frame's windows were already submitted under
+/// the old layout and the rest under the new one. The gesture only records the
+/// index; the frame loop takes it before `NewFrame`. Last request wins.
+struct PendingPresetSwitch {
+    int index = -1;
+    constexpr void request(int i) { if (i >= 0) index = i; }
+    constexpr int take() { const int i = index; index = -1; return i; }
+};
+
 } // namespace pom1::presets
 
 #endif // POM1_PRESET_DECISIONS_H

@@ -1,4 +1,5 @@
 // POM1 host for the portable bench. See Pom1BenchHost.h.
+#include "DebugSession.h"
 #include "Pom1BenchHost.h"
 #include "Utf8Path.h"
 #include "ResourceLocator.h"
@@ -1369,7 +1370,7 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
     // before it links; only a machine change (invalidate) drops it.
     if (dbg_.beginRebuild(machineBp()) >= 0) {
         if (auto* emuBp = mw_->emulation.get())
-            emuBp->clearCpuBreakpoint();     // ours, and its address is moving
+            emuBp->debugCommand(pom1::debug::clearOwned(pom1::debug::Owner::Bench));   // ours, and its address is moving
     }
     // Re-arm the remembered line against the FRESH table. Must run after the
     // LAST machine reset of its path: loadBinary() and hardReset() both reach
@@ -1385,7 +1386,7 @@ bench::BuildResult Pom1BenchHost::build(int target, const std::string& src, cons
         const auto re = dbg_.rearm();
         if (!re.ok)
             return;
-        emuRe->setCpuBreakpoint(re.address);
+        emuRe->debugCommand(pom1::debug::breakAt(re.address, pom1::debug::Owner::Bench));
         char note[96];
         std::snprintf(note, sizeof(note),
                       "[ok] breakpoint re-armed at line %d ($%04X)\n",
@@ -2389,8 +2390,7 @@ void Pom1BenchHost::cpuRun()
     // the latch says. "Stopped, parked exactly on the armed address" is the
     // whole condition.
     auto* emu = mw_->emulation.get();
-    if (emu && !mw_->cpuRunning && emu->hasCpuBreakpoint() &&
-        mw_->uiSnapshot.programCounter == emu->getCpuBreakpoint())
+    if (emu && !mw_->cpuRunning && emu->debugState().at(mw_->uiSnapshot.programCounter))
         mw_->stepCpu();
     mw_->startCpu();  // resume free-running (same as the CPU menu's Run)
 }
@@ -2408,10 +2408,12 @@ bool Pom1BenchHost::cpuIsRunning() const
 Pom1BenchHost::MachineBpOf Pom1BenchHost::machineBp() const
 {
     pom1::BenchDebugSession::MachineBp m;
-    if (auto* emu = mw_->emulation.get(); emu && emu->hasCpuBreakpoint()) {
-        m.armed = true;
-        m.address = emu->getCpuBreakpoint();
-    }
+    // The Bench's OWN breakpoint: the user's, set in the debugger, are not its to move.
+    if (auto* emu = mw_->emulation.get())
+        if (const auto* bp = emu->debugState().first(pom1::debug::Owner::Bench)) {
+            m.armed = true;
+            m.address = bp->address;
+        }
     return m;
 }
 
@@ -2430,7 +2432,7 @@ void Pom1BenchHost::dropDebugSession()
     // is left strictly alone (markerLine answers -1 for it).
     if (dbg_.markerLine(machineBp()) >= 0) {
         if (auto* emu = mw_->emulation.get())
-            emu->clearCpuBreakpoint();
+            emu->debugCommand(pom1::debug::clearOwned(pom1::debug::Owner::Bench));
     }
     dbg_.invalidate();
 }
@@ -2462,10 +2464,11 @@ int Pom1BenchHost::toggleLineBreakpoint(int line)
     const auto res = dbg_.toggle(line, machineBp());
     switch (res.kind) {
     case pom1::BenchDebugSession::Toggle::Armed:
-        emu->setCpuBreakpoint(res.address);   // the machine's single breakpoint
+        emu->debugCommand(pom1::debug::clearOwned(pom1::debug::Owner::Bench));   // one LINE breakpoint at a time
+        emu->debugCommand(pom1::debug::breakAt(res.address, pom1::debug::Owner::Bench));
         return res.line;
     case pom1::BenchDebugSession::Toggle::Cleared:
-        emu->clearCpuBreakpoint();
+        emu->debugCommand(pom1::debug::clearOwned(pom1::debug::Owner::Bench));
         return -1;
     case pom1::BenchDebugSession::Toggle::NoCode:
         break;

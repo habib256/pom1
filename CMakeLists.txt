@@ -402,6 +402,7 @@ set(SOURCES
     ${POM1_SRC_DIR}/TapePulseDecoder.cpp
     ${POM1_SRC_DIR}/AsciiArt.cpp
     ${POM1_SRC_DIR}/AsciiArtWindow_ImGui.cpp
+    ${POM1_SRC_DIR}/DebuggerPanels_ImGui.cpp
     ${POM1_SRC_DIR}/ResourceLocator.cpp
     ${POM1_SRC_DIR}/MemorySnapshot.cpp
     ${POM1_SRC_DIR}/MemoryViewer_ImGui.cpp

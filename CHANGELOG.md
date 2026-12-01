@@ -10,6 +10,73 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 
 ## [Unreleased]
 
+### Repris de POM2 — lot C : le débogueur, et trois brouillons audio finis
+
+- **Points d'arrêt multiples, avec propriétaire et conditions** (`src/DebugSession.h`,
+  pur). Jusqu'à 32, chacun avec une condition sur un registre (A, X, Y, SP, P)
+  et un nombre de passages à ignorer. Le point d'arrêt de ligne du DevBench et
+  ceux de l'utilisateur ne partagent plus une case unique : chacun a son
+  propriétaire, et le DevBench ne déplace que le sien. Ils survivent à un reset.
+- **Step Over, Step Out et Run-to tournent sur le fil d'émulation.** L'ancien
+  Step Over attendait `PC+3` en tenant `stateMutex` sur le fil d'interface,
+  jusqu'à cinq millions de cycles ; une routine qui rend la main après des
+  données en ligne (`PLA PLA … PHA PHA RTS`) ne revenait jamais à `PC+3`. Le
+  retour est maintenant suivi par cadre de pile, règles reprises des chasses aux
+  bugs de POM2. Stop interrompt un pas en cours.
+- **Reprendre sur un point d'arrêt exécute l'instruction une fois**, même si une
+  interruption tombe à cet instant : son traitant ne consomme pas l'amnistie
+  (sinon Continue ne faisait rien, pour toujours sous une IRQ maintenue).
+- **Point de surveillance conditionné par la valeur** : s'arrêter seulement
+  quand l'octet vaut une valeur donnée après l'accès. Décidé dans le contrôleur ;
+  la façade `Memory` n'apprend rien.
+- **Fenêtre Watch** (`src/WatchList.h`) : des adresses suivies sans arrêter la
+  machine, en octet, mot ou binaire, un changement surligné. La liste est gardée
+  dans `ini/ui.settings`.
+- **Compteur de cycles avec repère** dans le débogueur (`emulatedCycles` dans le
+  snapshot) : marquer à l'entrée d'une routine, lire à sa sortie.
+- **Fenêtre Disassembly** (`src/DisasmListing.h`) : listing autour du PC,
+  gouttière cliquable pour poser un point d'arrêt, « Run to here », « Set the PC
+  here ». Les lignes au-dessus du PC sont une estimation, et l'en-tête le dit.
+- **Fenêtre Profiler** : visites et cycles par adresse, export callgrind
+  (`logs/pom1-profile.callgrind`), les 256 dernières instructions avec leurs
+  registres, et une carte de chaleur d'exécution par page. Un appel par
+  instruction quand c'est armé, une branche prédite sinon.
+- **Cross-développement en ligne de commande** : après `--snapshot-load`, un
+  `--load` binaire est greffé dans la machine restaurée (ni reset, ni pile
+  perdue) et `--run` ne déplace que le PC ; la machine est tenue du premier au
+  dernier verbe. `--symbols <fichier>` charge les étiquettes au démarrage.
+- **Façade du contrôleur** : cinq méthodes (`set`/`clear`/`has`/`getCpuBreakpoint`,
+  `stepOverCpu`) remplacées par `debugCommand`, `debugState` et `debugReport`.
+  `controller_public_methods` descend de 205 à 203 ; une nouvelle fonction de
+  débogage est un verbe, pas une méthode.
+- **Volume et mute maîtres** (`src/AudioMix.h`, Settings ▸ Mute Sound / Volume) :
+  un seul gain pour tout ce que joue la machine, atteint par une rampe de 5 ms —
+  couper un SID à pleine échelle en un échantillon est un clic.
+- **`--record-wav <fichier>`** (`src/WavRecorder.h`) : ce que joue la machine,
+  après le volume maître, dans un WAV 16 bits mono, écrit dans un fichier
+  temporaire et publié à la sortie.
+- **Un preset choisi au menu ou à la palette est appliqué entre deux trames**
+  (`PendingPresetSwitch`) : il vidait et rechargeait l'ini d'ImGui au milieu
+  d'une trame.
+- **WASM** : les aides de l'échelle de tampon audio étaient sous
+  `#if !POM1_IS_WASM` alors que le chemin commun les appelle ; le job wasm ne
+  compilait plus.
+
+Tests : `debug_seams_smoke` (le modèle, sans CPU), `debugger_steps_smoke` (le
+vrai 6502 à travers le contrôleur, dont un pas exécuté par le fil d'émulation),
+`audio_mix_law`, `wav_recorder_smoke`, et `cli_dispatcher_smoke` §D1b.
+
+**Non essayé à la souris** : les fenêtres Watch, Disassembly et Profiler, la
+nouvelle zone des points d'arrêt et les entrées Mute / Volume n'ont été que
+compilées. Leur logique est testée ; leur dessin ne l'est pas.
+
+**Cliquets** : `sources_outside_test_devices` 91 → 92 (`DebuggerPanels_ImGui.cpp`,
+les trois fenêtres hors de `MainWindow`), `controller_lines` 3418 → 3442 (le
+câblage de `debugCommand`, la décision d'arrêt après une tranche, le pas
+synchrone d'une machine déterministe), fan-out d'`EmulationController.h` 22 → 24
+(les panneaux et `debugger_steps_smoke`). En sens inverse :
+`controller_public_methods` 205 → 203, `mainwindow_lines` 17435 → 17371.
+
 ### Repris de POM2 — lot 1 : chemins Windows, canal de contrôle, portes de CI
 
 Premier lot d'une comparaison systématique avec POM2 1.3.0 (quatre axes :

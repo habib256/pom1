@@ -19,15 +19,15 @@
     "MainWindow_Presets.cpp -> Pom1BenchHost.h"
   ],
   "metric_ceilings": {
-    "controller_lines": 3418,
-    "controller_public_methods": 205,
-    "mainwindow_lines": 17435,
+    "controller_lines": 3442,
+    "controller_public_methods": 203,
+    "mainwindow_lines": 17371,
     "memory_lines": 4081,
     "memory_public_methods": 190,
-    "sources_outside_test_devices": 91
+    "sources_outside_test_devices": 92
   },
   "header_fanout_ceilings": {
-    "EmulationController.h": 22,
+    "EmulationController.h": 24,
     "GraphicsCard.h": 12,
     "MainWindow_ImGui.h": 18,
     "Memory.h": 61

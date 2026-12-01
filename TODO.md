@@ -25,7 +25,7 @@ contribuer : [`CONTRIBUTING.md`](CONTRIBUTING.md). Invariants et pièges :
 
 ## Où en est le projet
 
-169 tests verts (~2 min en parallèle), deux oracles CPU cycle-exacts, quatre campagnes de
+173 tests verts (~2 min en parallèle), deux oracles CPU cycle-exacts, quatre campagnes de
 fuzzing dont deux ont trouvé de vrais défauts, ordre des verrous prouvé, cinq
 tiers de CI en warnings-as-errors. Un clone neuf compile et passe la suite.
 
@@ -72,7 +72,7 @@ avant de coder.
 
 Livré (`CHANGELOG.md`). Reste :
 
-- [ ] **Appliquer un preset entre deux trames** `[M · nice]` — le filtre des `DockId` orphelins est livré ; `applyMachineConfig` vide et recharge toujours l'ini en pleine trame (menu, palette, DevBench). Le mettre en file et l'exécuter avant `NewFrame`.
+- [ ] **Preset changé par le DevBench : encore en pleine trame** `[M · nice]` — les presets choisis au menu et à la palette sont appliqués entre deux trames (`PendingPresetSwitch`). Le DevBench (`Pom1BenchHost::applyTargetPreset`) applique toujours le sien sur-le-champ : la compilation et le chargement qui suivent dans la même fonction ont besoin de la machine prête. Le mettre en file demande de couper `build()` en deux temps.
 
 ### Lot B — cadence audio
 
@@ -84,15 +84,14 @@ Livré (`CHANGELOG.md`). Reste ce qu'aucun test ne peut faire :
 
 ### Lot C — débogueur
 
-- [ ] **Fenêtre Watch** `[S · solid]` — une liste d'adresses suivies sans arrêter la machine (octet / mot / binaire, surlignage d'un changement). Seam pur `WatchList.h`, lit `uiSnapshot.memory`, aucune méthode de façade. Modèle : `DebuggerWatchList.h`.
-- [ ] **Compteur de cycles avec repère** `[S · solid]` — publier `emulatedCycles_` dans `EmulationSnapshot` (un champ, pas une méthode) et l'afficher avec un repère remis à zéro, pour mesurer une routine.
-- [ ] **Cross-développement en ligne de commande** `[M · solid]` — `--snapshot-load` puis `--load` puis `--run`, machine tenue entre les deux ; `--symbols`. Le point d'arrêt survit désormais à un chargement (lot A) ; reste le chargement sans reset des registres ni de la pile. `--symbols` vise le `MemoryViewer`, que le dispatcher ne doit pas atteindre : passer par la file des actions différées de l'UI. Modèle : `ProgramLoad.{h,cpp}`.
-- [ ] **Points d'arrêt multiples avec conditions** `[M · solid]` — plusieurs BP, condition sur un registre, sur la valeur lue ou écrite, N passages ignorés. **Remplacer** les cinq méthodes `*CpuBreakpoint` par une commande structurée : `controller_public_methods` ne doit pas monter. La condition sur la valeur d'un watchpoint s'évalue dans le contrôleur, `Memory` restant gelée. Libère au passage le DevBench, bâti autour d'un unique point d'arrêt partagé.
-- [ ] **Step Out, Run-to-cursor, Step Over correct** `[M · solid]` — sur le fil d'émulation, pas sur le fil UI sous `stateMutex` (jusqu'à 5 M de cycles aujourd'hui) ; le Step Over actuel suppose un retour à PC+3. Les cycles passent par `runCpuCounted()` ; aucun raccourci CTRL+lettre.
-- [ ] **Listing de désassemblage dans le débogueur** `[M · nice]` — gouttière, clic pour poser un point d'arrêt, « Run to here », « Set the PC here ». Extraire le rendu du `MemoryViewer`. Modèles : `DisasmListing`, `DebugAddressMenu.h`.
-- [ ] **Profileur, historique d'instructions, trace fichier** `[M · nice]` — visites et cycles par PC, export callgrind, 256 dernières instructions. Coût nul quand c'est désarmé (choix de boucle par tranche) ; à vérifier avec `measured_cpu_rate_smoke`.
-- [ ] **Memory Heatmap** `[M · nice]` — lecture / écriture / exécution par octet, 64 Ko dans une grille 256×256. Coûte +1 sur la façade `Memory` gelée, à justifier ou à contourner ; exclure les accès factices NMOS (`inDummyAccess()`).
-- [ ] **Step Back par le rewind** `[L · nice]` — le plus coûteux : barrières à poser sur toute E/S hôte (Terminal Card, Wi-Fi, écritures microSD/CFFA1/IEC, RTC, cassette, télémétrie), son coupé pendant le rejeu, interaction avec le re-recording des movies. À ne prendre qu'après les points d'arrêt multiples.
+Livré (`CHANGELOG.md`) : points d'arrêt multiples, Step Over / Out / Run-to sur le fil d'émulation, Watch, compteur de cycles, listing, profileur et historique, cross-développement en ligne de commande. Reste :
+
+- [ ] **Essayer les fenêtres du débogueur à la main** `[S · solid]` — Watch, Disassembly, Profiler, la zone des points d'arrêt, Settings ▸ Mute / Volume : compilées, logique testée, jamais affichées. Vérifier la mise en page au zoom 100 % et 150 %, la molette du listing, les menus contextuels.
+- [ ] **Step Over / Out / Run-to par le canal de contrôle** `[S · solid]` — `debugCommand` les exécute déjà sur une machine déterministe ; il manque les verbes `stepover`, `stepout`, `runto` dans `CommandPort.cpp`.
+- [ ] **Lecture sans effet de bord du bus** `[S · nice]` — le suivi de pile lit le miroir plat de la RAM : dans une ROM hors miroir (firmware CFFA1) Step Over suit de mauvais opcodes. Demande une lecture de bus sans effet de bord, que `Memory` (façade gelée) n'a pas.
+- [ ] **Memory Heatmap en lecture et écriture** `[M · nice]` — la chaleur d'EXÉCUTION par page est livrée (Profiler ▸ Heat). Lecture et écriture par octet demandent un crochet sur chaque accès bus : +1 sur la façade `Memory`, ou 70 sites dans `M6502.cpp`. À justifier avant de coder ; exclure les accès factices NMOS (`inDummyAccess()`).
+- [ ] **Trace d'instructions en continu vers un fichier** `[M · nice]` — l'historique garde 256 instructions et s'enregistre à la demande. Une trace continue demande un tampon vidé hors de `stateMutex`.
+- [ ] **Step Back par le rewind** `[L · nice]` — le plus coûteux : barrières à poser sur toute E/S hôte (Terminal Card, Wi-Fi, écritures microSD/CFFA1/IEC, RTC, cassette, télémétrie), son coupé pendant le rejeu, interaction avec le re-recording des movies.
 
 ### Lot D — movies et snapshots
 
@@ -108,7 +107,7 @@ Complète la case « Movies : finir l'export longplay » de la section 1.
 ### Lot E — interface
 
 - [ ] **File ▸ Copy screen text** `[S · solid]` — le pendant de Paste sur une machine purement texte. Seam pur `ScreenText.h` (grille 40×24 → texte), réutilisable par le verbe `screen` du canal de contrôle. Menu et palette seulement : pas de Ctrl+C.
-- [ ] **Bouton mute global** `[S · solid]` — un `atomic<bool>` lu dans `AudioDevice::mixSources`, `setMasterMuted` sur `IAudioService`. L'icône haut-parleur de la barre d'outils branche aujourd'hui la carte SID : lui donner une autre icône.
+- [ ] **Mute dans la barre d'outils** `[S · nice]` — le mute et le volume maîtres sont livrés (Settings ▸ Mute Sound / Volume, `AudioMix.h`). L'icône haut-parleur de la barre d'outils branche toujours la carte SID : lui donner une autre icône et faire du haut-parleur le mute.
 - [ ] **Capture d'écran utilisateur** `[S · nice]` — numérotée, écriture atomique, image émulée avant CRT. F9 est pris par la palette. Modèle : `ScreenshotExport`.
 - [ ] **View ▸ Layout : « Previous layout » et layouts personnels** `[M · solid]` — Reset supprime aujourd'hui les fichiers sans retour, et un arrangement de travail se refait pour chacun des 13 presets. Porter `UserLayouts.h` (pur). Ne jamais capturer un mode plein écran ; charger entre deux trames (lot A).
 - [ ] **Menu View et raccourci plein écran** `[M · nice]` — le plein écran ne passe que par une case de Settings ou `--fullscreen`, et Settings est un fourre-tout. `Command::ToggleFullscreen` dans `ShortcutTable.h` ; F9 et F10 sont pris.

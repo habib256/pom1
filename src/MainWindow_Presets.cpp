@@ -1356,6 +1356,9 @@ MainWindow_ImGui::windowRegistry()
         { "SiliconStrict",        "Silicon Strict Inspector",                  &MW::showSiliconStrictWindow,K::Tool,        true  , &MW::renderSiliconStrictWindow, CardId::Invalid, false, DockSlot::Right, /*resetOnPresetSwitch*/ false },
         { "MemoryViewer",         "Memory Viewer",                             &MW::showMemoryViewer,       K::Tool,        true, nullptr, CardId::Invalid, false, DockSlot::Right, /*resetOnPresetSwitch*/ false },
         { "Debugger",             "CPU Debug Console",                         &MW::showDebugger,           K::Tool,        true, nullptr, CardId::Invalid, false, DockSlot::Bottom, /*resetOnPresetSwitch*/ false },
+        { "Watch",                "Watch",                                     &MW::showWatch,              K::Tool,        true, &MW::renderWatchWindow,       CardId::Invalid, false, DockSlot::Float, /*resetOnPresetSwitch*/ false },
+        { "Disassembly",          "Disassembly",                               &MW::showDisassembly,        K::Tool,        true, &MW::renderDisassemblyWindow, CardId::Invalid, false, DockSlot::Float, /*resetOnPresetSwitch*/ false },
+        { "Profiler",             "Profiler",                                  &MW::showProfiler,           K::Tool,        true, &MW::renderProfilerWindow,    CardId::Invalid, false, DockSlot::Float, /*resetOnPresetSwitch*/ false },
         { "RewindTimeline",       "State Rewind",                              &MW::showRewindTimeline,     K::Tool,        true  , &MW::renderRewindTimelineWindow, CardId::Invalid, /*desktopOnly*/ true, DockSlot::Right, /*resetOnPresetSwitch*/ false },
         { "MemoryMapGrid",        "Memory Map Grid",                           &MW::showMemoryMapGrid,      K::Tool,        true  , &MW::renderMemoryMapGridWindow, CardId::Invalid, false, DockSlot::Workspace },
         { "MemoryBar",            "Memory Map Bar",                            &MW::showMemoryBar,          K::Tool,        true  , &MW::renderMemoryBarWindow },
@@ -1948,6 +1951,9 @@ void MainWindow_ImGui::loadUiSettings()
             // on the Raspberry Pi, native picker elsewhere).
             else if (key == "native_dialogs")
                 pom1::NativeFileDialog::setEnabled(std::stoi(val) != 0);
+            else if (key == "debug_watch")     debugPanels.setWatchText(val);
+            else if (key == "audio_muted")  { if (injectedAudio_) injectedAudio_->setMasterMuted(std::stoi(val) != 0); }
+            else if (key == "audio_volume") { if (injectedAudio_) injectedAudio_->setMasterVolume(std::stof(val)); }
             else if (key == "crt_enabled")     crtEffects.enabled = (std::stoi(val) != 0);
             else if (key == "crt_brightness")  c.brightness        = std::stof(val);
             else if (key == "crt_contrast")    c.contrast          = std::stof(val);
@@ -2010,7 +2016,11 @@ void MainWindow_ImGui::saveUiSettings()
       << "hidpi_auto=" << (uiHiDpiAuto_ ? 1 : 0) << '\n'
       << "ui_scale=" << uiScale_ << '\n'
       << "idle_throttle=" << (uiIdleThrottle_ ? 1 : 0) << '\n'
-      << "native_dialogs=" << (pom1::NativeFileDialog::isEnabled() ? 1 : 0) << '\n';
+      << "native_dialogs=" << (pom1::NativeFileDialog::isEnabled() ? 1 : 0) << '\n'
+      << "debug_watch=" << debugPanels.watchText() << '\n';
+    if (injectedAudio_)
+        f << "audio_muted=" << (injectedAudio_->masterMuted() ? 1 : 0) << '\n'
+          << "audio_volume=" << injectedAudio_->masterVolume() << '\n';
     // Universal CRT effect stack — master toggle + shader knob set.
     const pom1::CrtParams& c = crtEffects.params;
     f << "crt_enabled="     << (crtEffects.enabled ? 1 : 0) << '\n'

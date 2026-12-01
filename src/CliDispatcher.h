@@ -173,6 +173,12 @@ struct CliPlan {
     std::string                        initialTapePath;
     bool                               initialTapeAutoPlay = false;
     std::string                        saveTapePath;
+    /// --symbols: a label file for the disassembler (GUI; the debugger's
+    /// listing, breakpoints and watch show the names).
+    std::string                        symbolsPath;
+    /// --record-wav: what the machine plays, to a 16-bit mono WAV, published
+    /// when POM1 exits.
+    std::string                        recordWavPath;
     CliSaveTapeFormat                  saveTapeFormat = CliSaveTapeFormat::NoHint;
     /// --save-tape-profile: how a .wav/.aiff is rendered (TapeExport.h).
     pom1::TapeExportProfile            saveTapeProfile = pom1::TapeExportProfile::Auto;

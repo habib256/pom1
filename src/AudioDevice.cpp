@@ -161,8 +161,13 @@ void AudioDevice::mixSources(float* output, int frameCount)
         }
     }
 
-    for (int i = 0; i < frameCount; ++i)
-        output[i] = std::max(-1.0f, std::min(1.0f, output[i]));
+    // Master gain (ramped — a step at a buffer edge clicks), then the clamp.
+    pom1::applyMasterStage(output, frameCount,
+                           masterMuted_.load(std::memory_order_relaxed)
+                               ? 0.0f : masterVolume_.load(std::memory_order_relaxed),
+                           actualSampleRate, mixState_);
+    if (pom1::AudioCaptureRing* ring = capture_.load(std::memory_order_acquire))
+        ring->push(output, frameCount);          // lock-free, never allocates
 
     sourceReaders[sourceIndex].fetch_sub(1, std::memory_order_release);
 #if POM1_REALTIME_DIAGNOSTICS
@@ -504,6 +509,7 @@ void AudioDevice::restoreLearnedPeriod(int frames)
 
 void AudioDevice::maintain(double nowSec)
 {
+    if (writer_.isOpen() && captureRing_) captureRing_->drainTo(writer_);
     if (!hostMode_) return;
     const double elapsed = lastMaintainSec_ < 0.0 ? 0.0 : nowSec - lastMaintainSec_;
     if (lastMaintainSec_ < 0.0) ladder_.restartWindow(nowSec);
@@ -575,6 +581,26 @@ void AudioDevice::maintain(double) {}
 bool AudioDevice::reopen() { return false; }
 void AudioDevice::restoreLearnedPeriod(int) {}
 #endif
+
+bool AudioDevice::startRecording(const std::string& utf8Path, std::string& error)
+{
+    if (writer_.isOpen()) { error = "already recording to " + pom1::utf8(writer_.target()); return false; }
+    // Four seconds of ring: maintain() runs every frame, so this only fills
+    // while the UI thread is stalled — and then it drops and counts.
+    if (!captureRing_) captureRing_ = std::make_unique<pom1::AudioCaptureRing>(actualSampleRate * 4u);
+    if (!writer_.open(pom1::fsPath(utf8Path), actualSampleRate, 1, error)) return false;
+    captureRing_->discard();                     // whatever a previous take left behind
+    capture_.store(captureRing_.get(), std::memory_order_release);
+    return true;
+}
+
+bool AudioDevice::stopRecording(std::string& error)
+{
+    if (!writer_.isOpen()) { error = "no recording in progress"; return false; }
+    capture_.store(nullptr, std::memory_order_release);
+    captureRing_->drainTo(writer_);
+    return writer_.close(error);
+}
 
 void AudioDevice::shutdownAudio()
 {

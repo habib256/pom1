@@ -1013,10 +1013,6 @@ void MainWindow_ImGui::render()
 }
 
 
-
-
-
-
 // Implémentation des actions
 
 void MainWindow_ImGui::quit()
@@ -1151,19 +1147,46 @@ std::string MainWindow_ImGui::stepCpu()
     return pcLabel;
 }
 
-void MainWindow_ImGui::stepOverCpu()
+// Continue / Step Over / Step Out / Run-to. The step itself runs on the
+// emulation thread (DebugSession.h); the window only follows.
+void MainWindow_ImGui::debugGo(pom1::debug::Verb verb, uint16_t address)
 {
-    cpuRunning = false;
     stepMode = true;
     codeTankPendingWozRunAt = 0.0;
-    emulation->stepOverCpu();
+    pom1::debug::Command command;
+    command.verb = verb;
+    command.bp.address = address;
+    emulation->debugCommand(command);
     emulation->copySnapshot(uiSnapshot);
-
-    std::stringstream ss;
-    ss << "Step over - PC: 0x" << std::hex << std::uppercase << uiSnapshot.programCounter;
-    setStatusMessage(ss.str(), 2.0f);
+    cpuRunning = uiSnapshot.cpuRunning;
 }
 
+void MainWindow_ImGui::loadSymbols(const std::string& path)
+{
+    std::string error;
+    const int added = memoryViewer->loadSymbolsFile(path, error);
+    if (error.empty()) pom1::log().info("CLI", "--symbols " + path + ": " + std::to_string(added) + " labels");
+    else               pom1::log().error("CLI", "--symbols " + error);
+}
+
+pom1::DebuggerPanels_ImGui::Host MainWindow_ImGui::debugHost()
+{
+    pom1::DebuggerPanels_ImGui::Host host;
+    host.emulation = emulation.get();
+    host.snapshot = &uiSnapshot;
+    host.symbols = &memoryViewer->symbolTable();
+    host.go = [this](pom1::debug::Verb verb, uint16_t address) { debugGo(verb, address); };
+    host.status = [this](const std::string& text) { setStatusMessage(text, 4.0f); };
+    return host;
+}
+
+void MainWindow_ImGui::renderWatchWindow()
+{
+    debugPanels.renderWatchWindow(&showWatch, debugHost());
+    if (debugPanels.takeWatchDirty()) saveUiSettings();
+}
+void MainWindow_ImGui::renderDisassemblyWindow() { debugPanels.renderListingWindow(&showDisassembly, debugHost()); }
+void MainWindow_ImGui::renderProfilerWindow()    { debugPanels.renderProfilerWindow(&showProfiler, debugHost()); }
 
 // 6502 disassembly moved to Disassembler6502.{h,cpp}. This wrapper keeps
 // the existing MainWindow_ImGui::disassemble() entry point used by the

@@ -324,6 +324,60 @@ void testRunThenStepNeverStartsAsyncCpu()
 }
 
 // ---------------------------------------------------------------------------
+// D1b — cross-development: a binary loaded AFTER a snapshot is patched into the
+// restored machine. The load used to reset it, which threw the snapshot away:
+// here the snapshot holds $55 at $0010 and a stack pointer the reset would have
+// replaced, and both must survive `--snapshot-load S --load A:f --run X --step 1`.
+// ---------------------------------------------------------------------------
+void testLoadAfterSnapshotPatchesTheMachine()
+{
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::filesystem::path dir = std::filesystem::temp_directory_path();
+    const std::filesystem::path snapFile = dir / pom1::fsPath("pom1_cli_xdev_" + std::to_string(nonce) + ".snap");
+    const std::filesystem::path binary   = dir / pom1::fsPath("pom1_cli_xdev_" + std::to_string(nonce) + ".bin");
+    {
+        const unsigned char program[] = {0xE6, 0x10, 0x4C, 0x02, 0x04};   // INC $10 ; JMP $0402
+        std::ofstream out(binary, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(program), sizeof(program));
+        assert(out.good());
+    }
+    uint8_t snapshotSp = 0;
+    {
+        // The machine the snapshot is taken of: three bytes pushed, $55 at $0010.
+        auto emu = std::make_unique<EmulationController>(nullptr);
+        emu->stopCpu();
+        emu->writeMemoryBatch({{uint16_t{0x0300}, uint8_t{0x48}}, {uint16_t{0x0301}, uint8_t{0x48}},
+                               {uint16_t{0x0302}, uint8_t{0x48}}, {uint16_t{0x0010}, uint8_t{0x55}}});
+        emu->jumpToPaused(0x0300);
+        emu->stepCpu(3);
+        auto s = std::make_unique<EmulationSnapshot>();
+        emu->copySnapshot(*s);
+        snapshotSp = s->stackPointer;
+        std::string err;
+        assert(emu->saveSnapshot(pom1::utf8(snapFile), err));
+    }
+
+    auto emu = std::make_unique<EmulationController>(nullptr);
+    CliAction restore; restore.kind = CliAction::Kind::SnapshotLoad; restore.pathS = pom1::utf8(snapFile);
+    CliAction load;    load.kind = CliAction::Kind::Load; load.addressI = 0x0400; load.pathS = pom1::utf8(binary);
+    CliAction run;     run.kind = CliAction::Kind::Run;  run.addressI = 0x0400;
+    CliAction step;    step.kind = CliAction::Kind::Step; step.countI = 1;
+    pom1::runDeferredActions({restore, load, run, step}, *emu);
+
+    auto s = std::make_unique<EmulationSnapshot>();
+    emu->copySnapshot(*s);
+    assert(!s->cpuRunning);
+    assert(s->programCounter == 0x0402 && "one instruction of the patched program");
+    assert(s->memory[0x0010] == 0x56 && "the snapshot's RAM, incremented once");
+    assert(s->memory[0x0300] == 0x48 && "the snapshot's own program is still there");
+    assert(s->stackPointer == snapshotSp && "the stack is the snapshot's, not a reset's");
+
+    std::error_code ec;
+    std::filesystem::remove(binary, ec);
+    std::filesystem::remove(snapFile, ec);
+}
+
+// ---------------------------------------------------------------------------
 // D2 — stepCpu(N) is N calls to stepCpu(), only cheaper.
 //
 // `--step N` and the command port's `step N` used to call stepCpu() N times,
@@ -539,6 +593,7 @@ int main()
     testPresetSelection();
     testDeferredActions();
     testRunThenStepNeverStartsAsyncCpu();
+    testLoadAfterSnapshotPatchesTheMachine();
     testBatchedStepMatchesSingleSteps();
     testOverridesAndBounds();
     testSaveTapePath();

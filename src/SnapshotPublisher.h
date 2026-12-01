@@ -35,6 +35,9 @@ public:
     void setMovieStatus(uint8_t state, uint8_t verdict, uint64_t cycles, uint64_t length,
                         uint32_t keys, uint32_t keysPlayed);
 
+    /// The controller's cycle count, read at each publish (its lock is held).
+    const uint64_t* cycleCounter = nullptr;
+
 private:
     // Innermost rank — nothing may be acquired while this is held.
     mutable pom1::RankedMutex<pom1::LockRank::Snapshot> snapshotMutex;

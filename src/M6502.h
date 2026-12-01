@@ -168,6 +168,13 @@ public:
     /// the user" without inspecting PC by hand.
     bool isBreakpointTripped() const { return breakpointTripped; }
 
+    /// The debugger's per-instruction hook (DebugSession.h): offered before
+    /// each instruction of run() with the PREVIOUS instruction's cycle count;
+    /// true halts exactly like the breakpoint above (the trip latch is the
+    /// same). Null = one predicted branch. step() does not offer.
+    using DebugHook = bool (*)(void* context, uint16_t pc, int lastCycles, bool interruptEntered);
+    void setDebugHook(DebugHook hook, void* context) { debugHook_ = hook; debugContext_ = context; }
+
     // Snapshot round-trip — written into the "CPU" section of a .snap file.
     // Captures only architecturally-visible state (PC, A, X, Y, SR, SP,
     // IRQ/NMI lines, cycle counter). Mid-instruction scratch (op, tmp,
@@ -198,6 +205,8 @@ private :
     bool     breakpointActive   = false;
     bool     breakpointTripped  = false;
     uint16_t breakpointAddress  = 0;
+    DebugHook debugHook_    = nullptr;   // session-scoped like the breakpoint; survives reset
+    void*     debugContext_ = nullptr;
 
     uint8_t accumulator, xRegister, yRegister, statusRegister, stackPointer;
     bool decimalBugNMOS = true;   // NMOS decimal ADC/SBC flag bug (Silicon-window selectable)
