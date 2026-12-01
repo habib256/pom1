@@ -51,6 +51,8 @@ public:
     void renderStopBanner(const Host& host);
     void renderStepButtons(const Host& host);
     void renderBreakpoints(const Host& host);
+    void renderRegisters(const Host& host);
+    void renderInstructionStackLog(const Host& host);
 
     void renderWatchWindow(bool* open, const Host& host);
     void renderListingWindow(bool* open, const Host& host);

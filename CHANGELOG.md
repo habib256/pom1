@@ -10,6 +10,51 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 
 ## [Unreleased]
 
+### Repris de POM2 — lot D : movies et snapshots
+
+- **Un movie dit OÙ il diverge.** Format v2 : une empreinte de l'état par
+  seconde émulée. Un rejeu s'arrête sur chacune et compare ; la divergence est
+  annoncée entre deux empreintes (« between cycle 1002422 and cycle 2004345 »),
+  plus seulement à la toute fin d'un longplay. Les fichiers v1 se lisent
+  toujours.
+- **Un movie se ferme proprement quand la machine change sous lui.** Un reset,
+  un chargement de programme ou de snapshot, une édition mémoire, un changement
+  de carte, un saut : rien de cela n'est dans un movie, et le rejeu finissait
+  « DIVERGED » sans dire pourquoi. L'enregistrement est maintenant clos à
+  l'instant d'avant, gardé, rejouable, et la raison est affichée. Un rejeu
+  touché par la même chose s'arrête sans verdict : interrompu, pas faux.
+- **Un movie en cours est sauvé quand on quitte POM1** (`src/MovieTake.h`) ; il
+  était perdu.
+- **L'A1-IO RTC lit la même heure à chaque rejeu.** Elle lisait l'horloge de
+  l'hôte, dans son fuseau. Pendant un movie elle est épinglée à sa lecture de
+  départ, comptée en cycles émulés et décomposée sans fuseau ; le movie porte
+  cette lecture. `a1io_rtc_smoke` le vérifie dans quatre fuseaux.
+- **Un snapshot pris arrêté revient arrêté** (`src/SnapshotRunState.h`). Une
+  section `RUNSTATE` en fin de FICHIER seulement : ni le rewind ni les movies ne
+  la portent, et un fichier sans elle se charge comme avant.
+- **Chaque carte du registre fait l'aller-retour snapshot** : sauvée, rechargée
+  dans une machine configurée autrement, sauvée de nouveau — mêmes octets, pour
+  les 16 cartes. La boucle est sur `CardId` : une carte ajoutée est couverte le
+  jour même. `snapshot_registry_smoke`.
+- **Emplacements de sauvegarde rapide** (`src/QuickSlots.h`) : Ctrl+Alt+Maj+1…9
+  sauve, Ctrl+Alt+1…9 charge, Ctrl+Alt+0 annule le dernier chargement (et le
+  refait). Fichiers ordinaires dans `quicksaves/`. Aucune de ces combinaisons
+  n'atteint l'Apple-1, vérifié contre la vraie table de touches.
+- **Le contrôleur maigrit encore** : l'orchestration des movies sort dans
+  `src/MovieCoordinator.h`, et le corps de la console de débogage (registres,
+  instruction, pile, journal) rejoint les panneaux du débogueur.
+  `controller_lines` 3358 → 3261, `mainwindow_lines` 17371 → 17243.
+
+Tests : `input_movie_smoke` §1, §6b à §6e, `snapshot_registry_smoke`,
+`quick_slots_smoke`, `a1io_rtc_smoke`.
+
+**Non essayé** : les emplacements rapides passent par le clavier GLFW, que le
+canal `--ui-event` n'injecte pas ; leur logique est testée, la frappe réelle ne
+l'est pas. Ils ne figurent pas encore dans le menu ni dans l'aide des raccourcis.
+
+**Cliquet à trancher** : `snapshot_registry_smoke` est un test de plus qui
+inclut `EmulationController.h` — fan-out 24 → 25.
+
 ### Les sept limites du lot C, reprises une à une
 
 - **Step Back avec une carte qui parle à l'hôte.** Il refusait dès qu'une

@@ -14,9 +14,12 @@
 #include "Symbols.h"
 #include "Utf8Path.h"
 
+#include "Logger.h"
 #include "imgui.h"
 
 #include <algorithm>
+#include <sstream>
+#include <iomanip>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -269,6 +272,167 @@ void DebuggerPanels_ImGui::renderBreakpoints(const Host& host)
         }
         if (wpCount > static_cast<int>(armed.size()))
             ImGui::TextDisabled("  ... (%d more)", wpCount - static_cast<int>(armed.size()));
+    }
+}
+
+// ── The console's read-only sections (moved from MainWindow_DebugWindows) ──────
+
+void DebuggerPanels_ImGui::renderRegisters(const Host& host)
+{
+    const EmulationSnapshot& snap = *host.snapshot;
+    // Informations sur les registres
+    if (ImGui::CollapsingHeader("Registers", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::Columns(2, "RegisterColumns");
+        
+        ImGui::Text("Program Counter (PC):");
+        ImGui::NextColumn();
+        ImGui::Text("0x%04X", snap.programCounter);
+        ImGui::NextColumn();
+        
+        ImGui::Text("Accumulator (A):");
+        ImGui::NextColumn();
+        ImGui::Text("0x%02X (%d)", snap.accumulator, snap.accumulator);
+        ImGui::NextColumn();
+        
+        ImGui::Text("X Register:");
+        ImGui::NextColumn();
+        ImGui::Text("0x%02X (%d)", snap.xRegister, snap.xRegister);
+        ImGui::NextColumn();
+        
+        ImGui::Text("Y Register:");
+        ImGui::NextColumn();
+        ImGui::Text("0x%02X (%d)", snap.yRegister, snap.yRegister);
+        ImGui::NextColumn();
+        
+        ImGui::Text("Stack Pointer (SP):");
+        ImGui::NextColumn();
+        ImGui::Text("0x%02X", snap.stackPointer);
+        ImGui::NextColumn();
+        
+        ImGui::Text("Status Register:");
+        ImGui::NextColumn();
+        uint8_t status = snap.statusRegister;
+        ImGui::Text("0x%02X [%c%c%c%c%c%c%c%c]", status,
+                   (status & 0x80) ? 'N' : 'n',  // Negative
+                   (status & 0x40) ? 'V' : 'v',  // Overflow
+                   (status & 0x20) ? '1' : '0',  // Unused
+                   (status & 0x10) ? 'B' : 'b',  // Break
+                   (status & 0x08) ? 'D' : 'd',  // Decimal
+                   (status & 0x04) ? 'I' : 'i',  // Interrupt disable
+                   (status & 0x02) ? 'Z' : 'z',  // Zero
+                   (status & 0x01) ? 'C' : 'c'); // Carry
+        
+        ImGui::Columns(1);
+    }
+}
+
+void DebuggerPanels_ImGui::renderInstructionStackLog(const Host& host)
+{
+    const EmulationSnapshot& snap = *host.snapshot;
+    // Désassemblage de l'instruction courante
+    if (ImGui::CollapsingHeader("Current Instruction", ImGuiTreeNodeFlags_DefaultOpen)) {
+        uint16_t pc = snap.programCounter;
+        int instrLen = 1;
+        std::string disasm = disassemble6502(snap.memory.data(), pc, instrLen, host.symbols);
+
+        ImGui::Text("PC: $%04X", pc);
+        // Show raw bytes
+        std::stringstream rawBytes;
+        for (int i = 0; i < instrLen; i++) {
+            if (i > 0) rawBytes << " ";
+            rawBytes << std::hex << std::uppercase << std::setw(2) << std::setfill('0')
+                     << (int)snap.memory[(pc + i) & 0xFFFF];
+        }
+        ImGui::Text("Bytes: %s", rawBytes.str().c_str());
+        ImGui::Text("  %s", disasm.c_str());
+
+        // Operand annotation: resolve the effective address + value (using
+        // the live X/Y) and, for the branch under the PC, whether it will
+        // be taken — the AppleWin-style "what does this touch right now?".
+        std::string annot = pom1::annotateOperand6502(
+            snap.memory.data(), pc,
+            snap.xRegister, snap.yRegister,
+            snap.statusRegister, /*evalBranch=*/true);
+        if (!annot.empty())
+            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1.0f),
+                               "  -> %s", annot.c_str());
+    }
+    
+    // Pile
+    if (ImGui::CollapsingHeader("Stack", ImGuiTreeNodeFlags_DefaultOpen)) {
+        uint8_t sp = snap.stackPointer;
+        ImGui::Text("Stack Pointer: 0x01%02X", sp);
+        
+        ImGui::Text("Top 8 stack bytes:");
+        ImGui::Columns(2, "StackColumns");
+        for (int i = 0; i < 8; i++) {
+            uint16_t addr = 0x0100 + ((sp + i + 1) & 0xFF);
+            uint8_t value = snap.memory[addr];
+            ImGui::Text("0x01%02X:", (sp + i + 1) & 0xFF);
+            ImGui::NextColumn();
+            ImGui::Text("0x%02X", value);
+            ImGui::NextColumn();
+        }
+        ImGui::Columns(1);
+    }
+    
+    // System log: snapshot the process-wide RingBufferLogger captured by
+    // pom1::initDefaultTeeLogger(). One pass of filtering by level.
+    if (ImGui::CollapsingHeader("System Log")) {
+        static int filterLevelIdx = static_cast<int>(pom1::LogLevel::Info);
+        const char* kLevelLabels[] = { "DEBUG", "INFO", "WARN", "ERROR" };
+        ImGui::SetNextItemWidth(120);
+        ImGui::Combo("Min level", &filterLevelIdx, kLevelLabels, IM_ARRAYSIZE(kLevelLabels));
+        ImGui::SameLine();
+        if (ImGui::Button("Clear Log")) {
+            pom1::uiRingBuffer().clear();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Empty the in-app log ring buffer");
+        ImGui::SameLine();
+        bool brkTrace = host.emulation->isCpuBrkTraceEnabled();
+        if (ImGui::Checkbox("BRK trace", &brkTrace)) {
+            host.emulation->setCpuBrkTraceEnabled(brkTrace);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(
+                "When on, every BRK opcode logs CPU state, stack, recent\n"
+                "control-flow transfers, and bus state at WARN level.\n"
+                "Helpful to diagnose unexpected resets (BRK → Woz Monitor).");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Dump PC trace")) {
+            host.emulation->dumpCpuPcTrace("manual PC trace");
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(
+                "Dump the CPU's ring buffer of recent non-sequential PC\n"
+                "transitions (JMP/JSR/RTS/branch/IRQ) to the log right now.");
+        }
+
+        ImGui::BeginChild("SystemLog", ImVec2(0, 220), true,
+                          ImGuiWindowFlags_HorizontalScrollbar);
+        const auto entries = pom1::uiRingBuffer().snapshot(
+            static_cast<pom1::LogLevel>(filterLevelIdx));
+        for (const auto& e : entries) {
+            ImVec4 col;
+            switch (e.level) {
+                case pom1::LogLevel::Error: col = ImVec4(1.0f, 0.45f, 0.45f, 1.0f); break;
+                case pom1::LogLevel::Warn:  col = ImVec4(1.0f, 0.85f, 0.40f, 1.0f); break;
+                case pom1::LogLevel::Info:  col = ImVec4(0.85f, 0.95f, 1.00f, 1.0f); break;
+                case pom1::LogLevel::Debug: col = ImVec4(0.65f, 0.65f, 0.65f, 1.0f); break;
+            }
+            ImGui::TextColored(col, "[%s] [%-5s] %s",
+                               e.tag.c_str(),
+                               pom1::levelName(e.level),
+                               e.message.c_str());
+        }
+        // Auto-scroll to bottom when the user is already there.
+        if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4.0f) {
+            ImGui::SetScrollHereY(1.0f);
+        }
+        ImGui::EndChild();
+        ImGui::TextDisabled("Capacity: %zu entries", pom1::uiRingBuffer().capacity());
     }
 }
 

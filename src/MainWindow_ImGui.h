@@ -35,6 +35,7 @@
 #include "FullscreenExpand.h"
 #include "StagedCardConfiguration.h"
 #include "PresetDecisions.h"
+#include "QuickSlots.h"
 #include "CommandPalette.h"
 #include "ShortcutTable.h"
 #include "Pom1CrtEffects.h"        // universal shader CRT post-process (opt-in)
@@ -858,6 +859,7 @@ private:
     // Input movies (InputMovie.h): record to movies/, replay from a file.
     void toggleInputMovieRecording();
     void saveMovieTake();
+    void runQuickSlot(pom1::QuickSlot request);   // Ctrl+Alt+digit (QuickSlots.h)
     void playInputMovie();
     bool startInputMoviePlayback(const std::string& path, std::string& error);
     // Side-effect bundle shared by the native-picker fast path and the ImGui

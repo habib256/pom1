@@ -5,6 +5,7 @@
 // shortcuts[] is the single source of truth for both the menu labels
 // (via shortcutLabel) and the GLFW key dispatcher (handleGlfwKey).
 
+#include "QuickSlots.h"
 #include "MainWindow_ImGui.h"
 #include "POM1Build.h"
 #include "Apple1KeyMap.h"
@@ -40,6 +41,9 @@ static_assert(pom1::shortcuts::kKeyF10 == GLFW_KEY_F10, "GLFW key drift");
 static_assert(pom1::shortcuts::kKeyA   == GLFW_KEY_A,   "GLFW key drift");
 static_assert(pom1::shortcuts::kKeyZ   == GLFW_KEY_Z,   "GLFW key drift");
 static_assert(pom1::shortcuts::kModControl == GLFW_MOD_CONTROL, "GLFW mod drift");
+static_assert(pom1::kQuickKey0 == GLFW_KEY_0 && pom1::kQuickKey9 == GLFW_KEY_9 &&
+              pom1::kQuickModShift == GLFW_MOD_SHIFT && pom1::kQuickModControl == GLFW_MOD_CONTROL &&
+              pom1::kQuickModAlt == GLFW_MOD_ALT && pom1::kQuickModSuper == GLFW_MOD_SUPER, "GLFW drift");
 // The invariant, checked at COMPILE time on the real table: adding a
 // Ctrl+<letter> row makes this translation unit fail to build.
 static_assert(!pom1::shortcuts::holdsCtrlLetterChord(),
@@ -117,6 +121,13 @@ void MainWindow_ImGui::handleGlfwKey(int key, int scancode, int action, int mods
             runShortcutCommand(b->command);
             return;
         }
+    }
+
+    // Quick slots (QuickSlots.h): Ctrl+Alt+digit loads, with Shift saves, 0 undoes.
+    if (const pom1::QuickSlot q = pom1::quickSlotChord(key, activeMods);
+        q.action != pom1::QuickSlot::Action::None) {
+        if (action == GLFW_PRESS) runQuickSlot(q);
+        return;
     }
 
     // Non-printable Apple-1 keys (Enter / Backspace / Escape) and CTRL+letter do

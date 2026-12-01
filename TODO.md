@@ -25,7 +25,7 @@ contribuer : [`CONTRIBUTING.md`](CONTRIBUTING.md). Invariants et pièges :
 
 ## Où en est le projet
 
-176 tests verts (~2 min en parallèle), deux oracles CPU cycle-exacts, quatre campagnes de
+178 tests verts (~2 min en parallèle), deux oracles CPU cycle-exacts, quatre campagnes de
 fuzzing dont deux ont trouvé de vrais défauts, ordre des verrous prouvé, cinq
 tiers de CI en warnings-as-errors. Un clone neuf compile et passe la suite.
 
@@ -89,14 +89,10 @@ Livré (`CHANGELOG.md`), fenêtres essayées par clics injectés (`--ui-event`).
 
 ### Lot D — movies et snapshots
 
-Complète la case « Movies : finir l'export longplay » de la section 1.
+Livré (`CHANGELOG.md`). Reste :
 
-- [ ] **Couper un movie proprement quand la machine change sous lui** `[M · solid]` — reset, chargement de snapshot, édition mémoire, chargement de programme ou changement de carte pendant l'enregistrement : aujourd'hui « DIVERGED » à la toute fin du rejeu, sans dire où. Arrêter à la dernière frontière valide et dire pourquoi ; une empreinte toutes les N trames (format v2) pour localiser une divergence.
-- [ ] **Movie sauvé à la fermeture, noms qui n'écrasent rien** `[S · solid]` — rapporté : `~MainWindow_ImGui` vide `--save-tape` mais pas le movie en cours ; le nom horodaté à la seconde écrase une prise de la même seconde.
-- [ ] **RTC reproductible dans un movie** `[S · solid]` — rapporté : l'A1-IO RTC lit `system_clock` en heure locale, donc un movie rejoué un autre jour ou dans un autre fuseau diverge. Le mode « pinned » qui compte en cycles existe : l'armer sur l'instant de départ du movie, en UTC.
-- [ ] **État marche/arrêt dans le snapshot** `[S · solid]` — un snapshot pris arrêté sur un point d'arrêt repart en marche. Section `RUNSTATE` optionnelle en fin de fichier (jamais pour le rewind ni les movies), le lecteur ignorant déjà les sections inconnues.
-- [ ] **Cliquet d'aller-retour snapshot sur tout le registre des cartes** `[S · solid]` — pour chaque ligne de `Memory::cardSlots()` : brancher, exécuter, sauver, recharger dans une machine d'un autre preset, recapturer octet pour octet.
-- [ ] **Emplacements de sauvegarde rapide** `[M · nice]` — Ctrl+Alt+chiffre, annulation du dernier chargement. Vérifier d'abord dans `Apple1KeyMap` qu'aucune de ces combinaisons n'atteint l'Apple-1. Modèle : `QuickSlots.h`.
+- [ ] **Emplacements rapides : menu et aide** `[S · nice]` — Ctrl+Alt+chiffre fonctionne (`src/QuickSlots.h`) mais n'apparaît ni dans File, ni dans la palette, ni dans Help ▸ Keyboard Shortcuts (qui liste `kBindings`). Et la frappe réelle n'a pas été essayée : `--ui-event` n'injecte pas de touche GLFW.
+- [ ] **Resets et chargements comme événements du movie** `[M · nice]` — aujourd'hui ils FERMENT l'enregistrement proprement. Les porter dans le movie (un événement daté, rejoué) permettrait un longplay qui traverse un reset.
 
 ### Lot E — interface
 

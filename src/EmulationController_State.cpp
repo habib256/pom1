@@ -15,6 +15,7 @@
 // Anything touching `memory` or `cpu` takes `stateMutex` first; the pacing
 // constants and the emulation thread itself stay in EmulationController.cpp.
 
+#include "SnapshotRunState.h"
 #include "EmulationController.h"
 #include "AtomicFile.h"
 #include "MemoryRangeText.h"
@@ -167,6 +168,7 @@ bool EmulationController::saveSnapshot(const std::string& path, std::string& err
         error = "I/O error while writing snapshot";
         return false;
     }
+    pom1::appendRunState(buffer, runRequested.load());   // a FILE says whether it was going
     return pom1::writeFileAtomic(path, buffer.data(), buffer.size(), error);
 }
 
@@ -182,6 +184,12 @@ bool EmulationController::loadSnapshot(const std::string& path, std::string& err
     if (!memory->loadSnapshotFromBuffer(buffer, error, cpu.get())) return false;
     // Restored memory: the resident program is whatever the snapshot held.
     programGeneration_.fetch_add(1, std::memory_order_relaxed);
+    // A snapshot taken stopped (on a breakpoint, say) comes back stopped.
+    if (const std::optional<bool> running = pom1::readRunState(buffer)) {
+        runRequested.store(*running);
+        if (*running) cpu->start(); else cpu->stop();
+        wakeCv.notify_all();
+    }
     // Republish so the UI sees the new RAM/state immediately.
     publisher.publish(*memory, *cpu, runRequested.load());
     return true;

@@ -7,6 +7,7 @@
 // loaded file's directory hints at a card (Graphic HGR/, Graphic TMS9918/,
 // Apple-1_TMS_CC65/, Graphic gt-6144/, NET/, a1io_rtc/, sdcard/).
 
+#include "QuickSlots.h"
 #include "MovieTake.h"
 #include "FileBrowserDecisions.h"
 #include "AtomicFile.h"
@@ -1223,6 +1224,12 @@ void MainWindow_ImGui::toggleInputMovieRecording()
         return;
     }
     saveMovieTake();
+}
+
+void MainWindow_ImGui::runQuickSlot(pom1::QuickSlot request)   // QuickSlots.h
+{
+    setStatusMessage(pom1::runQuickSlot(*emulation, request, pom1::fsPath(resolveSnapshotsDir("quicksaves"))), 5.0f);
+    emulation->copySnapshot(uiSnapshot);
 }
 
 // A recording ended (the user, the machine, or quitting): collect it into movies/.
