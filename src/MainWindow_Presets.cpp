@@ -8,6 +8,7 @@
 // to load presets from an external JSON/YAML file.
 
 #include "MainWindow_ImGui.h"
+#include "Utf8Path.h"
 #include "MainWindow_Internal.h"
 #include "POM1Build.h"
 #include "MacNativeFullscreen.h"
@@ -93,7 +94,7 @@ std::string findFirstExistingPath(const std::vector<const char*>& candidates)
     for (const char* rel : candidates) {
         if (!rel) continue;
         if (const std::filesystem::path p = res.find(rel); !p.empty())
-            return p.string();
+            return pom1::utf8(p);
     }
     return {};
 }
@@ -1074,8 +1075,8 @@ std::string findIniDefaultsFile(const char* basename)
     // prefixes, then executableDirectory() plus the macOS Resources/ and
     // AppImage share/POM1/ layouts. It IS ResourceLocator's order, so it is now
     // ResourceLocator's copy of it.
-    return pom1::ResourceLocator::defaultLocator()
-        .find(std::string("ini_defaults/") + basename).string();
+    return pom1::utf8(pom1::ResourceLocator::defaultLocator()
+        .find(std::string("ini_defaults/") + basename));
 }
 
 bool copyIniDefaultsFileTo(const char* basename, const std::string& destPath)
@@ -1084,9 +1085,9 @@ bool copyIniDefaultsFileTo(const char* basename, const std::string& destPath)
     const std::string src = findIniDefaultsFile(basename);
     if (src.empty()) return false;
     std::error_code ec;
-    if (fs::path parent = fs::path(destPath).parent_path(); !parent.empty())
+    if (fs::path parent = pom1::fsPath(destPath).parent_path(); !parent.empty())
         fs::create_directories(parent, ec);
-    fs::copy_file(src, destPath, fs::copy_options::none, ec);
+    fs::copy_file(pom1::fsPath(src), pom1::fsPath(destPath), fs::copy_options::none, ec);
     return !ec;
 }
 
@@ -1104,7 +1105,7 @@ using pom1::wingeom::OsWindowGeom;
 // stays unguarded.
 bool loadSizeFile(int idx, OsWindowGeom& g)
 {
-    std::ifstream f(sizePathForPreset(idx));
+    std::ifstream f(pom1::fsPath(sizePathForPreset(idx)));
     if (!f) return false;
     return pom1::wingeom::parseSizeSidecar(f, g);
 }
@@ -1112,7 +1113,7 @@ bool loadSizeFile(int idx, OsWindowGeom& g)
 
 bool saveSizeFile(int idx, const OsWindowGeom& g)
 {
-    std::ofstream f(sizePathForPreset(idx));
+    std::ofstream f(pom1::fsPath(sizePathForPreset(idx)));
     if (!f) return false;
     return pom1::wingeom::writeSizeSidecar(f, g);
 }
@@ -1228,7 +1229,7 @@ void MainWindow_ImGui::savePresetLayout(int idx)
     ensureWindowSettingsHandler();  // so SaveIniSettingsToDisk emits [POM1Windows]
     ImGui::SaveIniSettingsToDisk(iniPath.c_str());  // geometry + window presence
     // Presence now lives in the .ini; drop any migrated legacy sidecar.
-    std::filesystem::remove(windowsPathForPreset(idx), ec);
+    std::filesystem::remove(pom1::fsPath(windowsPathForPreset(idx)), ec);
     pom1::log().debug("Layout",
         "Saved preset " + std::to_string(idx) + " → " + iniPath);
 #if !POM1_IS_WASM
@@ -1265,7 +1266,7 @@ bool MainWindow_ImGui::loadPresetLayout(int idx)
     if (idx < 0 || idx >= kMachinePresetCount) return false;
     const std::string path = iniPathForPreset(idx);
     std::error_code ec;
-    if (!std::filesystem::exists(path, ec)) return false;
+    if (!std::filesystem::exists(pom1::fsPath(path), ec)) return false;
     ensureWindowSettingsHandler();   // register before parsing presence
     iniHadPresenceSection_ = false;
     ImGui::LoadIniSettingsFromDisk(path.c_str());  // geometry + [POM1Windows] presence
@@ -1512,7 +1513,7 @@ void MainWindow_ImGui::ensureWindowSettingsHandler()
 bool MainWindow_ImGui::loadWindowFlags(int idx)
 {
     if (idx < 0 || idx >= kMachinePresetCount) return false;
-    std::ifstream f(windowsPathForPreset(idx));
+    std::ifstream f(pom1::fsPath(windowsPathForPreset(idx)));
     if (!f) return false;
     // key → "1"/"0", applied only to keys present in the file (a partial file
     // leaves the rest at the applyMachineConfig default).
@@ -1545,9 +1546,9 @@ void MainWindow_ImGui::resetActivePresetLayout()
 
     ImGui::ClearIniSettings();                 // wipe live window settings store
     std::error_code ec;
-    std::filesystem::remove(iniPathForPreset(idx), ec);
-    std::filesystem::remove(sizePathForPreset(idx), ec);
-    std::filesystem::remove(windowsPathForPreset(idx), ec);  // drop saved open/closed set
+    std::filesystem::remove(pom1::fsPath(iniPathForPreset(idx)), ec);
+    std::filesystem::remove(pom1::fsPath(sizePathForPreset(idx)), ec);
+    std::filesystem::remove(pom1::fsPath(windowsPathForPreset(idx)), ec);  // drop saved open/closed set
     memoryBarLastGeomValid  = false;
     memoryBarHLastGeomValid = false;
 
@@ -1619,9 +1620,9 @@ void MainWindow_ImGui::resetAllPresetLayouts()
 {
     std::error_code ec;
     for (int i = 0; i < kMachinePresetCount; ++i) {
-        std::filesystem::remove(iniPathForPreset(i), ec);
-        std::filesystem::remove(sizePathForPreset(i), ec);
-        std::filesystem::remove(windowsPathForPreset(i), ec);
+        std::filesystem::remove(pom1::fsPath(iniPathForPreset(i)), ec);
+        std::filesystem::remove(pom1::fsPath(sizePathForPreset(i)), ec);
+        std::filesystem::remove(pom1::fsPath(windowsPathForPreset(i)), ec);
     }
     resetActivePresetLayout();             // wipes live state + active files, resizes OS window
     pregenerateMissingPresetLayouts();     // re-write factory ini/.size for all presets
@@ -1661,7 +1662,7 @@ void MainWindow_ImGui::pregenerateMissingPresetLayouts()
         // one ships there — lets a saved arrangement become the default baseline
         // on a fresh (config-less) install. Never overwrites a user's own.
         const std::string winPath = windowsPathForPreset(idx);
-        if (!fs::exists(winPath, ec)) {
+        if (!fs::exists(pom1::fsPath(winPath), ec)) {
             char winBase[48];
             std::snprintf(winBase, sizeof(winBase), "preset_%02d.windows", idx);
             copyIniDefaultsFileTo(winBase, winPath);
@@ -1669,8 +1670,8 @@ void MainWindow_ImGui::pregenerateMissingPresetLayouts()
 
         const std::string iniPath = iniPathForPreset(idx);
         const std::string sizePath = sizePathForPreset(idx);
-        const bool iniExists  = fs::exists(iniPath, ec);
-        const bool sizeExists = fs::exists(sizePath, ec);
+        const bool iniExists  = fs::exists(pom1::fsPath(iniPath), ec);
+        const bool sizeExists = fs::exists(pom1::fsPath(sizePath), ec);
         if (iniExists && sizeExists) continue;
 
         const MachineConfig* cfgPtr = machinePresetAt(idx);
@@ -1683,7 +1684,7 @@ void MainWindow_ImGui::pregenerateMissingPresetLayouts()
             std::snprintf(iniBase, sizeof(iniBase), "imgui_preset_%02d.ini", idx);
             bool seededFromDefaults = copyIniDefaultsFileTo(iniBase, iniPath);
             if (!seededFromDefaults) {
-                std::ofstream f(iniPath);
+                std::ofstream f(pom1::fsPath(iniPath));
                 if (!f) continue;
                 for (int i = 0; i < cfg.layoutCount; ++i) {
                     const MachineWindowPlacement& w = cfg.layout[i];

@@ -1,4 +1,5 @@
 #include "CassetteDevice.h"
+#include "Utf8Path.h"
 #include "PcmFile.h"
 #include "TapePulseDecoder.h"
 #include "FileBytes.h"
@@ -34,6 +35,18 @@
 
 namespace {
 
+/// ma_decoder_init_file on a UTF-8 name. miniaudio's narrow entry point opens
+/// through fopen — the ANSI code page on Windows; its wide twin does not.
+ma_result decoderInitFileUtf8(const std::string& path, const ma_decoder_config* cfg,
+                              ma_decoder* decoder)
+{
+#ifdef _WIN32
+    return ma_decoder_init_file_w(pom1::fsPath(path).c_str(), cfg, decoder);
+#else
+    return ma_decoder_init_file(path.c_str(), cfg, decoder);
+#endif
+}
+
 constexpr char kAciMagic[] = "POM1ACI1";
 constexpr uint32_t kMaxRealtimeGapCycles = 50000;
 constexpr uint32_t kAudioRampInSamples = 64;
@@ -59,7 +72,7 @@ void writeLe32(std::ofstream& file, uint32_t value)
 
 std::string lowerExtension(const std::string& path)
 {
-    std::string ext = std::filesystem::path(path).extension().string();
+    std::string ext = pom1::utf8(pom1::fsPath(path).extension());
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
         return static_cast<char>(std::tolower(c));
     });
@@ -71,7 +84,7 @@ std::string lowerExtension(const std::string& path)
 std::string CassetteDevice::lookupTapeInfo(const std::string& path)
 {
     namespace fs = std::filesystem;
-    const fs::path tapePath(path);
+    const fs::path tapePath(pom1::fsPath(path));
     const fs::path dir = tapePath.parent_path();
     if (dir.empty()) return {};
 
@@ -79,7 +92,7 @@ std::string CassetteDevice::lookupTapeInfo(const std::string& path)
     std::ifstream file(infoFile);
     if (!file.is_open()) return {};
 
-    const std::string baseName = tapePath.filename().string();
+    const std::string baseName = pom1::utf8(tapePath.filename());
     std::string line;
     while (std::getline(file, line)) {
         // Skip comments and blank lines.
@@ -1041,7 +1054,7 @@ bool CassetteDevice::saveTape(const std::string& path, pom1::TapeExportProfile p
 
 bool CassetteDevice::loadAciTape(const std::string& path)
 {
-    std::ifstream file(path, std::ios::binary);
+    std::ifstream file(pom1::fsPath(path), std::ios::binary);
     if (!file.is_open()) {
         lastError = "Cannot open tape file: " + path;
         return false;
@@ -1085,7 +1098,7 @@ bool CassetteDevice::saveAciTape(const std::string& path) const
         return false;
     }
 
-    std::ofstream file(path, std::ios::binary);
+    std::ofstream file(pom1::fsPath(path), std::ios::binary);
     if (!file.is_open()) {
         lastError = "Cannot write tape file: " + path;
         return false;
@@ -1136,7 +1149,7 @@ bool CassetteDevice::loadPcmTape(const std::string& path, bool aiff)
         return false;
     }
     if (!audio.warning.empty())
-        pom1::log().warn("Tape", std::filesystem::path(path).filename().string() +
+        pom1::log().warn("Tape", pom1::utf8(pom1::fsPath(path).filename()) +
                                      ": " + audio.warning);
 
     std::vector<uint32_t> durations;
@@ -1159,7 +1172,7 @@ bool CassetteDevice::loadWavTape(const std::string& path)
         parseError.find("Only WAV") != std::string::npos;
     if (!encodingRefused) return false;
     if (loadMiniaudioTape(path)) {
-        pom1::log().info("Tape", std::filesystem::path(path).filename().string() +
+        pom1::log().info("Tape", pom1::utf8(pom1::fsPath(path).filename()) +
                                      ": decoded by miniaudio (" + parseError + ")");
         return true;
     }
@@ -1204,7 +1217,7 @@ bool CassetteDevice::loadAudioStream(const std::string& path)
     auto fresh = std::make_unique<ma_decoder>();
     ma_decoder_config cfg = ma_decoder_config_init(
         ma_format_f32, 1, audioOutputSampleRate);
-    if (ma_decoder_init_file(path.c_str(), &cfg, fresh.get()) != MA_SUCCESS) {
+    if (decoderInitFileUtf8(path, &cfg, fresh.get()) != MA_SUCCESS) {
         // Same outcome as before this was reordered: a failed load ejects
         // whatever was mounted rather than leaving a half-swapped deck.
         closeAudioStream();
@@ -1287,7 +1300,7 @@ bool CassetteDevice::loadMiniaudioTape(const std::string& path)
     // a phase-inverted stereo rip averages to silence.
     ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, 0);
     ma_decoder decoder;
-    if (ma_decoder_init_file(path.c_str(), &cfg, &decoder) != MA_SUCCESS) {
+    if (decoderInitFileUtf8(path, &cfg, &decoder) != MA_SUCCESS) {
         lastError = "Cannot decode audio file: " + path;
         return false;
     }
@@ -1347,7 +1360,7 @@ bool CassetteDevice::saveAudioTape(const std::string& path,
         return false;
     }
 
-    std::ofstream file(path, std::ios::binary);
+    std::ofstream file(pom1::fsPath(path), std::ios::binary);
     if (!file.is_open()) {
         lastError = "Cannot write tape file: " + path;
         return false;

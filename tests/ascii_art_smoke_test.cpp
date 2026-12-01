@@ -19,6 +19,8 @@
 // argv[1] = roms/charmap.rom
 
 #include "AsciiArt.h"
+#include "Utf8Args.h"   // pulls <windows.h>: `near` is a macro there and FrameRect a USER32 function
+#include "Utf8Path.h"
 
 #include <cassert>
 #include <cstdio>
@@ -44,8 +46,9 @@ Grey blank(float v)
 
 int main(int argc, char** argv)
 {
+    pom1::Utf8Args utf8Args(argc, argv);
     if (argc < 2) { std::fprintf(stderr, "usage: %s roms/charmap.rom\n", argv[0]); return 2; }
-    std::ifstream f(argv[1], std::ios::binary);
+    std::ifstream f(pom1::fsPath(argv[1]), std::ios::binary);
     const std::vector<uint8_t> rom((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 
     // §1
@@ -193,9 +196,9 @@ int main(int argc, char** argv)
     {
         // frameRect: zoom 1 = the largest 4:3 window, centred. (Compared to a
         // thousandth of a pixel: 4.0f/3.0f is not exactly 4/3.)
-        auto same = [](const FrameRect& r, double x, double y, double w, double h) {
-            auto near = [](double a, double b) { return a - b < 1e-3 && b - a < 1e-3; };
-            return near(r.x, x) && near(r.y, y) && near(r.w, w) && near(r.h, h);
+        auto same = [](const pom1::asciiart::FrameRect& r, double x, double y, double w, double h) {
+            auto closeTo = [](double a, double b) { return a - b < 1e-3 && b - a < 1e-3; };
+            return closeTo(r.x, x) && closeTo(r.y, y) && closeTo(r.w, w) && closeTo(r.h, h);
         };
         assert(same(frameRect(800, 600, Framing{}), 0, 0, 800, 600));
         assert(same(frameRect(1600, 600, Framing{}), 400, 0, 800, 600));      // wide: sides cropped
@@ -230,18 +233,18 @@ int main(int argc, char** argv)
 
     // §7 Framing by hand, on the original picture.
     {
-        auto near = [](double a, double b) { return a - b < 1e-3 && b - a < 1e-3; };
-        auto same = [&](const FrameRect& r, double x, double y, double w, double h) {
-            return near(r.x, x) && near(r.y, y) && near(r.w, w) && near(r.h, h);
+        auto closeTo = [](double a, double b) { return a - b < 1e-3 && b - a < 1e-3; };
+        auto same = [&](const pom1::asciiart::FrameRect& r, double x, double y, double w, double h) {
+            return closeTo(r.x, x) && closeTo(r.y, y) && closeTo(r.w, w) && closeTo(r.h, h);
         };
         const Framing base;   // 800 x 600 picture: the whole of it at zoom 1
 
         // framingFor is frameRect's inverse, and clamps the way it does.
         assert(same(frameRect(800, 600, framingFor(800, 600, base, 200, 150, 400)), 0, 0, 400, 300));
-        assert(near(framingFor(800, 600, base, 400, 300, 1.0).zoom, kMaxZoom));
-        assert(near(framingFor(800, 600, base, 400, 300, 1e6).zoom, kMinZoom));
-        assert(near(framingFor(800, 600, base, -50, 900, 400).centerX, 0.0));
-        assert(near(framingFor(800, 600, base, -50, 900, 400).centerY, 1.0));
+        assert(closeTo(framingFor(800, 600, base, 400, 300, 1.0).zoom, kMaxZoom));
+        assert(closeTo(framingFor(800, 600, base, 400, 300, 1e6).zoom, kMinZoom));
+        assert(closeTo(framingFor(800, 600, base, -50, 900, 400).centerX, 0.0));
+        assert(closeTo(framingFor(800, 600, base, -50, 900, 400).centerY, 1.0));
 
         // Pan: by picture pixels; the centre stops at the picture's edge.
         Framing half = framingFor(800, 600, base, 400, 300, 400);
@@ -251,8 +254,8 @@ int main(int argc, char** argv)
         // Wheel: the point under the cursor stays put in the frame.
         const Framing z = zoomFrameAbout(800, 600, base, 2.0, 200, 150);
         assert(same(frameRect(800, 600, z), 100, 75, 400, 300));
-        const FrameRect zr = frameRect(800, 600, z);
-        assert(near((200 - zr.x) / zr.w, 0.25) && near((150 - zr.y) / zr.h, 0.25));
+        const pom1::asciiart::FrameRect zr = frameRect(800, 600, z);
+        assert(closeTo((200 - zr.x) / zr.w, 0.25) && closeTo((150 - zr.y) / zr.h, 0.25));
         // At the limit the factor taken is the clamped one, and the anchor follows it.
         const Framing top = framingFor(800, 600, base, 400, 300, 800.0 / kMaxZoom);
         assert(same(frameRect(800, 600, zoomFrameAbout(800, 600, top, 4.0, 0, 0)), frameRect(800, 600, top).x,
@@ -262,7 +265,7 @@ int main(int argc, char** argv)
         assert(same(frameRect(800, 600, centreFrameOn(800, 600, half, 600, 450)), 400, 300, 400, 300));
 
         // Corner drag: the opposite corner holds, the shape holds, the larger pull wins.
-        const FrameRect h0 = frameRect(800, 600, half);   // 200,150 400x300
+        const pom1::asciiart::FrameRect h0 = frameRect(800, 600, half);   // 200,150 400x300
         assert(same(frameRect(800, 600, resizeFrameFromCorner(800, 600, half, Corner::BottomRight, 800, 450)),
                      200, 150, 600, 450));
         assert(same(frameRect(800, 600, resizeFrameFromCorner(800, 600, half, Corner::BottomRight, 300, 600)),
@@ -270,23 +273,23 @@ int main(int argc, char** argv)
         assert(same(frameRect(800, 600, resizeFrameFromCorner(800, 600, half, Corner::TopLeft, 400, 300)),
                      400, 300, 200, 150));                 // shrunk towards the held bottom-right
         {
-            const FrameRect tr = frameRect(800, 600, resizeFrameFromCorner(800, 600, half, Corner::TopRight, 800, 150));
-            assert(near(tr.x, 200) && near(tr.y + tr.h, 450) && near(tr.w, 600) && near(tr.h, 450));
+            const pom1::asciiart::FrameRect tr = frameRect(800, 600, resizeFrameFromCorner(800, 600, half, Corner::TopRight, 800, 150));
+            assert(closeTo(tr.x, 200) && closeTo(tr.y + tr.h, 450) && closeTo(tr.w, 600) && closeTo(tr.h, 450));
         }
         // Dragged across the held corner: never folds, never inverts.
         assert(frameRect(800, 600, resizeFrameFromCorner(800, 600, half, Corner::BottomRight, 0, 0)).w > 0.0);
 
         // Whole picture: a wide picture in a 4:3 frame gets bars above and below.
-        const FrameRect whole = frameRect(1600, 600, fitWholePicture(1600, 600, base));
+        const pom1::asciiart::FrameRect whole = frameRect(1600, 600, fitWholePicture(1600, 600, base));
         assert(same(whole, 0, -300, 1600, 1200));
         assert(same(frameRect(800, 600, fitWholePicture(800, 600, base)), 0, 0, 800, 600));
 
         // The panel fits picture and frame together, centred.
         const View v = fitView(800, 600, frameRect(800, 600, base), 420, 320, 10);
-        assert(near(v.scale, 0.5) && near(v.originX, 10) && near(v.originY, 10));
-        assert(near(v.toPictureX(v.toPanelX(123.0)), 123.0));
+        assert(closeTo(v.scale, 0.5) && closeTo(v.originX, 10) && closeTo(v.originY, 10));
+        assert(closeTo(v.toPictureX(v.toPanelX(123.0)), 123.0));
         const View vo = fitView(800, 600, frameRect(800, 600, Framing{0.5f, 0.5f, 0.5f}), 400, 300, 0);
-        assert(near(vo.scale, 0.25) && near(vo.toPanelX(-400), 0) && near(vo.toPanelY(900), 300));
+        assert(closeTo(vo.scale, 0.25) && closeTo(vo.toPanelX(-400), 0) && closeTo(vo.toPanelY(900), 300));
 
         // Hit-testing: corners first, then inside, then outside.
         assert(hitFrame(h0, v, v.toPanelX(200), v.toPanelY(150), 6) == FrameHit::TopLeft);

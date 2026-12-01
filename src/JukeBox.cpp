@@ -3,6 +3,7 @@
 // See JukeBox.h for the card description and scope.
 
 #include "JukeBox.h"
+#include "Utf8Path.h"
 
 #include "FileBytes.h"
 #include "Logger.h"
@@ -265,7 +266,7 @@ void JukeBox::flushRomToFile() const
     // flushing the full 32 kB per write is cheap compared to the ~25 s the
     // real 28c256 would take. Keeping the file closed between writes avoids
     // holding an fstream open across the application lifetime.
-    std::ofstream out(romPath, std::ios::binary | std::ios::trunc);
+    std::ofstream out(pom1::fsPath(romPath), std::ios::binary | std::ios::trunc);
     if (!out.is_open()) {
         pom1::log().warn("JukeBox", "Cannot open ROM for write: " + romPath);
         return;
@@ -309,7 +310,7 @@ bool JukeBox::saveRomFile(const std::string& path, std::string& error) const
         error = "No ROM file path set.";
         return false;
     }
-    std::ofstream out(target, std::ios::binary | std::ios::trunc);
+    std::ofstream out(pom1::fsPath(target), std::ios::binary | std::ios::trunc);
     if (!out.is_open()) {
         error = "Cannot open " + target + " for writing.";
         return false;

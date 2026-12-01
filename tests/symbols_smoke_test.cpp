@@ -7,6 +7,7 @@
 // Disassembler6502.cpp.
 
 #include "Symbols.h"
+#include "Utf8Path.h"
 #include "Disassembler6502.h"
 
 #include <cassert>
@@ -134,7 +135,7 @@ int main()
     // ---- file parser (the three accepted formats + comments) ---------------
     const char* path = "symbols_smoke_tmp.lbl";
     {
-        std::ofstream f(path);
+        std::ofstream f(pom1::fsPath(path));
         f << "; a comment line\n";
         f << "al 00FACE .LOOP\n";       // VICE / ca65, bank-prefixed, dotted label
         f << "KBDX = $D0F0\n";          // assignment with $

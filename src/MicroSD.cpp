@@ -7,6 +7,7 @@
 // Firmware source: https://github.com/nippur72/apple1-sdcard
 
 #include "MicroSD.h"
+#include "Utf8Path.h"
 #include "IECCard.h"
 #include "Logger.h"
 #include "SnapshotIO.h"
@@ -624,17 +625,17 @@ void MicroSD::cmdRead(const std::string& filename, bool fuzzy)
     std::string filePath = resolveHostPath(resolvedName);
 
     std::error_code ec;
-    if (!fs::exists(filePath, ec)) {
+    if (!fs::exists(pom1::fsPath(filePath), ec)) {
         sendError("FILE NOT FOUND");
         return;
     }
-    if (fs::is_directory(filePath, ec)) {
+    if (fs::is_directory(pom1::fsPath(filePath), ec)) {
         sendError("IS A DIRECTORY");
         return;
     }
 
     // Read file contents
-    std::ifstream file(filePath, std::ios::binary);
+    std::ifstream file(pom1::fsPath(filePath), std::ios::binary);
     if (!file) {
         sendError("I/O ERROR");
         return;
@@ -677,7 +678,7 @@ void MicroSD::cmdWrite(const std::string& filename)
 
     std::string dirPath = resolveHostPath("");
     std::error_code ec;
-    if (!fs::exists(dirPath, ec)) {
+    if (!fs::exists(pom1::fsPath(dirPath), ec)) {
         sendError("PATH NOT FOUND");
         return;
     }
@@ -693,7 +694,7 @@ void MicroSD::cmdWriteFinish()
 {
     std::string filePath = resolveHostPath(writeFilename);
 
-    std::ofstream file(filePath, std::ios::binary);
+    std::ofstream file(pom1::fsPath(filePath), std::ios::binary);
     if (!file) {
         sendError("I/O ERROR");
         return;
@@ -725,7 +726,7 @@ void MicroSD::cmdDir(const std::string& path, bool isLs)
     std::string dirPath = path.empty() ? resolveHostPath("") : resolveHostPath(path);
 
     std::error_code ec;
-    if (!fs::exists(dirPath, ec) || !fs::is_directory(dirPath, ec)) {
+    if (!fs::exists(pom1::fsPath(dirPath), ec) || !fs::is_directory(pom1::fsPath(dirPath), ec)) {
         sendError("PATH NOT FOUND");
         return;
     }
@@ -737,8 +738,8 @@ void MicroSD::cmdDir(const std::string& path, bool isLs)
 
     // Directories first, then files (matching real MCU behavior)
     std::vector<DirEntry> dirs, files;
-    for (const auto& entry : fs::directory_iterator(dirPath, ec)) {
-        std::string name = entry.path().filename().string();
+    for (const auto& entry : fs::directory_iterator(pom1::fsPath(dirPath), ec)) {
+        std::string name = pom1::utf8(entry.path().filename());
         // Skip hidden files and system files
         if (name.empty() || name[0] == '.') continue;
 
@@ -839,7 +840,7 @@ void MicroSD::cmdDel(const std::string& filename)
     std::string filePath = resolveHostPath(filename);
 
     std::error_code ec;
-    if (!fs::exists(filePath, ec)) {
+    if (!fs::exists(pom1::fsPath(filePath), ec)) {
         // DIR returns display names (tags stripped), so the SD CARD OS may pass
         // "PIC" when the file on disk is "PIC#062000". Retry via fuzzy match.
         std::string matched = fuzzyMatchFilename(filename);
@@ -848,16 +849,16 @@ void MicroSD::cmdDel(const std::string& filename)
         }
     }
 
-    if (!fs::exists(filePath, ec)) {
+    if (!fs::exists(pom1::fsPath(filePath), ec)) {
         sendError("FILE NOT FOUND");
         return;
     }
-    if (fs::is_directory(filePath, ec)) {
+    if (fs::is_directory(pom1::fsPath(filePath), ec)) {
         sendError("IS A DIRECTORY");
         return;
     }
 
-    if (!fs::remove(filePath, ec)) {
+    if (!fs::remove(pom1::fsPath(filePath), ec)) {
         sendError("DELETE FAILED");
         return;
     }
@@ -927,10 +928,10 @@ void MicroSD::cmdCd(const std::string& path)
         ? normalized
         : (currentDirectory.empty() ? normalized : currentDirectory + "/" + normalized);
 
-    std::string fullPath = (fs::path(sdCardRootPath) / newDir).string();
+    std::string fullPath = pom1::utf8((pom1::fsPath(sdCardRootPath) / pom1::fsPath(newDir)));
 
     std::error_code ec;
-    if (fs::exists(fullPath, ec) && fs::is_directory(fullPath, ec)) {
+    if (fs::exists(pom1::fsPath(fullPath), ec) && fs::is_directory(pom1::fsPath(fullPath), ec)) {
         currentDirectory = newDir;
         sendOK();
         return;
@@ -948,8 +949,8 @@ void MicroSD::cmdCd(const std::string& path)
         : newDir.substr(lastSlash + 1);
 
     fs::path parentPath = parentRel.empty()
-        ? fs::path(sdCardRootPath)
-        : fs::path(sdCardRootPath) / parentRel;
+        ? pom1::fsPath(sdCardRootPath)
+        : pom1::fsPath(sdCardRootPath) / pom1::fsPath(parentRel);
 
     if (fs::exists(parentPath, ec) && fs::is_directory(parentPath, ec)) {
         std::string upperLeaf;
@@ -958,7 +959,7 @@ void MicroSD::cmdCd(const std::string& path)
 
         for (const auto& entry : fs::directory_iterator(parentPath, ec)) {
             if (!entry.is_directory(ec)) continue;
-            std::string entryName = entry.path().filename().string();
+            std::string entryName = pom1::utf8(entry.path().filename());
             std::string upperEntry;
             for (char c : entryName)
                 upperEntry += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
@@ -985,12 +986,12 @@ void MicroSD::cmdMkdir(const std::string& path)
     std::string dirPath = resolveHostPath(path);
 
     std::error_code ec;
-    if (fs::exists(dirPath, ec)) {
+    if (fs::exists(pom1::fsPath(dirPath), ec)) {
         sendError("ALREADY EXISTS");
         return;
     }
 
-    if (!fs::create_directory(dirPath, ec)) {
+    if (!fs::create_directory(pom1::fsPath(dirPath), ec)) {
         sendError("MKDIR FAILED");
         return;
     }
@@ -1010,25 +1011,25 @@ void MicroSD::cmdRmdir(const std::string& path)
     // Never remove the SD-card mount root itself. resolveHostPath collapses an
     // empty argument or a "../" traversal to the canonical root, so without this
     // guard `RMDIR ""` (or `RMDIR ..`) from guest code would delete the mount.
-    std::string rootPath = fs::weakly_canonical(fs::path(sdCardRootPath), ec).string();
+    std::string rootPath = pom1::utf8(fs::weakly_canonical(pom1::fsPath(sdCardRootPath), ec));
     if (dirPath == rootPath) {
         sendError("CANNOT REMOVE ROOT");
         return;
     }
-    if (!fs::exists(dirPath, ec)) {
+    if (!fs::exists(pom1::fsPath(dirPath), ec)) {
         sendError("PATH NOT FOUND");
         return;
     }
-    if (!fs::is_directory(dirPath, ec)) {
+    if (!fs::is_directory(pom1::fsPath(dirPath), ec)) {
         sendError("NOT A DIRECTORY");
         return;
     }
-    if (!fs::is_empty(dirPath, ec)) {
+    if (!fs::is_empty(pom1::fsPath(dirPath), ec)) {
         sendError("NOT EMPTY");
         return;
     }
 
-    if (!fs::remove(dirPath, ec)) {
+    if (!fs::remove(pom1::fsPath(dirPath), ec)) {
         sendError("RMDIR FAILED");
         return;
     }
@@ -1078,7 +1079,7 @@ void MicroSD::cmdMount()
 
 std::string MicroSD::resolveHostPath(const std::string& name) const
 {
-    fs::path base(sdCardRootPath);
+    fs::path base(pom1::fsPath(sdCardRootPath));
 
     std::string cleanName = name;
     // Strip leading slash — the SD CARD OS ROM uses absolute paths like
@@ -1091,18 +1092,18 @@ std::string MicroSD::resolveHostPath(const std::string& name) const
         cleanName.erase(0, 1);
         // Absolute path on the SD card — ignore currentDirectory
     } else if (!currentDirectory.empty()) {
-        base /= currentDirectory;
+        base /= pom1::fsPath(currentDirectory);
     }
 
-    if (!cleanName.empty()) base /= cleanName;
+    if (!cleanName.empty()) base /= pom1::fsPath(cleanName);
 
     // Security: ensure resolved path stays within sdCardRootPath.
     // weakly_canonical collapses any "../" in the (untrusted) CPU-supplied
     // name, so a traversal either escapes the root (caught below) or stays
     // inside (safe) — no separate dotdot filter is needed.
     std::error_code ec;
-    std::string root_str = fs::weakly_canonical(fs::path(sdCardRootPath), ec).string();
-    std::string path_str = fs::weakly_canonical(base, ec).string();
+    std::string root_str = pom1::utf8(fs::weakly_canonical(pom1::fsPath(sdCardRootPath), ec));
+    std::string path_str = pom1::utf8(fs::weakly_canonical(base, ec));
 
     // A bare prefix test treats "/root_sd2" as inside "/root_sd"; require either
     // an exact match or a real separator boundary right after the root.
@@ -1123,7 +1124,7 @@ std::string MicroSD::fuzzyMatchFilename(const std::string& name) const
     std::string dirPath = resolveHostPath("");
 
     std::error_code ec;
-    if (!fs::exists(dirPath, ec) || !fs::is_directory(dirPath, ec))
+    if (!fs::exists(pom1::fsPath(dirPath), ec) || !fs::is_directory(pom1::fsPath(dirPath), ec))
         return "";
 
     // Convert search name to uppercase
@@ -1133,9 +1134,9 @@ std::string MicroSD::fuzzyMatchFilename(const std::string& name) const
 
     // First pass: exact match (ignoring case, including tag)
     std::string bestMatch;
-    for (const auto& entry : fs::directory_iterator(dirPath, ec)) {
+    for (const auto& entry : fs::directory_iterator(pom1::fsPath(dirPath), ec)) {
         if (entry.is_directory(ec)) continue;
-        std::string entryName = entry.path().filename().string();
+        std::string entryName = pom1::utf8(entry.path().filename());
         std::string upperEntry;
         for (char c : entryName)
             upperEntry += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
@@ -1152,9 +1153,9 @@ std::string MicroSD::fuzzyMatchFilename(const std::string& name) const
     }
 
     // Second pass: prefix match
-    for (const auto& entry : fs::directory_iterator(dirPath, ec)) {
+    for (const auto& entry : fs::directory_iterator(pom1::fsPath(dirPath), ec)) {
         if (entry.is_directory(ec)) continue;
-        std::string entryName = entry.path().filename().string();
+        std::string entryName = pom1::utf8(entry.path().filename());
         std::string display = getDisplayName(entryName);
         std::string displayUpper;
         for (char c : display)

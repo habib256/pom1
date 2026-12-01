@@ -16,6 +16,7 @@
 // source tree).
 
 #include "Gen2CharGen.h"
+#include "Utf8Path.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -104,9 +105,10 @@ void checkTable2(const uint8_t* rom, const char* path, bool native = false)
 
 std::vector<uint8_t> loadRom()
 {
-    const char* env = std::getenv("POM1_CHAR_ROM");
+    const std::string envText = pom1::envUtf8("POM1_CHAR_ROM");
+    const char* env = envText.empty() ? nullptr : envText.c_str();
     const char* path = env ? env : "roms/apple2e_char.rom";
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom1::fsPath(path), std::ios::binary);
     std::vector<uint8_t> rom(4096);
     if (!f.read(reinterpret_cast<char*>(rom.data()), 4096)) {
         std::printf("FAIL: cannot read 4096 bytes from %s\n", path);

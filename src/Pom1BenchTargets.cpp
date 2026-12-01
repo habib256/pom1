@@ -13,6 +13,7 @@
 // MachinePresets.h rather than a silent DevBench breakage.
 
 #include "Pom1BenchTargets.h"
+#include "Utf8Path.h"
 #include "ResourceLocator.h"
 #include "MachinePresets.h"       // the named kPreset* indices — NOT MainWindow_Internal.h,
                                   // which would drag imgui.h into this data TU
@@ -361,12 +362,12 @@ extern const char* const kSketchLogoGen2 =         // LOGO GEN2 HGR ($6000, 6000
 std::string codeTankBasicLogoRomReadPath() {
     namespace fs = std::filesystem;
     std::error_code ec;
-    if (const char* env = std::getenv("POM1_CODETANK_DEV_DIR"); env && *env) {
-        std::string p = (fs::path(env) / "Codetank_BASIC_LOGO.rom").string();
-        if (fs::exists(p, ec)) return p;
+    if (const std::string env = pom1::envUtf8("POM1_CODETANK_DEV_DIR"); !env.empty()) {
+        std::string p = pom1::utf8((pom1::fsPath(env) / "Codetank_BASIC_LOGO.rom"));
+        if (fs::exists(pom1::fsPath(p), ec)) return p;
     }
-    return pom1::ResourceLocator::defaultLocator()
-        .find("roms/codetank/Codetank_BASIC_LOGO.rom").string();
+    return pom1::utf8(pom1::ResourceLocator::defaultLocator()
+        .find("roms/codetank/Codetank_BASIC_LOGO.rom"));
 }
 
 std::filesystem::path benchScratchDir(std::error_code& ec)
@@ -379,7 +380,7 @@ std::filesystem::path benchScratchDir(std::error_code& ec)
 #else
     const unsigned long pid = static_cast<unsigned long>(::getpid());
 #endif
-    const fs::path dir = base / ("pom1_bench_" + std::to_string(pid));
+    const fs::path dir = base / pom1::fsPath(("pom1_bench_" + std::to_string(pid)));
     std::error_code mkec;
     fs::create_directories(dir, mkec);
     if (mkec) return base;   // fall back to the shared dir rather than fail the build

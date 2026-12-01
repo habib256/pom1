@@ -30,6 +30,7 @@
 // argv[1] = absolute path to codebrk.aiff (passed from CMake).
 
 #include "Memory.h"
+#include "Utf8Args.h"
 // Memory holds unique_ptrs to these (forward-declared in Memory.h); the
 // destructor needs the complete types.
 #include "A1IO_RTC.h"
@@ -212,6 +213,7 @@ int runPartA()
 
 int main(int argc, char** argv)
 {
+    pom1::Utf8Args utf8Args(argc, argv);
     if (argc < 2) {
         std::fprintf(stderr, "usage: %s <codebrk.aiff>\n", argv[0]);
         return 2;

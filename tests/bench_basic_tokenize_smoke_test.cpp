@@ -18,6 +18,7 @@
 // Memory.h forward-declares card types via unique_ptr; pull in the full
 // definitions so Memory's destructor is emitted (as the sibling smoke tests do).
 #include "TMS9918.h"      // IWYU pragma: keep
+#include "Utf8Path.h"
 #include "WiFiModem.h"    // IWYU pragma: keep
 #include "TerminalCard.h" // IWYU pragma: keep
 #include "A1IO_RTC.h"     // IWYU pragma: keep
@@ -75,7 +76,7 @@ bool coldStartAndLaunch(Memory& mem, M6502& cpu, CaptureDisplay& disp,
     { std::ofstream o(tmp, std::ios::binary);
       o.write(prog.hex.data(), static_cast<std::streamsize>(prog.hex.size())); }
     uint16_t runAddr = 0; int loaded = 0;
-    const int rc = mem.loadHexDump(tmp.string().c_str(), runAddr, &loaded, nullptr);
+    const int rc = mem.loadHexDump(pom1::utf8(tmp).c_str(), runAddr, &loaded, nullptr);
     std::error_code ec; fs::remove(tmp, ec);
     if (rc != 0 || runAddr != prog.entry || loaded <= 0) return false;
 

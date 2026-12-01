@@ -19,6 +19,7 @@
 // ROM paths mirror the sibling smoke tests (POM1_ASTMS_ROM / POM1_ASGEN2_ROM).
 
 #include "BasicTokeniserApplesoft.h"
+#include "Utf8Path.h"
 #include "TMS9918.h"
 #include "WiFiModem.h"    // IWYU pragma: keep
 #include "TerminalCard.h" // IWYU pragma: keep
@@ -50,7 +51,7 @@ public:
 std::string readFile(const std::string& path)
 {
     for (const char* pre : {"", "../", "../../"}) {
-        std::ifstream f(pre + path, std::ios::binary);
+        std::ifstream f(pom1::fsPath(pre + path), std::ios::binary);
         if (f) return std::string((std::istreambuf_iterator<char>(f)),
                                   std::istreambuf_iterator<char>());
     }
@@ -72,11 +73,12 @@ bool loadBinaryAt(Memory& mem, const std::string& path, uint16_t addr)
 // $4000 CodeTank window. Returns false if the cartridge isn't present.
 bool loadTmsApplesoft(Memory& mem)
 {
-    const char* env = std::getenv("POM1_ASTMS_ROM");
+    const std::string envText = pom1::envUtf8("POM1_ASTMS_ROM");
+    const char* env = envText.empty() ? nullptr : envText.c_str();
     const std::string base = env ? env : "roms/codetank/Codetank_BASIC_LOGO.rom";
     std::vector<unsigned char> buf;
     for (const char* pre : {"", "../", "../../"}) {
-        std::ifstream f(pre + base, std::ios::binary);
+        std::ifstream f(pom1::fsPath(pre + base), std::ios::binary);
         if (f) { buf.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()); break; }
     }
     if (buf.empty()) return false;

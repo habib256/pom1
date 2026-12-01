@@ -10,6 +10,102 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 
 ## [Unreleased]
 
+### Repris de POM2 — lot 1 : chemins Windows, canal de contrôle, portes de CI
+
+Premier lot d'une comparaison systématique avec POM2 1.3.0 (quatre axes :
+débogueur, audio et services hôte, interface, infrastructure). Ce lot ne
+contient que des corrections courtes.
+
+- **Windows : la page de code du processus est UTF-8**
+  (`packaging/windows/POM1.manifest`, avec `longPathAware`). POM1 transporte ses
+  chemins en UTF-8 puis les ouvre par les API étroites, que Windows lit dans la
+  page de code du processus : un fichier sous `C:\Users\Jérôme\` était
+  « introuvable » sur un chemin juste. **Non vérifié sur une vraie machine
+  Windows** — déduit du code et du manifeste identique que POM2 livre.
+- **Canal de contrôle (`--cmd-port`) durci.** Une ligne de requête HTTP en tête
+  de connexion fait raccrocher avant qu'un seul verbe s'exécute : une page web
+  ne peut pas ouvrir de socket brut, mais elle peut faire poster à un navigateur
+  un corps `text/plain` vers `127.0.0.1:N`, dont les lignes partaient en
+  commandes. Et `snapshot-save` n'écrit plus qu'un `*.snap`. Deux fonctions
+  pures, `command_port_smoke` §8. Exposition réelle faible (dev, headless,
+  loopback) ; aucun exploit n'a été tenté, le défaut se lit dans le code.
+- **`release.yml` se garde lui-même.** Le tag doit égaler le fichier `VERSION`
+  (les paquets sont nommés d'après le tag, le binaire lit `VERSION`), et
+  `publish` dépend d'un job `quality` : le ctest complet sur le commit tagué.
+  « Release sur CI verte » était une consigne ; c'est une arête du graphe.
+- **Un nightly rouge prévient quelqu'un** : `nightly-alert` (sanitizers, fuzz,
+  couverture) et `dry-run-alert` (répétition hebdomadaire de release) ouvrent
+  une issue ou commentent celle qui est ouverte.
+- **La suite se surveille** : `tools/check_ctest_skips.py` fait échouer le job
+  Linux quand un test répond 77 (ce job a cc65 et toutes les fixtures : un saut
+  y est une couverture perdue — vérifié sur les journaux réels, Linux ne saute
+  rien aujourd'hui), et `tools/check_ctest_inventory.py` échoue quand un test de
+  `tools/ctest_registered.txt` n'est plus enregistré du tout (treize blocs de
+  `tests/CMakeLists.txt` dépendent de `Python3_FOUND`). Leurs analyseurs ont
+  leurs propres tests : `ctest_guards_selftest`, `ctest_inventory_selftest`.
+- **Trois trous du lot, refermés à la relecture.** L'inventaire n'était appelé
+  que par le job Linux, alors que la liste porte des noms par plateforme : les
+  jobs macOS et Windows l'appellent aussi (`-C Release` sous MSVC).
+  `nightly-alert` ne dépendait que de sanitizers, fuzz et couverture, alors que
+  le `schedule` relance aussi linux, macos, windows et wasm : les sept sont dans
+  ses `needs`. Et `release.yml` donnait `contents: write` à tout le workflow ;
+  c'est `read` par défaut, `write` pour `publish` seul. **Les étapes macOS et
+  Windows n'ont encore tourné sur aucun runner.**
+- `CLAUDE.md` et `doc/TESTING.md` annonçaient `controller_public_methods` à 203 ;
+  la baseline est à 206 depuis les movies (1.9.8).
+
+### Repris de POM2 — les chemins sont en UTF-8 à la frontière de l'OS, dans chaque binaire
+
+Le manifeste du lot 1 ne couvrait que `POM1.exe` : ni les exécutables de test,
+ni un Windows antérieur à 10 1903, ni un futur cœur libretro, qui tourne dans le
+processus de RetroArch avec sa page de code. La page de code n'est pas à nous ;
+le code, si.
+
+- **`src/Utf8Path.h`** (`pom1::fsPath`, `utf8`, `utf8Generic`, `fopenUtf8`,
+  `envPath`, `envUtf8`) et **`src/Utf8Args.h`** (la ligne de commande relue en
+  large, première ligne de `main`), repris de POM2. Identité sur POSIX.
+- **36 fichiers de `src/` convertis**, environ 540 passages. Un grep n'en voyait que 313 :
+  les conversions implicites `std::string` → `path` (`fs::exists(str)`,
+  `dir / nom`, `std::ifstream f(str)`) ont été trouvées par une passe de
+  compilation sur une copie des en-têtes libc++ marquée `[[deprecated]]` —
+  636 diagnostics, dont 94 littéraux ASCII laissés tels quels.
+- **Ce que la STL ne voit pas** : `fopen` (10 sites), stb
+  (`STBI_WINDOWS_UTF8`, `STBIW_WINDOWS_UTF8`), miniaudio
+  (`ma_decoder_init_file_w`), `getenv` des chemins, et les API Win32 étroites —
+  `GetModuleFileNameA` → `W` (deux sites), `_popen` → `_wpopen`,
+  `_putenv_s` → `_wputenv_s`.
+- **Garde** `tools/check_utf8_paths.py` (ctest `utf8_paths_sync`, analyseur
+  testé par `utf8_paths_selftest`), sur `src/` et sur `tests/`, et **preuve**
+  `utf8_paths_smoke` : les chargeurs de POM1 traversent un dossier nommé en
+  latin, cyrillique et kanji à la fois.
+- **Les tests suivent la même règle** : 37 fichiers de `tests/` convertis
+  (212 diagnostics), `Utf8Args` dans les douze `main` qui lisent `argv`.
+  Aucun exécutable de test ne porte donc le manifeste — la suite prouve le
+  code, pas le manifeste, et rien ne dépend d'une fusion de manifeste par MSVC
+  sur 130 cibles.
+- **cc65 a un `main` étroit** et lit sa ligne de commande dans la page de code
+  du *système*. Un chemin que cette page sait écrire lui arrive intact. Pour
+  un chemin qu'elle ne sait pas écrire, `bench::childPathArg` remplace le
+  début du chemin, jusqu'au composant le plus profond qu'elle ne sait pas
+  écrire, par son nom court 8.3 et garde le reste ; `runCapture` remet
+  l'orthographe de l'utilisateur dans les messages de l'outil et décode en
+  UTF-8 une sortie rendue en ANSI. Reste hors d'atteinte : un volume sans
+  noms 8.3, ou un fichier à *créer* dont le nom lui-même n'est pas dans la
+  page. `process_util_smoke` épingle `isValidUtf8` et `childPathArg`.
+- **Licence** : les deux helpers portent l'en-tête GPL-3.0-or-later de leur
+  origine POM2 — même auteur, et c'est la licence de POM1 (`LICENSE`).
+- **Non exécuté sur Windows.** Les sources converties — `src/`, `tests/` et
+  les blocs `_WIN32` — passent `-fsyntax-only` sous un compilateur croisé
+  MinGW ; rien n'a tourné. C'est le job Windows de la CI qui tranchera, avec
+  `utf8_paths_smoke` et `process_util_smoke`.
+- **Cliquets relevés, pour ce chantier** : `controller_lines` 3 423 → 3 424 et
+  `mainwindow_lines` 17 429 → 17 435 (la ligne `#include "Utf8Path.h"` dans
+  cinq fichiers, plus les deux lignes `STBI_WINDOWS_UTF8`) ; fan-out de
+  `EmulationController.h` 21 → 22 (`utf8_paths_smoke` passe par la vraie
+  façade : `loadBinary`, `saveMemoryRange`, snapshots). Aucune méthode
+  publique ajoutée : `controller_public_methods` et `memory_public_methods`
+  ne bougent pas.
+
 ## [1.9.8] — 2026-11-16 — « Ghost Cycles »
 
 Le 6502 émule désormais **ses cycles de bus fantômes** (lectures factices des

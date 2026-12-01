@@ -2,6 +2,7 @@
 // See CodeTank.h for the card description.
 
 #include "CodeTank.h"
+#include "Utf8Path.h"
 
 #include "Logger.h"
 #include "SnapshotIO.h"
@@ -24,7 +25,7 @@ uint8_t CodeTank::readByte(uint16_t address) const
 bool CodeTank::loadRomFile(const std::string& path, std::string& error)
 {
     error.clear();
-    std::ifstream file(path, std::ios::binary);
+    std::ifstream file(pom1::fsPath(path), std::ios::binary);
     if (!file.is_open()) {
         error = "Cannot open CodeTank ROM: " + path;
         return false;

@@ -27,6 +27,7 @@
 #include <cmath>
 
 #include "Memory.h"
+#include "Utf8Path.h"
 #include "CardShadowing.h"
 #include "CardTopology.h"
 #include "MemoryImageLoader.h"
@@ -197,11 +198,11 @@ Memory::Memory(bool initializeAudioHardware, pom1::ResourceLocator locator,
     // Where the data lives is the locator's business, not three hand-rolled
     // ../ walks that climbed different distances (see ResourceLocator.h).
     if (const auto sd = resources.findDirectory("sdcard"); !sd.empty())
-        microSD->setSDCardPath(sd.string());
+        microSD->setSDCardPath(pom1::utf8(sd));
     iecCard = std::make_unique<pom1::IECCard>();
     // Device-8 disk image. MVP supports a single drive.
     if (const auto dev8 = resources.find("disks/iec/dev8.d64"); !dev8.empty())
-        iecCard->mountDisk(dev8.string());
+        iecCard->mountDisk(pom1::utf8(dev8));
     wifiModem = std::make_unique<WiFiModem>();
     terminalCard = std::make_unique<TerminalCard>();
     pr40Printer = std::make_unique<PR40Printer>();
@@ -209,7 +210,7 @@ Memory::Memory(bool initializeAudioHardware, pom1::ResourceLocator locator,
     a1ioRtc = std::make_unique<A1IO_RTC>();
     cffa1 = std::make_unique<CFFA1>();
     if (const auto cf = resources.find("cfcard/cfcard.po"); !cf.empty())
-        cffa1->openDiskImage(cf.string());
+        cffa1->openDiskImage(pom1::utf8(cf));
     jukeBox = std::make_unique<JukeBox>();
     codeTank = std::make_unique<CodeTank>();
     terminalCard->setKeyInjector([this](char key, bool raw) {
@@ -1375,7 +1376,7 @@ void warnIfCardsShadow(const Memory& mem,
 int Memory::loadBinary(const char* filename, uint16_t startAddress, int* bytesLoaded)
 {
     if (bytesLoaded) *bytesLoaded = 0;
-    std::ifstream file(filename, std::ios::binary);
+    std::ifstream file(pom1::fsPath(filename), std::ios::binary);
     if (!file.is_open()) {
         pom1::log().error("Mem", std::string("Cannot open file: ") + filename);
         return 1;
@@ -1421,7 +1422,7 @@ int Memory::loadBinary(const char* filename, uint16_t startAddress, int* bytesLo
     }
     {
         std::ostringstream oss;
-        oss << "Binary loaded: " << std::filesystem::path(filename).filename().string()
+        oss << "Binary loaded: " << pom1::utf8(pom1::fsPath(filename).filename())
             << " (" << std::dec << fileContent.size() << " bytes at 0x"
             << std::hex << startAddress << ")";
         pom1::log().info("Mem", oss.str());
@@ -1440,7 +1441,7 @@ int Memory::loadHexDump(const char* filename, uint16_t &startAddress, int* bytes
     // it to find that out is exactly the allocation the limit exists to avoid.
     // (parseMemoryImage repeats the check for its other callers.)
     const std::string displayName =
-        std::filesystem::path(filename).filename().string();
+        pom1::utf8(pom1::fsPath(filename).filename());
     std::vector<uint8_t> raw;
     std::string readError;
     if (!pom1::readFileBounded(filename, pom1::kMaxMemoryImageBytes,
@@ -2061,7 +2062,7 @@ int Memory::loadJukeBoxRom(void)
         const std::filesystem::path found = resources().find(rel);
         if (found.empty()) continue;
         std::string error;
-        if (jukeBox->loadRomFile(found.string(), error)) {
+        if (jukeBox->loadRomFile(pom1::utf8(found), error)) {
             if (jukeBoxEnabled)
                 applyJukeBoxFlatMemoryMirror();
             return 0;
@@ -2141,7 +2142,7 @@ int Memory::loadCodeTankRom(const std::string& path)
         // and the file picker hand us.
         std::string error;
         const std::filesystem::path found = resources().find(path);
-        if (!found.empty() && codeTank->loadRomFile(found.string(), error)) {
+        if (!found.empty() && codeTank->loadRomFile(pom1::utf8(found), error)) {
             if (codeTankEnabled) applyCodeTankFlatMemoryMirror();
             return 0;
         }
@@ -2162,7 +2163,7 @@ int Memory::loadCodeTankRom(const std::string& path)
         const std::filesystem::path found = resources().find(rel);
         if (found.empty()) continue;
         std::string error;
-        if (codeTank->loadRomFile(found.string(), error)) {
+        if (codeTank->loadRomFile(pom1::utf8(found), error)) {
             if (codeTankEnabled) applyCodeTankFlatMemoryMirror();
             return 0;
         }

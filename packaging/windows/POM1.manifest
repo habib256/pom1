@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+      <!-- The process code page is UTF-8 (Windows 10 1903+). POM1 carries
+           every path as UTF-8 text (NativeFileDialog converts the picker's
+           wide result to UTF-8) and then opens it through the NARROW file APIs
+           (std::ifstream(std::string), fopen), which Windows reads in the
+           process code page. Without this, a file under C:\Users\Jérôme\ is
+           "not found" on a good path. Older Windows ignores the element and
+           behaves as before. -->
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>

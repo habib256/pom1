@@ -7,6 +7,7 @@
 //
 // Not a ctest. Build: `make test_integer_roundtrip`; run from repo root.
 #include "TMS9918.h"      // IWYU pragma: keep
+#include "Utf8Path.h"
 #include "WiFiModem.h"    // IWYU pragma: keep
 #include "TerminalCard.h" // IWYU pragma: keep
 #include "A1IO_RTC.h"     // IWYU pragma: keep
@@ -27,7 +28,7 @@ namespace {
 
 std::string readFile(const std::string& p)
 {
-    std::ifstream f(p, std::ios::binary);
+    std::ifstream f(pom1::fsPath(p), std::ios::binary);
     return f ? std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()) : std::string();
 }
 

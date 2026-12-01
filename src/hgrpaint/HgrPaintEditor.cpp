@@ -5,6 +5,7 @@
 // inspired by fadden's HGRTool (concept only).
 
 #include "HgrPaintEditor.h"
+#include "Utf8Path.h"
 #include "HgrConvert.h"          // image → HGR import (ii-pix-style, all in hgrpaint/)
 #include "HgrFont.h"             // bbfont CP437 glyph table for the Text tool
 
@@ -1156,7 +1157,7 @@ void hgrpaint::HgrPaintEditor::openImportPreview(const std::string& path)
     }
     importSrcRgba = std::move(rgba);
     importSrcW = w; importSrcH = h;
-    importSrcName = std::filesystem::path(path).filename().string();
+    importSrcName = pom1::utf8(pom1::fsPath(path).filename());
     importCropActive = false;          // fresh image → import the whole frame
     importCropDragging = false;
     importDirty = true;
@@ -1439,14 +1440,14 @@ void hgrpaint::HgrPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
         if (host) browserDir = host->browseDir();
         if (browserDir.empty()) {
             std::error_code ec;
-            browserDir = std::filesystem::current_path(ec).string();
+            browserDir = pom1::utf8(std::filesystem::current_path(ec));
             if (ec || browserDir.empty()) browserDir = ".";
         }
     }
     // Seed a default filename for Save from the current path's basename.
     std::string defName;
     if (forSave) {
-        std::string base = std::filesystem::path(filePath).filename().string();
+        std::string base = pom1::utf8(pom1::fsPath(filePath).filename());
         if (saveKind == 1) {                          // PNG export
             if (base.empty()) base = "image.png";
         } else {                                      // raw HGR page → SD-card tag
@@ -1477,8 +1478,8 @@ void hgrpaint::HgrPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
             // Track where the user went so the next pick + the ImGui fallback
             // start there too.
             std::error_code ec;
-            std::filesystem::path pp(picked);
-            std::string dir = pp.parent_path().string();
+            std::filesystem::path pp(pom1::fsPath(picked));
+            std::string dir = pom1::utf8(pp.parent_path());
             if (!dir.empty()) browserDir = dir;
             performFileAction(forSave, saveKind, importMode, picked);
             return;
@@ -1496,7 +1497,7 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
                                                  const std::string& fullPath)
 {
     namespace fs = std::filesystem;
-    const std::string name = fs::path(fullPath).filename().string();
+    const std::string name = pom1::utf8(pom1::fsPath(fullPath).filename());
 
     if (!forSave && importMode) {
         // Don't touch filePath: openImportPreview takes the path directly, and a
@@ -1541,12 +1542,12 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
         // "#06AAAA" (type 06 = binary, AAAA = page load address) so the file is
         // directly `@L NAME` / `LOAD NAME`-able at its page address on the
         // Apple-1. Operates on the basename only; the directory is preserved.
-        fs::path outP(fullPath);
-        if (outP.filename().string().find('#') == std::string::npos) {
+        fs::path outP(pom1::fsPath(fullPath));
+        if (pom1::utf8(outP.filename()).find('#') == std::string::npos) {
             outP = outP.parent_path() /
-                   sdCardDefaultName(outP.filename().string(), baseAddr());
+                   pom1::fsPath(sdCardDefaultName(pom1::utf8(outP.filename()), baseAddr()));
         }
-        const std::string outPath = outP.string();
+        const std::string outPath = pom1::utf8(outP);
         std::snprintf(filePath, sizeof(filePath), "%s", outPath.c_str());
 
         // HIRES only: bake the POM1HGR tag into the unused screen-hole bytes
@@ -1562,7 +1563,7 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
             }
         }
         ok = host && host->saveImage(outPath, baseAddr(), pageBytes(), err);
-        const std::string outName = fs::path(outPath).filename().string();
+        const std::string outName = pom1::utf8(pom1::fsPath(outPath).filename());
         status = ok ? (grMode ? ("Saved 1 KB lo-res GR page: " + outName)
                               : ("Saved 8 KB HGR (+POM1HGR tag): " + outName))
                     : ("Save failed: " + (err.empty() ? std::string("(error)") : err));
@@ -1593,13 +1594,13 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
     ImGui::BeginChild("##fblist", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() * 2.0f), true);
     if (ImGui::Selectable("../", false)) {
         std::error_code ec;
-        fs::path up = fs::path(browserDir).parent_path();
-        if (!up.empty()) browserDir = up.string();
+        fs::path up = pom1::fsPath(browserDir).parent_path();
+        if (!up.empty()) browserDir = pom1::utf8(up);
         (void)ec;
     }
     std::vector<fs::directory_entry> dirs, files;
     try {
-        for (const auto& e : fs::directory_iterator(browserDir,
+        for (const auto& e : fs::directory_iterator(pom1::fsPath(browserDir),
                  fs::directory_options::skip_permission_denied)) {
             std::error_code ec;
             if (e.is_directory(ec)) dirs.push_back(e);
@@ -1609,23 +1610,23 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
         ImGui::TextDisabled("(cannot read this directory)");
     }
     auto byName = [](const fs::directory_entry& a, const fs::directory_entry& b) {
-        return a.path().filename().string() < b.path().filename().string();
+        return pom1::utf8(a.path().filename()) < pom1::utf8(b.path().filename());
     };
     std::sort(dirs.begin(), dirs.end(), byName);
     std::sort(files.begin(), files.end(), byName);
 
     for (const auto& d : dirs) {
-        const std::string name = d.path().filename().string();
+        const std::string name = pom1::utf8(d.path().filename());
         if (ImGui::Selectable((name + "/").c_str(), false))
-            browserDir = d.path().string();
+            browserDir = pom1::utf8(d.path());
     }
     for (const auto& f : files) {
         std::error_code ec;
         const std::uintmax_t sz = f.file_size(ec);
-        const std::string name = f.path().filename().string();
+        const std::string name = pom1::utf8(f.path().filename());
         // Highlight the files that suit the current mode: 8 KB raw pages for
         // Load/Save, image files for Import.
-        std::string ext = f.path().extension().string();
+        std::string ext = pom1::utf8(f.path().extension());
         for (char& c : ext) c = static_cast<char>(std::tolower(c));
         const bool isImg = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" ||
                             ext == ".bmp" || ext == ".gif" || ext == ".tga");
@@ -1636,10 +1637,10 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
         if (!relevant) ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(150, 150, 150, 255));
         if (ImGui::Selectable(label, false)) {
             if (browserForSave) {
-                std::snprintf(filePath, sizeof(filePath), "%s", f.path().string().c_str());
+                std::snprintf(filePath, sizeof(filePath), "%s", pom1::utf8(f.path()).c_str());
                 std::snprintf(browserSaveName, sizeof(browserSaveName), "%s", name.c_str());
             } else {                       // Load or Import: act immediately
-                performFileAction(false, browserSaveKind, browserImport, f.path().string());
+                performFileAction(false, browserSaveKind, browserImport, pom1::utf8(f.path()));
                 ImGui::CloseCurrentPopup();
             }
         }
@@ -1659,7 +1660,7 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
         ImGui::InputText("##fbname", browserSaveName, sizeof(browserSaveName));
         ImGui::SameLine();
         if (ImGui::Button("Save", ImVec2(70, 0)) && browserSaveName[0]) {
-            const std::string full = (fs::path(browserDir) / browserSaveName).string();
+            const std::string full = pom1::utf8((pom1::fsPath(browserDir) / pom1::fsPath(browserSaveName)));
             if (performFileAction(true, browserSaveKind, false, full))
                 ImGui::CloseCurrentPopup();
         }

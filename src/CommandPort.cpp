@@ -213,6 +213,38 @@ std::string CommandPort::unescape(const std::string& text)
 }
 
 // ─────────────────────────────────────────────────────────────
+// Hardening — pure, pinned by command_port_smoke
+// ─────────────────────────────────────────────────────────────
+
+bool CommandPort::isHttpRequestLine(const std::string& line)
+{
+    // METHOD SP request-target SP HTTP/x.y — RFC 9112 § 3. The method is an
+    // upper-case token; no POM1 verb is upper-case, and none takes a final
+    // argument spelled HTTP/...
+    const size_t sp1 = line.find(' ');
+    if (sp1 == std::string::npos || sp1 == 0) return false;
+    for (size_t i = 0; i < sp1; ++i)
+        if (line[i] < 'A' || line[i] > 'Z') return false;
+    const size_t sp2 = line.rfind(' ');
+    if (sp2 == sp1) return false;
+    return line.compare(sp2 + 1, 5, "HTTP/") == 0;
+}
+
+bool CommandPort::isSnapshotSavePath(const std::string& path)
+{
+    static const char kExt[] = ".snap";
+    const size_t n = sizeof(kExt) - 1;
+    if (path.size() <= n) return false;
+    for (size_t i = 0; i < n; ++i) {
+        char c = path[path.size() - n + i];
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (c != kExt[i]) return false;
+    }
+    const char before = path[path.size() - n - 1];
+    return before != '/' && before != '\\';   // a bare ".snap" names nothing
+}
+
+// ─────────────────────────────────────────────────────────────
 // Verb dispatch
 // ─────────────────────────────────────────────────────────────
 
@@ -445,6 +477,8 @@ std::string CommandPort::execute(const std::string& line)
     if (verb == "snapshot-save" || verb == "snapshot-load") {
         const std::string path = tailAfter(line, 1);
         if (path.empty()) return "ERR usage: " + verb + " <path>";
+        if (verb == "snapshot-save" && !isSnapshotSavePath(path))
+            return "ERR snapshot-save: the path must end in .snap";
         std::string err;
         const bool ok = (verb == "snapshot-save") ? emu_.saveSnapshot(path, err)
                                                   : emu_.loadSnapshot(path, err);
@@ -536,6 +570,7 @@ void CommandPort::serveClient(SocketHandle client)
 {
     std::string pending;
     char buf[4096];
+    bool firstLine = true;
 
     while (!stopping_.load()) {
         fd_set rd;
@@ -560,6 +595,15 @@ void CommandPort::serveClient(SocketHandle client)
             std::string line = pending.substr(0, nl);
             pending.erase(0, nl + 1);
             if (!line.empty() && line.back() == '\r') line.pop_back();
+
+            // A browser, not a harness: hang up before anything executes
+            // (see isHttpRequestLine). No reply — an HTTP client gets nothing
+            // it could read back cross-origin either way.
+            if (firstLine && isHttpRequestLine(line)) {
+                pom1::log().warn("Cmd", "control client spoke HTTP — connection dropped");
+                return;
+            }
+            firstLine = false;
 
             const std::string reply = execute(line) + "\n";
             size_t sent = 0;

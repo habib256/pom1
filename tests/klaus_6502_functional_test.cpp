@@ -13,6 +13,8 @@
 // vector in the image already points at $0400.
 
 #include "M6502.h"
+#include "Utf8Args.h"
+#include "Utf8Path.h"
 #include "Memory.h"
 // Memory holds unique_ptrs to these peripheral classes (forward-declared in
 // Memory.h). The destructor of a local Memory instance needs the complete
@@ -52,13 +54,14 @@ constexpr long kMaxCycles = 200'000'000L;
 } // namespace
 
 int main(int argc, char** argv) {
+    pom1::Utf8Args utf8Args(argc, argv);
     if (argc < 2) {
         std::fprintf(stderr,
             "usage: test_klaus_6502 <path-to-6502_functional_test.bin>\n");
         return 2;
     }
 
-    std::ifstream f(argv[1], std::ios::binary);
+    std::ifstream f(pom1::fsPath(argv[1]), std::ios::binary);
     if (!f) {
         std::fprintf(stderr, "cannot open %s\n", argv[1]);
         return 2;

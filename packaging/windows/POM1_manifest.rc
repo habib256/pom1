@@ -1,0 +1,6 @@
+// POM1 side-by-side manifest for NON-MSVC Windows toolchains (MinGW windres).
+// MSVC gets packaging/windows/POM1.manifest as a target source instead, which
+// CMake merges into the linker's own manifest — listing it here as well would
+// be a duplicate RT_MANIFEST resource (CVT1100). 24 = RT_MANIFEST.
+
+1 24 "POM1.manifest"

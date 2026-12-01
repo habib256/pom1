@@ -23,6 +23,7 @@
 //   proc_table $E431 (TMS) / $B431 (GEN2), n_procs $0260 / $02E3, cold $4000 / $6000.
 
 #include "LogoProgramLoader.h"
+#include "Utf8Path.h"
 #include "TMS9918.h"
 #include "WiFiModem.h"    // IWYU pragma: keep
 #include "TerminalCard.h" // IWYU pragma: keep
@@ -56,7 +57,7 @@ public:
 std::vector<unsigned char> readRom(const std::string& path)
 {
     for (const char* pre : {"", "../", "../../"}) {
-        std::ifstream f(pre + path, std::ios::binary);
+        std::ifstream f(pom1::fsPath(pre + path), std::ios::binary);
         if (f) return std::vector<unsigned char>((std::istreambuf_iterator<char>(f)),
                                                  std::istreambuf_iterator<char>());
     }
@@ -94,7 +95,7 @@ std::vector<std::filesystem::path> logoSketches()
     namespace fs = std::filesystem;
     std::error_code ec;
     for (const char* pre : {"", "../", "../../"}) {
-        const fs::path dir = fs::path(pre) / "sketchs" / "logo";
+        const fs::path dir = pom1::fsPath(pre) / "sketchs" / "logo";
         if (!fs::is_directory(dir, ec)) continue;
         std::vector<fs::path> out;
         for (const fs::directory_entry& e : fs::directory_iterator(dir, ec))
@@ -248,7 +249,7 @@ int main()
         const logo::Target tgt = logo::targetGen2();
 
         for (const std::filesystem::path& path : sketches) {
-            const std::string name = path.filename().string();
+            const std::string name = pom1::utf8(path.filename());
             std::ifstream in(path, std::ios::binary);
             const std::string src((std::istreambuf_iterator<char>(in)),
                                   std::istreambuf_iterator<char>());

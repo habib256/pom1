@@ -8,6 +8,7 @@
 // Apple-1_TMS_CC65/, Graphic gt-6144/, NET/, a1io_rtc/, sdcard/).
 
 #include "FileBrowserDecisions.h"
+#include "Utf8Path.h"
 #include "Logger.h"
 #include "HexDumpFile.h"
 #include "MainWindow_ImGui.h"
@@ -56,7 +57,7 @@ using namespace pom1::mainwindow::detail;
 // and none of these lists knew about the packaged layouts.
 std::string resolveDataDir(const char* name)
 {
-    return pom1::ResourceLocator::defaultLocator().findDirectory(name).string();
+    return pom1::utf8(pom1::ResourceLocator::defaultLocator().findDirectory(name));
 }
 
 // Say, at the top of POM1's own dialog, why it is showing instead of the
@@ -89,8 +90,8 @@ std::string resolveMemoryDefaultDir(const std::string& base, const std::string& 
     if (base.empty() || sub.empty()) return base;
     namespace fs = std::filesystem;
     std::error_code ec;
-    fs::path candidate = fs::path(base) / sub;
-    if (fs::is_directory(candidate, ec)) return candidate.string();
+    fs::path candidate = pom1::fsPath(base) / pom1::fsPath(sub);
+    if (fs::is_directory(candidate, ec)) return pom1::utf8(candidate);
     return base;
 }
 
@@ -107,12 +108,12 @@ std::string resolveMemoryDefaultDir(const std::string& base, const std::string& 
 std::string homeDirectory()
 {
 #if defined(_WIN32)
-    if (const char* p = std::getenv("USERPROFILE")) if (*p) return p;
-    const char* drive = std::getenv("HOMEDRIVE");
-    const char* path  = std::getenv("HOMEPATH");
-    if (drive && path && *drive && *path) return std::string(drive) + path;
+    if (std::string p = pom1::envUtf8("USERPROFILE"); !p.empty()) return p;
+    const std::string drive = pom1::envUtf8("HOMEDRIVE");
+    const std::string path  = pom1::envUtf8("HOMEPATH");
+    if (!drive.empty() && !path.empty()) return drive + path;
 #else
-    if (const char* p = std::getenv("HOME")) if (*p) return p;
+    if (std::string p = pom1::envUtf8("HOME"); !p.empty()) return p;
 #endif
     return std::string();
 }
@@ -236,11 +237,11 @@ void MainWindow_ImGui::processDroppedFiles()
     // Memory Map regions, so "load them all" would just leave the last one
     // standing on top of four disturbed machine states. Say so instead.
     const std::string path = batch.front();
-    const std::string name = std::filesystem::path(path).filename().string();
+    const std::string name = pom1::utf8(pom1::fsPath(path).filename());
     const std::string ext = lowerExt(path);
 
     std::error_code ec;
-    if (std::filesystem::is_directory(path, ec)) {
+    if (std::filesystem::is_directory(pom1::fsPath(path), ec)) {
         setStatusMessage("Dropped a folder — drop a program, tape or snapshot file", 3.0f);
         return;
     }
@@ -461,7 +462,7 @@ bool MainWindow_ImGui::performMemoryLoad(const std::string& path,
     emulation->copySnapshot(uiSnapshot);
     cpuRunning = true;
     stepMode = false;
-    std::string filename = std::filesystem::path(path).filename().string();
+    std::string filename = pom1::utf8(pom1::fsPath(path).filename());
     // Track loaded program regions for the Memory Map. Multi-zone hex dumps
     // (e.g. games_chess Chess.txt = $0280 lo + $E000 hi) emit one entry per
     // zone so the high block doesn't get drawn as a bogus contiguous range
@@ -495,13 +496,13 @@ bool MainWindow_ImGui::performMemoryLoad(const std::string& path,
     int symbolsLoaded = 0;
     if (memoryViewer) {
         memoryViewer->resetSymbolsToDefaults();
-        std::filesystem::path base(path);
+        std::filesystem::path base(pom1::fsPath(path));
         for (const char* ext : {".lbl", ".sym"}) {
             std::filesystem::path lbl = base;
-            lbl.replace_extension(ext);
+            lbl.replace_extension(pom1::fsPath(ext));
             if (std::filesystem::exists(lbl)) {
                 std::string symErr;
-                symbolsLoaded = memoryViewer->loadSymbolsFile(lbl.string(), symErr);
+                symbolsLoaded = memoryViewer->loadSymbolsFile(pom1::utf8(lbl), symErr);
                 break;
             }
         }
@@ -557,7 +558,7 @@ void MainWindow_ImGui::renderLoadDialog()
                     // directory again on every single load; otherwise it is the
                     // active card's sub-folder, as before.
                     if (!lastBrowseDir_.empty()
-                        && std::filesystem::is_directory(lastBrowseDir_))
+                        && std::filesystem::is_directory(pom1::fsPath(lastBrowseDir_)))
                         loadDlg.currentDir = lastBrowseDir_;
                     else if (!loadDlg.softAsmRoot.empty())
                         loadDlg.currentDir = resolveMemoryDefaultDir(
@@ -565,10 +566,10 @@ void MainWindow_ImGui::renderLoadDialog()
                 }
                 loadDlg.dirList.clear();
                 loadDlg.fileList.clear();
-                if (!loadDlg.currentDir.empty() && std::filesystem::is_directory(loadDlg.currentDir)) {
-                    for (const auto& entry : std::filesystem::directory_iterator(loadDlg.currentDir)) {
+                if (!loadDlg.currentDir.empty() && std::filesystem::is_directory(pom1::fsPath(loadDlg.currentDir))) {
+                    for (const auto& entry : std::filesystem::directory_iterator(pom1::fsPath(loadDlg.currentDir))) {
                         if (entry.is_directory()) {
-                            std::string name = entry.path().filename().string();
+                            std::string name = pom1::utf8(entry.path().filename());
                             if (name[0] != '.')
                                 loadDlg.dirList.push_back(name);
                         } else if (entry.is_regular_file()) {
@@ -578,9 +579,9 @@ void MainWindow_ImGui::renderLoadDialog()
                             // and on Linux without zenity/kdialog, so anything
                             // missing here is invisible rather than merely
                             // unfiltered.
-                            const std::string ext = entry.path().extension().string();
+                            const std::string ext = pom1::utf8(entry.path().extension());
                             if (pom1::isHexDumpExtension(ext) || ext == ".bin")
-                                loadDlg.fileList.push_back(entry.path().filename().string());
+                                loadDlg.fileList.push_back(pom1::utf8(entry.path().filename()));
                         }
                     }
                     std::sort(loadDlg.dirList.begin(), loadDlg.dirList.end());
@@ -632,14 +633,14 @@ void MainWindow_ImGui::renderLoadDialog()
             for (const auto& d : loadDlg.dirList) {
                 std::string label = d + "/";
                 if (ImGui::Selectable(label.c_str(), false)) {
-                    loadDlg.currentDir = (std::filesystem::path(loadDlg.currentDir) / d).string();
+                    loadDlg.currentDir = pom1::utf8((pom1::fsPath(loadDlg.currentDir) / pom1::fsPath(d)));
                     loadDlg.filesScanned = false;
                 }
             }
 
             for (const auto& f : loadDlg.fileList) {
                 if (ImGui::Selectable(f.c_str())) {
-                    std::string fullPath = (std::filesystem::path(loadDlg.currentDir) / f).string();
+                    std::string fullPath = pom1::utf8((pom1::fsPath(loadDlg.currentDir) / pom1::fsPath(f)));
                     strncpy(loadDlg.filePath, fullPath.c_str(), sizeof(loadDlg.filePath) - 1);
                     loadDlg.filePath[sizeof(loadDlg.filePath) - 1] = '\0';
                     loadDlg.fileType = (pom1::lowerExtension(f) == "bin") ? 0 : 1;
@@ -682,7 +683,7 @@ void MainWindow_ImGui::renderLoadDialog()
                 const std::string typed = pom1::filebrowser::expandHome(
                     loadDlg.filePath, homeDirectory());
                 std::error_code ec;
-                if (!typed.empty() && std::filesystem::is_directory(typed, ec)) {
+                if (!typed.empty() && std::filesystem::is_directory(pom1::fsPath(typed), ec)) {
                     ImGui::SameLine();
                     if (ImGui::SmallButton("Go")) {
                         loadDlg.currentDir = typed;
@@ -719,9 +720,9 @@ void MainWindow_ImGui::renderLoadDialog()
                 // directory: one walk out of it per session is enough.
                 std::error_code ec;
                 std::filesystem::path parent =
-                    std::filesystem::path(chosen).parent_path();
+                    pom1::fsPath(chosen).parent_path();
                 if (!parent.empty() && std::filesystem::is_directory(parent, ec))
-                    lastBrowseDir_ = parent.string();
+                    lastBrowseDir_ = pom1::utf8(parent);
             }
         }
         ImGui::SameLine();
@@ -789,19 +790,19 @@ void MainWindow_ImGui::renderLoadTapeDialog()
             }
             loadTapeDlg.dirList.clear();
             loadTapeDlg.fileList.clear();
-            if (!loadTapeDlg.currentDir.empty() && std::filesystem::is_directory(loadTapeDlg.currentDir)) {
-                for (const auto& entry : std::filesystem::directory_iterator(loadTapeDlg.currentDir)) {
+            if (!loadTapeDlg.currentDir.empty() && std::filesystem::is_directory(pom1::fsPath(loadTapeDlg.currentDir))) {
+                for (const auto& entry : std::filesystem::directory_iterator(pom1::fsPath(loadTapeDlg.currentDir))) {
                     if (entry.is_directory()) {
-                        std::string name = entry.path().filename().string();
+                        std::string name = pom1::utf8(entry.path().filename());
                         if (!name.empty() && name[0] != '.')
                             loadTapeDlg.dirList.push_back(name);
                     } else if (entry.is_regular_file()) {
-                        std::string ext = entry.path().extension().string();
+                        std::string ext = pom1::utf8(entry.path().extension());
                         std::transform(ext.begin(), ext.end(), ext.begin(),
                                        [](unsigned char c) { return std::tolower(c); });
                         if (ext == ".aci" || ext == ".wav" || ext == ".aiff" || ext == ".aif" ||
                             ext == ".ogg" || ext == ".mp3" || ext == ".flac")
-                            loadTapeDlg.fileList.push_back(entry.path().filename().string());
+                            loadTapeDlg.fileList.push_back(pom1::utf8(entry.path().filename()));
                     }
                 }
                 std::sort(loadTapeDlg.dirList.begin(), loadTapeDlg.dirList.end());
@@ -852,16 +853,16 @@ void MainWindow_ImGui::renderLoadTapeDialog()
             std::string label = d + "/";
             if (ImGui::Selectable(label.c_str(), false)) {
                 loadTapeDlg.currentDir =
-                    (std::filesystem::path(loadTapeDlg.currentDir) / d).string();
+                    pom1::utf8((pom1::fsPath(loadTapeDlg.currentDir) / pom1::fsPath(d)));
                 loadTapeDlg.rescan();
             }
         }
 
         for (const auto& f : loadTapeDlg.fileList) {
-            bool selected = (std::filesystem::path(loadTapeDlg.filePath).filename().string() == f);
+            bool selected = (pom1::utf8(pom1::fsPath(loadTapeDlg.filePath).filename()) == f);
             if (ImGui::Selectable(f.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick)) {
                 std::string fullPath =
-                    (std::filesystem::path(loadTapeDlg.currentDir) / f).string();
+                    pom1::utf8((pom1::fsPath(loadTapeDlg.currentDir) / pom1::fsPath(f)));
                 strncpy(loadTapeDlg.filePath, fullPath.c_str(), sizeof(loadTapeDlg.filePath) - 1);
                 loadTapeDlg.filePath[sizeof(loadTapeDlg.filePath) - 1] = '\0';
                 if (ImGui::IsMouseDoubleClicked(0)) {
@@ -917,7 +918,7 @@ void MainWindow_ImGui::renderLoadTapeDialog()
         // two-mode split discoverable before the user commits.
         {
             std::string sel = loadTapeDlg.filePath;
-            std::string selExt = std::filesystem::path(sel).extension().string();
+            std::string selExt = pom1::utf8(pom1::fsPath(sel).extension());
             std::transform(selExt.begin(), selExt.end(), selExt.begin(),
                            [](unsigned char c) { return std::tolower(c); });
             // .aiff joins .aci on the "always a program tape" side — see
@@ -1073,7 +1074,7 @@ void MainWindow_ImGui::renderSaveDialog()
                     // Mirror the chosen basename back into the filename field so
                     // a re-open shows the last choice.
                     std::strncpy(filename,
-                                 std::filesystem::path(path).filename().string().c_str(),
+                                 pom1::utf8(pom1::fsPath(path).filename()).c_str(),
                                  sizeof(filename) - 1);
                     filename[sizeof(filename) - 1] = '\0';
                 } else if (pom1::NativeFileDialog::isAvailable()) {
@@ -1129,10 +1130,10 @@ std::string resolveSnapshotsDir(const char* name = "snapshots")
     if (!found.empty()) return found;
     // None found — create alongside the cwd.
     std::error_code ec;
-    fs::create_directories(name, ec);
+    fs::create_directories(pom1::fsPath(name), ec);
     if (!ec) {
-        auto canon = fs::canonical(name, ec);
-        if (!ec) return canon.string();
+        auto canon = fs::canonical(pom1::fsPath(name), ec);
+        if (!ec) return pom1::utf8(canon);
     }
     return std::string();
 }
@@ -1172,7 +1173,7 @@ void MainWindow_ImGui::loadSnapshot()
         std::string err;
         if (emulation->loadSnapshot(picked, err)) {
             emulation->copySnapshot(uiSnapshot);
-            std::string fname = std::filesystem::path(picked).filename().string();
+            std::string fname = pom1::utf8(pom1::fsPath(picked).filename());
             setStatusMessage("Loaded snapshot: " + fname, 3.0f);
         } else {
             setStatusMessage(err.empty() ? "Error: cannot load snapshot" : err, 3.0f);
@@ -1207,7 +1208,7 @@ void MainWindow_ImGui::saveSnapshot()
         // user typed a bare name; Win32 does the same via lpstrDefExt.
         std::string err;
         if (emulation->saveSnapshot(picked, err)) {
-            std::string fname = std::filesystem::path(picked).filename().string();
+            std::string fname = pom1::utf8(pom1::fsPath(picked).filename());
             setStatusMessage("Saved snapshot: " + fname, 3.0f);
         } else {
             setStatusMessage(err.empty() ? "Error: cannot save snapshot" : err, 3.0f);
@@ -1232,9 +1233,9 @@ void MainWindow_ImGui::toggleInputMovieRecording()
     std::vector<uint8_t> bytes;
     if (!emulation->stopInputMovie(&bytes)) return;
     const std::string dir = resolveSnapshotsDir("movies");
-    const std::string path = (fs::path(dir.empty() ? "." : dir) /
-                              defaultSnapshotFilename(pom1::movie::kExtension)).string();
-    std::ofstream out(path, std::ios::binary);
+    const std::string path = pom1::utf8((pom1::fsPath(dir.empty() ? "." : dir) /
+                              pom1::fsPath(defaultSnapshotFilename(pom1::movie::kExtension))));
+    std::ofstream out(pom1::fsPath(path), std::ios::binary);
     out.write(reinterpret_cast<const char*>(bytes.data()),
               static_cast<std::streamsize>(bytes.size()));
     setStatusMessage(out ? "Input movie saved: " + path : "Error: cannot write " + path, 5.0f);
@@ -1247,7 +1248,7 @@ bool MainWindow_ImGui::startInputMoviePlayback(const std::string& path, std::str
         return false;
     if (!emulation->playInputMovie(bytes, error)) return false;
     emulation->copySnapshot(uiSnapshot);
-    setStatusMessage("Playing input movie: " + std::filesystem::path(path).filename().string(), 3.0f);
+    setStatusMessage("Playing input movie: " + pom1::utf8(pom1::fsPath(path).filename()), 3.0f);
     return true;
 }
 
@@ -1289,11 +1290,11 @@ void MainWindow_ImGui::renderLoadSnapshotDialog()
                 snapshotDlg.snapshotsRoot = resolveSnapshotsDir(movie ? "movies" : "snapshots");
             snapshotDlg.snapList.clear();
             if (!snapshotDlg.snapshotsRoot.empty() &&
-                fs::is_directory(snapshotDlg.snapshotsRoot)) {
-                for (const auto& entry : fs::directory_iterator(snapshotDlg.snapshotsRoot)) {
+                fs::is_directory(pom1::fsPath(snapshotDlg.snapshotsRoot))) {
+                for (const auto& entry : fs::directory_iterator(pom1::fsPath(snapshotDlg.snapshotsRoot))) {
                     if (entry.is_regular_file() &&
-                        entry.path().extension() == ext)
-                        snapshotDlg.snapList.push_back(entry.path().filename().string());
+                        entry.path().extension() == pom1::fsPath(ext))
+                        snapshotDlg.snapList.push_back(pom1::utf8(entry.path().filename()));
                 }
                 std::sort(snapshotDlg.snapList.begin(), snapshotDlg.snapList.end());
             }
@@ -1324,7 +1325,7 @@ void MainWindow_ImGui::renderLoadSnapshotDialog()
         } else {
             for (const auto& f : snapshotDlg.snapList) {
                 if (ImGui::Selectable(f.c_str())) {
-                    auto fullPath = (fs::path(snapshotDlg.snapshotsRoot) / f).string();
+                    auto fullPath = pom1::utf8((pom1::fsPath(snapshotDlg.snapshotsRoot) / pom1::fsPath(f)));
                     std::strncpy(snapshotDlg.filename, fullPath.c_str(),
                                  sizeof(snapshotDlg.filename) - 1);
                     snapshotDlg.filename[sizeof(snapshotDlg.filename) - 1] = '\0';
@@ -1351,7 +1352,7 @@ void MainWindow_ImGui::renderLoadSnapshotDialog()
             if (movie ? startInputMoviePlayback(snapshotDlg.filename, err)
                       : emulation->loadSnapshot(snapshotDlg.filename, err)) {
                 emulation->copySnapshot(uiSnapshot);
-                std::string filename = fs::path(snapshotDlg.filename).filename().string();
+                std::string filename = pom1::utf8(pom1::fsPath(snapshotDlg.filename).filename());
                 if (!movie) setStatusMessage("Loaded snapshot: " + filename, 3.0f);
                 showLoadSnapshotDialog = false;
                 snapshotDlg.reset();
@@ -1408,16 +1409,16 @@ void MainWindow_ImGui::renderSaveSnapshotDialog()
             // common case via the timestamped default), stick it inside
             // snapshots/. Auto-suffix .snap when missing so accidental
             // typos still produce something the loader recognises.
-            fs::path target(snapshotDlg.filename);
+            fs::path target(pom1::fsPath(snapshotDlg.filename));
             if (!target.is_absolute())
-                target = fs::path(snapshotDlg.snapshotsRoot) / target;
+                target = pom1::fsPath(snapshotDlg.snapshotsRoot) / target;
             if (target.extension() != ".snap")
                 target += ".snap";
 
             std::string err;
-            if (emulation->saveSnapshot(target.string(), err)) {
+            if (emulation->saveSnapshot(pom1::utf8(target), err)) {
                 setStatusMessage("Saved snapshot: " +
-                                 target.filename().string(), 3.0f);
+                                 pom1::utf8(target.filename()), 3.0f);
                 showSaveSnapshotDialog = false;
                 snapshotDlg.reset();
             } else {
@@ -1448,7 +1449,7 @@ void MainWindow_ImGui::saveTape()
         // Honour the legacy default basename so users keep the same target
         // when they alternate native and ImGui save paths.
         std::string defName = saveTapeDlg.filePath[0]
-                                ? std::filesystem::path(saveTapeDlg.filePath).filename().string()
+                                ? pom1::utf8(pom1::fsPath(saveTapeDlg.filePath).filename())
                                 : std::string("cassette.aci");
         std::string picked;
         if (!pom1::NativeFileDialog::saveFile(window, "Save Cassette Tape",

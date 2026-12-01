@@ -27,6 +27,8 @@
 // 10 000 cases each of 91/99/9D/BD/FE match, cycle by cycle.
 
 #include "M6502.h"
+#include "Utf8Args.h"
+#include "Utf8Path.h"
 #include "Memory.h"
 // Same peripheral headers the Klaus runner includes (Memory holds them).
 #include "A1IO_RTC.h"
@@ -166,8 +168,9 @@ int dummyBusCycles()
 } // namespace
 
 int main(int argc, char** argv) {
+    pom1::Utf8Args utf8Args(argc, argv);
     if (argc < 2) { std::fprintf(stderr, "usage: test_cpu_harte <harte_6502.bin>\n"); return 2; }
-    std::ifstream f(argv[1], std::ios::binary);
+    std::ifstream f(pom1::fsPath(argv[1]), std::ios::binary);
     if (!f) { std::fprintf(stderr, "cannot open %s\n", argv[1]); return 2; }
     std::vector<uint8_t> blob((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     if (blob.size() < 8 || std::memcmp(blob.data(), "HRT1", 4) != 0) {

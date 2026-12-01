@@ -4,6 +4,7 @@
 // GEN2 HGR sprite editor — see HgrSpriteEditor.h. Sibling of tmssprite/TmsSpriteEditor.
 
 #include "HgrSpriteEditor.h"
+#include "Utf8Path.h"
 
 #include "imgui.h"
 #include "IconsFontAwesome6.h"
@@ -381,7 +382,7 @@ void HgrSpriteEditor::openFileBrowser(FileAction a)
     browserAction = a;
     if (browserDir.empty()) {
         std::error_code ec;
-        browserDir = std::filesystem::current_path(ec).string();
+        browserDir = pom1::utf8(std::filesystem::current_path(ec));
         if (ec || browserDir.empty()) browserDir = ".";
     }
     const bool forSave = (a != FileAction::LoadSprite);
@@ -403,7 +404,7 @@ void HgrSpriteEditor::openFileBrowser(FileAction a)
         std::string picked;
         if (host->pickFilePath(forSave, title, desc, browserExts, browserDir, defName, picked)) {
             // Track where the user went so the next pick starts there too.
-            const std::string dir = std::filesystem::path(picked).parent_path().string();
+            const std::string dir = pom1::utf8(pom1::fsPath(picked).parent_path());
             if (!dir.empty()) browserDir = dir;
             performFileAction(a, picked);
             return;
@@ -423,7 +424,7 @@ bool HgrSpriteEditor::performFileAction(FileAction a, const std::string& fullPat
 {
     switch (a) {
     case FileAction::LoadSprite: {
-        std::FILE* f = std::fopen(fullPath.c_str(), "rb");
+        std::FILE* f = pom1::fopenUtf8(fullPath, "rb");
         if (!f) { status = "Cannot open file"; return true; }
         std::vector<uint8_t> spr(static_cast<size_t>(wBytes_) * hRows_, 0);
         const size_t got = std::fread(spr.data(), 1, spr.size(), f);   // short files zero-pad
@@ -444,7 +445,7 @@ bool HgrSpriteEditor::performFileAction(FileAction a, const std::string& fullPat
         // labelled, self-describing form.
         std::vector<uint8_t> spr; int wB = 0, hR = 0;
         buildSpriteBytes(spr, wB, hR);
-        std::FILE* f = std::fopen(fullPath.c_str(), "wb");
+        std::FILE* f = pom1::fopenUtf8(fullPath, "wb");
         if (!f) { status = "Cannot write file"; return false; }
         const size_t n = std::fwrite(spr.data(), 1, spr.size(), f);
         std::fclose(f);
@@ -499,7 +500,7 @@ bool HgrSpriteEditor::performFileAction(FileAction a, const std::string& fullPat
             note = "x1 palette group 1 (blue/orange), bit 7 set";
         }
         const std::string text = formatSpriteAsm(name, wB, hR, spr.data(), note);
-        std::FILE* f = std::fopen(fullPath.c_str(), "wb");
+        std::FILE* f = pom1::fopenUtf8(fullPath, "wb");
         if (!f) { status = "Cannot write file"; return false; }
         const size_t n = std::fwrite(text.data(), 1, text.size(), f);
         std::fclose(f);
@@ -536,12 +537,12 @@ void HgrSpriteEditor::renderFileBrowser()
     // ── Directory + file listing ─────────────────────────────────────────────
     ImGui::BeginChild("##fblist", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() * 2.0f), true);
     if (ImGui::Selectable("../", false)) {
-        fs::path up = fs::path(browserDir).parent_path();
-        if (!up.empty()) browserDir = up.string();
+        fs::path up = pom1::fsPath(browserDir).parent_path();
+        if (!up.empty()) browserDir = pom1::utf8(up);
     }
     std::vector<fs::directory_entry> dirs, files;
     try {
-        for (const auto& e : fs::directory_iterator(browserDir,
+        for (const auto& e : fs::directory_iterator(pom1::fsPath(browserDir),
                  fs::directory_options::skip_permission_denied)) {
             std::error_code ec;
             if (e.is_directory(ec)) dirs.push_back(e);
@@ -551,15 +552,15 @@ void HgrSpriteEditor::renderFileBrowser()
         ImGui::TextDisabled("(cannot read this directory)");
     }
     auto byName = [](const fs::directory_entry& a, const fs::directory_entry& b) {
-        return a.path().filename().string() < b.path().filename().string();
+        return pom1::utf8(a.path().filename()) < pom1::utf8(b.path().filename());
     };
     std::sort(dirs.begin(), dirs.end(), byName);
     std::sort(files.begin(), files.end(), byName);
 
     for (const auto& d : dirs) {
-        const std::string name = d.path().filename().string();
+        const std::string name = pom1::utf8(d.path().filename());
         if (ImGui::Selectable((name + "/").c_str(), false))
-            browserDir = d.path().string();
+            browserDir = pom1::utf8(d.path());
     }
     // Highlight files whose extension matches the pending action's filter.
     auto extRelevant = [this](std::string ext) {
@@ -578,8 +579,8 @@ void HgrSpriteEditor::renderFileBrowser()
     for (const auto& f : files) {
         std::error_code ec;
         const std::uintmax_t sz = f.file_size(ec);
-        const std::string name = f.path().filename().string();
-        const bool relevant = extRelevant(f.path().extension().string());
+        const std::string name = pom1::utf8(f.path().filename());
+        const bool relevant = extRelevant(pom1::utf8(f.path().extension()));
         char label[320];
         std::snprintf(label, sizeof(label), "%-28s %8llu B", name.c_str(),
                       static_cast<unsigned long long>(sz));
@@ -588,7 +589,7 @@ void HgrSpriteEditor::renderFileBrowser()
             if (forSave) {
                 std::snprintf(browserSaveName, sizeof(browserSaveName), "%s", name.c_str());
             } else {                       // Load: act immediately
-                performFileAction(browserAction, f.path().string());
+                performFileAction(browserAction, pom1::utf8(f.path()));
                 ImGui::CloseCurrentPopup();
             }
         }
@@ -602,7 +603,7 @@ void HgrSpriteEditor::renderFileBrowser()
         ImGui::InputText("##fbname", browserSaveName, sizeof(browserSaveName));
         ImGui::SameLine();
         if (ImGui::Button("Save", ImVec2(70, 0)) && browserSaveName[0]) {
-            const std::string full = (fs::path(browserDir) / browserSaveName).string();
+            const std::string full = pom1::utf8((pom1::fsPath(browserDir) / pom1::fsPath(browserSaveName)));
             if (performFileAction(browserAction, full))
                 ImGui::CloseCurrentPopup();
         }

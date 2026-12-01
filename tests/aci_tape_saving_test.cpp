@@ -26,6 +26,8 @@
 // round-trip half to be exercisable by tweaking argv.
 
 #include "Memory.h"
+#include "Utf8Args.h"
+#include "Utf8Path.h"
 // Memory holds unique_ptrs to these (forward-declared in Memory.h); destructor
 // needs the complete types.
 #include "A1IO_RTC.h"
@@ -165,7 +167,7 @@ bool verifyRoundTrip(const std::string& tapePath,
 // polls $C081 continuously) still does not start a recording.
 bool verifyWriteTiming(const std::string& aciPath, const std::vector<uint8_t>& pattern)
 {
-    std::FILE* f = std::fopen(aciPath.c_str(), "rb");
+    std::FILE* f = pom1::fopenUtf8(aciPath, "rb");
     if (!f) { std::fprintf(stderr, "FAIL: cannot reopen %s\n", aciPath.c_str()); return false; }
     std::vector<uint8_t> b;
     uint8_t buf[4096];
@@ -224,6 +226,7 @@ bool verifyWriteTiming(const std::string& aciPath, const std::vector<uint8_t>& p
 
 int main(int argc, char** argv)
 {
+    pom1::Utf8Args utf8Args(argc, argv);
     // ── Unit regression: first $C000 toggle at cycle 0 ───────────────────────
     // A fresh deck has currentCycle == 0. The recorder must NOT overload
     // `lastOutputToggleCycle == 0` as its "not started" sentinel — otherwise the
@@ -314,14 +317,14 @@ int main(int argc, char** argv)
     // -- PHASE 2: save both formats ----------------------------------------
     namespace fs = std::filesystem;
     const fs::path tmpDir = fs::temp_directory_path();
-    const std::string aciPath = (tmpDir / "pom1_aci_roundtrip.aci").string();
-    const std::string wavPath = (tmpDir / "pom1_aci_roundtrip.wav").string();
+    const std::string aciPath = pom1::utf8((tmpDir / "pom1_aci_roundtrip.aci"));
+    const std::string wavPath = pom1::utf8((tmpDir / "pom1_aci_roundtrip.wav"));
     // The two Smartphone renderings (TapeExport.h): .aiff takes the profile by
     // default, the .wav by explicit request. 48 kHz, two channels and a second
     // of digital silence ahead of the leader — the READ routine must still
     // lock onto the leader and land every byte.
-    const std::string aiffPath = (tmpDir / "pom1_aci_roundtrip_phone.aiff").string();
-    const std::string phoneWavPath = (tmpDir / "pom1_aci_roundtrip_phone.wav").string();
+    const std::string aiffPath = pom1::utf8((tmpDir / "pom1_aci_roundtrip_phone.aiff"));
+    const std::string phoneWavPath = pom1::utf8((tmpDir / "pom1_aci_roundtrip_phone.wav"));
 
     if (!tape.saveTape(aiffPath) ||
         !tape.saveTape(phoneWavPath, pom1::TapeExportProfile::Smartphone)) {
@@ -344,9 +347,9 @@ int main(int argc, char** argv)
     }
     if (!verifyWriteTiming(aciPath, pattern)) return 1;
     std::printf("  saved %s (%lld bytes)\n", aciPath.c_str(),
-                static_cast<long long>(fs::file_size(aciPath)));
+                static_cast<long long>(fs::file_size(pom1::fsPath(aciPath))));
     std::printf("  saved %s (%lld bytes)\n", wavPath.c_str(),
-                static_cast<long long>(fs::file_size(wavPath)));
+                static_cast<long long>(fs::file_size(pom1::fsPath(wavPath))));
 
     // -- PHASE 3: read both back in fresh instances ------------------------
     bool okAci = verifyRoundTrip(aciPath, from, to, pattern);
@@ -355,10 +358,10 @@ int main(int argc, char** argv)
     // Cleanup (best-effort — leave the files on disk if somehow in use so
     // the developer can inspect them).
     std::error_code ec;
-    fs::remove(aciPath, ec);
-    fs::remove(wavPath, ec);
-    fs::remove(aiffPath, ec);
-    fs::remove(phoneWavPath, ec);
+    fs::remove(pom1::fsPath(aciPath), ec);
+    fs::remove(pom1::fsPath(wavPath), ec);
+    fs::remove(pom1::fsPath(aiffPath), ec);
+    fs::remove(pom1::fsPath(phoneWavPath), ec);
 
     if (!okAiff || !okPhoneWav) {
         std::fprintf(stderr,

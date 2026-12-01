@@ -41,6 +41,8 @@
 // argv[2] = tests/fixtures/tape (passed from CMake).
 
 #include "Memory.h"
+#include "Utf8Args.h"
+#include "Utf8Path.h"
 // Memory holds unique_ptrs to these (forward-declared in Memory.h); destructor
 // needs the complete types.
 #include "A1IO_RTC.h"
@@ -186,7 +188,7 @@ bool romLoads(const fs::path& tape, const Program& prog)
     std::memset(mem + prog.from, 0x00, prog.bytes.size());
 
     CassetteDevice& deck = memory.getCassetteDevice();
-    if (!deck.loadTape(tape.string())) {
+    if (!deck.loadTape(pom1::utf8(tape))) {
         std::fprintf(stderr, "    loadTape: %s\n", deck.getLastError().c_str());
         return false;
     }
@@ -323,7 +325,7 @@ int runRobustness(const fs::path& dir)
     fs::create_directories(tmp);
     int index = 0;
     for (const Variant& v : variants) {
-        const fs::path out = tmp / ("variant" + std::to_string(index++) + ".wav");
+        const fs::path out = tmp / pom1::fsPath(("variant" + std::to_string(index++) + ".wav"));
         if (v.mono) writeFloatWav(out, v.mono(src.mono, rate), 1, rate);
         else        writeFloatWav(out, v.stereo(src.mono), 2, rate);
         check(v.name, out);
@@ -343,7 +345,8 @@ int runRobustness(const fs::path& dir)
 
 int main(int argc, char** argv)
 {
-    if (argc >= 3 && std::string(argv[1]) == "--robustness") return runRobustness(argv[2]);
+    pom1::Utf8Args utf8Args(argc, argv);
+    if (argc >= 3 && std::string(argv[1]) == "--robustness") return runRobustness(pom1::fsPath(argv[2]));
     // Default: APPLE50TH.ogg into $0280-$0FFF (the demo's natural load
     // range — see cassettes/tapeinfo.txt), expect the first 3 bytes of the
     // demo (`A9 FF 48` = LDA #$FF / PHA). The destination is plain Apple 1

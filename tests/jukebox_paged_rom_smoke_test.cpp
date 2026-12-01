@@ -6,6 +6,7 @@
 // tests/gt6144_smoke_test.cpp.
 
 #include "JukeBox.h"
+#include "Utf8Args.h"
 #include "JukeBoxRomStaging.h"
 
 #include <cassert>
@@ -27,6 +28,7 @@ void mustBeTrue(bool cond, const char* msg)
 
 int main(int argc, char** argv)
 {
+    pom1::Utf8Args utf8Args(argc, argv);
     const std::string romPath = (argc > 1) ? argv[1] : "roms/jukebox.rom";
 
     JukeBox jb;

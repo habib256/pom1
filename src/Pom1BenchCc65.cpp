@@ -18,6 +18,7 @@
 // must survive unreferenced, so they are NEVER archived.
 
 #include "Pom1BenchCc65.h"
+#include "Utf8Path.h"
 #include "ResourceLocator.h"
 #include "Pom1BenchTargets.h"   // benchScratchDir
 #include "POM1Build.h"
@@ -113,7 +114,7 @@ std::filesystem::path resolveRepoRelativePath(const std::filesystem::path& baseD
 {
     namespace fs = std::filesystem;
     std::error_code ec;
-    fs::path p(rel);
+    fs::path p(pom1::fsPath(rel));
     if (p.is_absolute() && fs::exists(p, ec)) return fs::weakly_canonical(p, ec);
     // Local sidecar first (e.g. "apple1_sok_hgr.cfg" next to the .asm).
     {
@@ -171,7 +172,7 @@ std::string cfgSegmentLoadName(const std::string& line, const char* segment)
 
 void probeDualBankFromCfg(const std::string& cfgPath, AsmProjectCtx& p)
 {
-    std::ifstream cf(cfgPath);
+    std::ifstream cf(pom1::fsPath(cfgPath));
     std::string cl;
     bool lo = false, hi = false;
     std::string loMem, hiMem, codeMem;
@@ -201,25 +202,25 @@ std::string resolveAssetPath(const std::string& rel, const std::string& sourcePa
     namespace fs = std::filesystem;
     if (rel.empty()) return {};
     std::error_code ec;
-    fs::path p(rel);
+    fs::path p(pom1::fsPath(rel));
     if (p.is_absolute() && fs::exists(p, ec))
-        return fs::weakly_canonical(p, ec).string();
+        return pom1::utf8(fs::weakly_canonical(p, ec));
     if (!sourcePath.empty()) {
-        const fs::path base = fs::absolute(fs::path(sourcePath), ec).parent_path();
+        const fs::path base = fs::absolute(pom1::fsPath(sourcePath), ec).parent_path();
         if (!ec) {
             const fs::path hit = resolveRepoRelativePath(base, rel);
-            if (!hit.empty()) return hit.string();
+            if (!hit.empty()) return pom1::utf8(hit);
         }
     }
     if (!devRoot.empty()) {
-        const fs::path cand = fs::path(devRoot).parent_path() / rel;
-        if (fs::exists(cand, ec)) return fs::weakly_canonical(cand, ec).string();
+        const fs::path cand = pom1::fsPath(devRoot).parent_path() / pom1::fsPath(rel);
+        if (fs::exists(cand, ec)) return pom1::utf8(fs::weakly_canonical(cand, ec));
     }
     // Last resort: POM1's single search order. It replaces the four "", "../",
     // "../../", "../../../" spellings this used to carry, and adds the
     // exe-relative packaged roots the hand-rolled list never had.
     const fs::path hit = pom1::ResourceLocator::defaultLocator().find(rel);
-    return hit.empty() ? std::string{} : fs::absolute(hit, ec).string();
+    return hit.empty() ? std::string{} : pom1::utf8(fs::absolute(hit, ec));
 }
 
 AsmProjectCtx probeSketchProject(const std::string& sourcePath)
@@ -228,7 +229,7 @@ AsmProjectCtx probeSketchProject(const std::string& sourcePath)
     AsmProjectCtx p;
     if (sourcePath.empty()) return p;
     std::error_code ec;
-    const fs::path src = fs::absolute(fs::path(sourcePath), ec);
+    const fs::path src = fs::absolute(pom1::fsPath(sourcePath), ec);
     p.dir = src.parent_path();
     const fs::path sidecar = p.dir / ".sketch.json";
     if (!fs::exists(sidecar, ec)) return p;
@@ -241,11 +242,11 @@ AsmProjectCtx probeSketchProject(const std::string& sourcePath)
     if (cfgRel.empty()) return p;
     const fs::path cfgPath = resolveRepoRelativePath(p.dir, cfgRel);
     if (cfgPath.empty()) return p;
-    p.cfg = cfgPath.string();
+    p.cfg = pom1::utf8(cfgPath);
 
     for (const std::string& ea : sketchJsonStringArray(json, "extraAsm")) {
         const fs::path ep = resolveRepoRelativePath(p.dir, ea);
-        if (!ep.empty()) p.extraAsm.push_back(ep.string());
+        if (!ep.empty()) p.extraAsm.push_back(pom1::utf8(ep));
     }
 
     // Optional extra ca65 include dirs — for cross-sketch includes the project
@@ -254,7 +255,7 @@ AsmProjectCtx probeSketchProject(const std::string& sourcePath)
     // entries resolve against the sketch dir, repo-relative ones walk up.
     for (const std::string& d : sketchJsonStringArray(json, "incDirs")) {
         const fs::path ip = resolveRepoRelativePath(p.dir, d);
-        if (!ip.empty()) p.incDirs.push_back(ip.string());
+        if (!ip.empty()) p.incDirs.push_back(pom1::utf8(ip));
     }
 
     // Optional ca65 -D symbols (e.g. CODETANK_BUILD for the full TMS LOGO /
@@ -475,7 +476,7 @@ std::vector<BenchCSpec::Src> benchJsonObjArray(const std::string& json, const ch
         s.path = sketchJsonString(obj, "path");
         s.name = sketchJsonString(obj, "name");
         if (s.name.empty() && !s.path.empty())
-            s.name = std::filesystem::path(s.path).filename().string();
+            s.name = pom1::utf8(pom1::fsPath(s.path).filename());
         if (!s.path.empty()) out.push_back(std::move(s));
         i = cb + 1;
     }
@@ -504,7 +505,7 @@ BenchCSpec loadBenchCSpec(const std::string& devRoot, const char* name, const ch
 {
     std::string text;
     if (!devRoot.empty()) {
-        std::ifstream in(devRoot + "/bench/" + name + ".json", std::ios::binary);
+        std::ifstream in(pom1::fsPath(devRoot + "/bench/" + name + ".json"), std::ios::binary);
         if (in) text.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     }
     if (!text.empty()) {
@@ -554,7 +555,7 @@ std::string benchDevAbs(const std::string& devRoot, const std::string& devPath)
     std::string rel = devPath;
     if (rel.rfind("/dev/", 0) == 0) rel = rel.substr(5);
     else if (!rel.empty() && rel[0] == '/') rel = rel.substr(1);
-    return fs::absolute(fs::path(devRoot) / rel, ec).string();
+    return pom1::utf8(fs::absolute(pom1::fsPath(devRoot) / pom1::fsPath(rel), ec));
 }
 
 // The full desktop cl65 command for a C target, derived from the parsed spec
@@ -574,7 +575,7 @@ std::string benchCSpecCl65Cmd(const BenchCSpec& spec, const std::string& devRoot
     cmd += " -C " + bench::shellQuote(cfgAbs);
     for (const std::string& inc : spec.incDirs) {
         const std::string dir = benchDevAbs(devRoot, inc);
-        if (fs::exists(dir, ec)) cmd += " -I " + bench::shellQuote(dir);
+        if (fs::exists(pom1::fsPath(dir), ec)) cmd += " -I " + bench::shellQuote(dir);
     }
     cmd += " " + bench::shellQuote(srcC);
     const size_t n = std::max(spec.cSources.size(), spec.asmSources.size());
@@ -607,10 +608,10 @@ BenchRtLib benchEnsureRtLib(const BenchCSpec& spec, const std::string& devRoot,
     namespace fs = std::filesystem;
     BenchRtLib r;
     std::error_code ec;
-    const fs::path cacheDir = benchScratchDir(ec) / ("rtlib_" + target);
+    const fs::path cacheDir = benchScratchDir(ec) / pom1::fsPath(("rtlib_" + target));
     std::error_code mkec;
     fs::create_directories(cacheDir, mkec);
-    if (mkec) { r.console = "cannot create " + cacheDir.string() + "\n"; return r; }
+    if (mkec) { r.console = "cannot create " + pom1::utf8(cacheDir) + "\n"; return r; }
 
     // Per-module compile flags (no -C: compile only; -Oirs is inert for .s).
     std::string flags = " -t none -Oirs -c";
@@ -618,7 +619,7 @@ BenchRtLib benchEnsureRtLib(const BenchCSpec& spec, const std::string& devRoot,
     std::string incFlags;
     for (const std::string& inc : spec.incDirs) {
         const std::string dir = benchDevAbs(devRoot, inc);
-        if (fs::exists(dir, ec)) incFlags += " -I " + bench::shellQuote(dir);
+        if (fs::exists(pom1::fsPath(dir), ec)) incFlags += " -I " + bench::shellQuote(dir);
     }
 
     struct Mod { std::string src; fs::path obj; };
@@ -627,10 +628,10 @@ BenchRtLib benchEnsureRtLib(const BenchCSpec& spec, const std::string& devRoot,
         for (const auto& s : list) {
             Mod m;
             m.src = benchDevAbs(devRoot, s.path);
-            std::string base = fs::path(s.name.empty() ? s.path : s.name).filename().string();
+            std::string base = pom1::utf8(pom1::fsPath(s.name.empty() ? s.path : s.name).filename());
             const size_t dot = base.find_last_of('.');
             if (dot != std::string::npos) base.resize(dot);
-            m.obj = cacheDir / (base + ".o");
+            m.obj = cacheDir / pom1::fsPath((base + ".o"));
             mods.push_back(std::move(m));
         }
     };
@@ -656,8 +657,8 @@ BenchRtLib benchEnsureRtLib(const BenchCSpec& spec, const std::string& devRoot,
     fs::file_time_type newestHdr = fs::file_time_type::min();
     for (const std::string& inc : spec.incDirs) {
         const std::string dir = benchDevAbs(devRoot, inc);
-        for (const auto& e : fs::directory_iterator(dir, ec)) {
-            const std::string ext = e.path().extension().string();
+        for (const auto& e : fs::directory_iterator(pom1::fsPath(dir), ec)) {
+            const std::string ext = pom1::utf8(e.path().extension());
             if (ext != ".h" && ext != ".inc") continue;
             std::error_code tec;
             const auto t = fs::last_write_time(e.path(), tec);
@@ -665,33 +666,33 @@ BenchRtLib benchEnsureRtLib(const BenchCSpec& spec, const std::string& devRoot,
         }
     }
 
-    const fs::path lib = cacheDir / (target + "_rt.lib");
+    const fs::path lib = cacheDir / pom1::fsPath((target + "_rt.lib"));
     bool rearchive = !fs::exists(lib, ec);
     for (const auto& m : mods) {
         std::error_code sec;
-        const auto srcT = fs::last_write_time(m.src, sec);
+        const auto srcT = fs::last_write_time(pom1::fsPath(m.src), sec);
         if (sec) { r.console = "runtime source missing: " + m.src + "\n"; return r; }
         std::error_code oec;
         const auto objT = fs::last_write_time(m.obj, oec);
         if (!oec && objT >= srcT && objT >= newestHdr) continue;    // up to date
         const std::string cmd = bench::shellQuote(cl65) + flags + incFlags +
-            " -o " + bench::shellQuote(m.obj.string()) + " " + bench::shellQuote(m.src);
+            " -o " + bench::shellQuote(pom1::utf8(m.obj)) + " " + bench::shellQuote(m.src);
         std::string out;
         if (bench::runCapture(cmd, out) != 0) {
             fs::remove(m.obj, ec);
             r.hardError = true;
-            r.console += "[cl65 -c " + fs::path(m.src).filename().string() + "]\n" + out;
+            r.console += "[cl65 -c " + pom1::utf8(pom1::fsPath(m.src).filename()) + "]\n" + out;
             return r;
         }
         if (!out.empty())
-            r.console += "[cl65 -c " + fs::path(m.src).filename().string() + "]\n" + out;
+            r.console += "[cl65 -c " + pom1::utf8(pom1::fsPath(m.src).filename()) + "]\n" + out;
         rearchive = true;
     }
 
     if (rearchive) {
         fs::remove(lib, ec);   // ar65 a appends; never accumulate stale members
-        std::string cmd = bench::shellQuote(ar65) + " a " + bench::shellQuote(lib.string());
-        for (const auto& m : mods) cmd += " " + bench::shellQuote(m.obj.string());
+        std::string cmd = bench::shellQuote(ar65) + " a " + bench::shellQuote(pom1::utf8(lib));
+        for (const auto& m : mods) cmd += " " + bench::shellQuote(pom1::utf8(m.obj));
         std::string out;
         if (bench::runCapture(cmd, out) != 0) {
             fs::remove(lib, ec);
@@ -700,7 +701,7 @@ BenchRtLib benchEnsureRtLib(const BenchCSpec& spec, const std::string& devRoot,
         }
     }
     r.ok = true;
-    r.libPath = lib.string();
+    r.libPath = pom1::utf8(lib);
     return r;
 }
 
@@ -718,7 +719,7 @@ std::string benchCSpecLinkCmd(const BenchCSpec& spec, const std::string& devRoot
     cmd += " -C " + bench::shellQuote(cfgAbs);
     for (const std::string& inc : spec.incDirs) {
         const std::string dir = benchDevAbs(devRoot, inc);
-        if (fs::exists(dir, ec)) cmd += " -I " + bench::shellQuote(dir);
+        if (fs::exists(pom1::fsPath(dir), ec)) cmd += " -I " + bench::shellQuote(dir);
     }
     cmd += " " + bench::shellQuote(srcC) + extraObjs + " " + bench::shellQuote(rtLib) +
            " -o " + bench::shellQuote(outBin);
@@ -733,7 +734,7 @@ void applySketchAssets(const std::string& sourcePath, std::string& asset, uint16
     namespace fs = std::filesystem;
     if (sourcePath.empty()) return;
     std::error_code ec;
-    const fs::path sidecar = fs::absolute(fs::path(sourcePath), ec).parent_path() / ".sketch.json";
+    const fs::path sidecar = fs::absolute(pom1::fsPath(sourcePath), ec).parent_path() / ".sketch.json";
     if (!fs::exists(sidecar, ec)) return;
     std::ifstream in(sidecar);
     if (!in) return;
@@ -755,7 +756,7 @@ AsmProjectCtx probeAsmProject(const std::string& sourcePath)
     if (p.ok) return p;
 
     std::error_code ec;
-    const fs::path src = fs::absolute(fs::path(sourcePath), ec);
+    const fs::path src = fs::absolute(pom1::fsPath(sourcePath), ec);
     p.dir = src.parent_path();
     const fs::path mk = p.dir / "Makefile";
     if (!fs::exists(mk, ec)) return p;
@@ -780,11 +781,11 @@ AsmProjectCtx probeAsmProject(const std::string& sourcePath)
     if (loadCfg == "$(CFG)") loadCfg = cfgDefault;     // CFG ?= default + LOAD_CFG := $(CFG)
     if (loadCfg.empty()) return p;
 
-    fs::path cfgPath(loadCfg);
+    fs::path cfgPath(pom1::fsPath(loadCfg));
     if (cfgPath.is_relative()) cfgPath = p.dir / cfgPath;
     cfgPath = fs::weakly_canonical(cfgPath, ec);
     if (ec || !fs::exists(cfgPath, ec)) return p;
-    p.cfg = cfgPath.string();
+    p.cfg = pom1::utf8(cfgPath);
 
     // EXTRA_ASM tokens (whitespace-separated) -> existing absolute paths.
     for (size_t i = 0; i < extra.size(); ) {
@@ -792,10 +793,10 @@ AsmProjectCtx probeAsmProject(const std::string& sourcePath)
         const size_t start = i;
         while (i < extra.size() && extra[i] != ' ' && extra[i] != '\t') ++i;
         if (i == start) break;
-        fs::path ep(extra.substr(start, i - start));
+        fs::path ep(pom1::fsPath(extra.substr(start, i - start)));
         if (ep.is_relative()) ep = p.dir / ep;
         ep = fs::weakly_canonical(ep, ec);
-        if (!ec && fs::exists(ep, ec)) p.extraAsm.push_back(ep.string());
+        if (!ec && fs::exists(ep, ec)) p.extraAsm.push_back(pom1::utf8(ep));
     }
 
     // LIB's `-I <dir>` tokens -> extra include dirs. dev/lib entries duplicate
@@ -809,10 +810,10 @@ AsmProjectCtx probeAsmProject(const std::string& sourcePath)
             if (tok == "-I") { if (!(ls >> d)) break; }
             else if (tok.rfind("-I", 0) == 0) d = tok.substr(2);
             else continue;
-            fs::path ip(d);
+            fs::path ip(pom1::fsPath(d));
             if (ip.is_relative()) ip = p.dir / ip;
             ip = fs::weakly_canonical(ip, ec);
-            if (!ec && fs::exists(ip, ec)) p.incDirs.push_back(ip.string());
+            if (!ec && fs::exists(ip, ec)) p.incDirs.push_back(pom1::utf8(ip));
         }
     }
 

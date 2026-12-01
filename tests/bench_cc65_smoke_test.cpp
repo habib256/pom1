@@ -13,6 +13,7 @@
 // hand-written miniature. Skips (77) when cc65 is not on PATH.
 
 #include "Pom1BenchCc65.h"
+#include "Utf8Path.h"
 #include "DbgFile.h"
 
 #include <cassert>
@@ -126,8 +127,8 @@ static int partB()
     const std::string srcS = dir + "/prog.s", cfg = dir + "/prog.cfg";
     const std::string obj = dir + "/prog.o", bin = dir + "/prog.bin";
     const std::string dbg = dir + "/prog.dbg";
-    std::ofstream(srcS) << kProgS;
-    std::ofstream(cfg) << kCfg;
+    std::ofstream(pom1::fsPath(srcS)) << kProgS;
+    std::ofstream(pom1::fsPath(cfg)) << kCfg;
 
     if (std::system(("ca65 -g -o " + obj + " " + srcS).c_str()) != 0) {
         std::fprintf(stderr, "FAIL: ca65 -g\n");
@@ -139,7 +140,7 @@ static int partB()
         return 1;
     }
 
-    std::ifstream in(dbg);
+    std::ifstream in(pom1::fsPath(dbg));
     std::stringstream ss;
     ss << in.rdbuf();
     const pom1::DbgLineInfo d = pom1::parseDbgFile(ss.str(), srcS);
@@ -197,7 +198,7 @@ static int partB()
     const std::string dataS = dir + "/data.s";
     const std::string dataO = dir + "/data.o", dataDbg = dir + "/data.dbg";
     const std::string dataBin = dir + "/data.bin";
-    std::ofstream(dataS) <<
+    std::ofstream(pom1::fsPath(dataS)) <<
         "        .setcpu \"6502\"\n"      // line 1
         "start:  lda #$01\n"             // line 2  code
         "one:    .byte $11\n"            // line 3  data
@@ -213,7 +214,7 @@ static int partB()
         std::fprintf(stderr, "FAIL: building the data-directive fixture\n");
         return 1;
     }
-    std::ifstream inData(dataDbg);
+    std::ifstream inData(pom1::fsPath(dataDbg));
     std::stringstream ssData;
     ssData << inData.rdbuf();
     const pom1::DbgLineInfo dd = pom1::parseDbgFile(ssData.str(), dataS);
@@ -248,7 +249,7 @@ static int partB()
         std::fprintf(stderr, "FAIL: building the no--g fixture\n");
         return 1;
     }
-    std::ifstream inNoG(dbgNoG);
+    std::ifstream inNoG(pom1::fsPath(dbgNoG));
     std::stringstream ssNoG;
     ssNoG << inNoG.rdbuf();
     const pom1::DbgLineInfo noG = pom1::parseDbgFile(ssNoG.str(), srcS);

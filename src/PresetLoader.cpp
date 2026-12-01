@@ -5,6 +5,7 @@
 // PresetLoader.h.
 
 #include "PresetLoader.h"
+#include "Utf8Path.h"
 
 #include "FileBytes.h"
 #include "Logger.h"
@@ -24,7 +25,7 @@ PresetLoadReport loadExternalPresetsFrom(const std::string& directory)
     clearExternalPresets();
 
     std::error_code ec;
-    if (!std::filesystem::is_directory(directory, ec)) {
+    if (!std::filesystem::is_directory(pom1::fsPath(directory), ec)) {
         report.directory.clear();
         return report;
     }
@@ -33,7 +34,7 @@ PresetLoadReport loadExternalPresetsFrom(const std::string& directory)
     // layout is stored under. Directory iteration order is not defined by any
     // filesystem POM1 runs on.
     std::vector<std::filesystem::path> files;
-    for (const auto& entry : std::filesystem::directory_iterator(directory, ec)) {
+    for (const auto& entry : std::filesystem::directory_iterator(pom1::fsPath(directory), ec)) {
         if (ec) break;
         if (!entry.is_regular_file(ec)) continue;
         if (entry.path().extension() != ".preset") continue;
@@ -42,11 +43,11 @@ PresetLoadReport loadExternalPresetsFrom(const std::string& directory)
     std::sort(files.begin(), files.end());
 
     for (const std::filesystem::path& file : files) {
-        const std::string name = file.filename().string();
+        const std::string name = pom1::utf8(file.filename());
 
         std::vector<uint8_t> raw;
         std::string readError;
-        if (!readFileBounded(file.string(), presetfile::kMaxPresetFileBytes,
+        if (!readFileBounded(pom1::utf8(file), presetfile::kMaxPresetFileBytes,
                              "preset file", raw, readError)) {
             ++report.rejected;
             report.messages.push_back(readError);
@@ -92,7 +93,7 @@ PresetLoadReport loadExternalPresets(const ResourceLocator& locator)
         clearExternalPresets();
         return {};
     }
-    return loadExternalPresetsFrom(dir.string());
+    return loadExternalPresetsFrom(pom1::utf8(dir));
 }
 
 } // namespace pom1

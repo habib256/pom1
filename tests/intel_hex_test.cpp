@@ -22,6 +22,7 @@
 //      parser -- which is what makes the branch safe to commit to.
 
 #include "TMS9918.h"      // IWYU pragma: keep
+#include "Utf8Path.h"
 #include "WiFiModem.h"    // IWYU pragma: keep
 #include "TerminalCard.h" // IWYU pragma: keep
 #include "A1IO_RTC.h"     // IWYU pragma: keep
@@ -79,7 +80,7 @@ Image load(const std::filesystem::path& path)
     Memory mem;
     Image img;
     uint16_t addr = 0;
-    img.rc = mem.loadHexDump(path.string().c_str(), addr, &img.bytes, &img.zones);
+    img.rc = mem.loadHexDump(pom1::utf8(path).c_str(), addr, &img.bytes, &img.zones);
     img.runAddr = addr;
     for (int i = 0; i < 16; ++i) img.lo.push_back(mem.getMemoryPointer()[0x0300 + i]);
     for (int i = 0; i < 16; ++i) img.hi.push_back(mem.getMemoryPointer()[0xE000 + i]);
@@ -88,7 +89,7 @@ Image load(const std::filesystem::path& path)
 
 Image loadText(const char* text, const char* ext)
 {
-    const std::filesystem::path p = scratchDir() / (std::string("fixture.") + ext);
+    const std::filesystem::path p = scratchDir() / pom1::fsPath((std::string("fixture.") + ext));
     write(p, text);
     return load(p);
 }

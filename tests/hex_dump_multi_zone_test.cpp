@@ -27,6 +27,7 @@
 // a header avalanche; instantiating Memory here needs the full types so
 // the unique_ptr destructors are emitted (same pattern as snapshot_smoke).
 #include "TMS9918.h"      // IWYU pragma: keep
+#include "Utf8Path.h"
 #include "WiFiModem.h"    // IWYU pragma: keep
 #include "TerminalCard.h" // IWYU pragma: keep
 #include "A1IO_RTC.h"     // IWYU pragma: keep
@@ -48,12 +49,12 @@ std::string fixturePath()
 {
     auto p = std::filesystem::temp_directory_path()
            / "pom1_hex_dump_multi_zone.txt";
-    return p.string();
+    return pom1::utf8(p);
 }
 
 void writeFixture(const std::string& path)
 {
-    std::ofstream f(path);
+    std::ofstream f(pom1::fsPath(path));
     // lo block: 16 bytes at $0280
     f << "0280: A9 5E A2 05 20 90 0A 20\n"
          "0288: 77 0A 20 14 04 20 00 E0\n"
@@ -121,7 +122,7 @@ int main()
 
     std::printf("hex_dump_multi_zone: OK (lo=$0280, hi=$E000, run=$0280, %d bytes)\n", bytes);
     std::error_code ec;
-    std::filesystem::remove(path, ec);
+    std::filesystem::remove(pom1::fsPath(path), ec);
 
     // Inline ':' group separator (regression for the "demos don't launch" bug).
     // Several bundled programs (mandelbrot-65, 2048, cat, cellular, 50th) are a
@@ -135,10 +136,10 @@ int main()
     // (real addresses here are 4; the merged data+addr case is >4). Pin that a
     // 1-2 digit token before ':' stays contiguous data.
     {
-        const std::string sepPath = (std::filesystem::temp_directory_path()
-                                   / "pom1_hex_dump_inline_colon.txt").string();
+        const std::string sepPath = pom1::utf8((std::filesystem::temp_directory_path()
+                                   / "pom1_hex_dump_inline_colon.txt"));
         {
-            std::ofstream f(sepPath);
+            std::ofstream f(pom1::fsPath(sepPath));
             // 12 bytes at $0280, ':' after the 8th byte (value 0x5E) as a group
             // separator exactly like the shipped single-line demos.
             f << "0280:4C 5F 03 20 21 22 23 5E:3D 2B 3A 3B 0280R\n";
@@ -160,7 +161,7 @@ int main()
         // The byte before the ':' must NOT have been mistaken for address $005E.
         assert(memSep.memRead(0x005E) == 0x00 && "0x5E was misread as address $005E");
         std::error_code ecSep;
-        std::filesystem::remove(sepPath, ecSep);
+        std::filesystem::remove(pom1::fsPath(sepPath), ecSep);
         std::printf("hex_dump_inline_colon: OK (single-line demo format, 1 zone)\n");
     }
 
@@ -168,10 +169,10 @@ int main()
     // digits (e.g. "040:"). This is the supported way to target page zero; a
     // 1-2 digit "40:" is data (see the inline-separator pin above).
     {
-        const std::string zpPath = (std::filesystem::temp_directory_path()
-                                  / "pom1_hex_dump_zp_addr.txt").string();
+        const std::string zpPath = pom1::utf8((std::filesystem::temp_directory_path()
+                                  / "pom1_hex_dump_zp_addr.txt"));
         {
-            std::ofstream f(zpPath);
+            std::ofstream f(pom1::fsPath(zpPath));
             f << "040: FF A9 00 040R\n";
         }
         Memory memZp;
@@ -184,7 +185,7 @@ int main()
         assert(memZp.memRead(0x0041) == 0xA9);
         assert(memZp.memRead(0x0042) == 0x00);
         std::error_code ecZp;
-        std::filesystem::remove(zpPath, ecZp);
+        std::filesystem::remove(pom1::fsPath(zpPath), ecZp);
         std::printf("hex_dump_zp_addr: OK ($0040: FF A9 00 via 3-digit '040:')\n");
     }
 
@@ -193,10 +194,10 @@ int main()
     // after it ("BADC0DE") tokenises as data bytes BA DC 0D and silently
     // corrupts $0301+. Assert only the byte before '#' loads.
     {
-        const std::string hashPath = (std::filesystem::temp_directory_path()
-                                    / "pom1_hex_dump_hash_comment.txt").string();
+        const std::string hashPath = pom1::utf8((std::filesystem::temp_directory_path()
+                                    / "pom1_hex_dump_hash_comment.txt"));
         {
-            std::ofstream f(hashPath);
+            std::ofstream f(pom1::fsPath(hashPath));
             f << "# full-line hash comment ignored\n"
                  "0300: AB # BADC0DE inline hash must not become data\n"
                  "0301: CD\n";
@@ -209,7 +210,7 @@ int main()
         assert(memHash.memRead(0x0300) == 0xAB);
         assert(memHash.memRead(0x0301) == 0xCD && "comment hex must not overwrite $0301");
         std::error_code ecHash;
-        std::filesystem::remove(hashPath, ecHash);
+        std::filesystem::remove(pom1::fsPath(hashPath), ecHash);
         std::printf("hex_dump_hash_comment: OK (inline '#' stripped)\n");
     }
 

@@ -38,6 +38,7 @@
 // a header avalanche; instantiating Memory in user code (like this test)
 // needs the full types so the unique_ptr destructors are emitted.
 #include "TMS9918.h"
+#include "Utf8Path.h"
 #include "WiFiModem.h"
 #include "TerminalCard.h"
 #include "A1IO_RTC.h"
@@ -68,7 +69,7 @@ namespace {
 std::filesystem::path makeTempPath(const char* tag)
 {
     auto tmp = std::filesystem::temp_directory_path()
-             / (std::string("pom1_snap_") + tag + ".snap");
+             / pom1::fsPath((std::string("pom1_snap_") + tag + ".snap"));
     std::error_code ec;
     std::filesystem::remove(tmp, ec);
     return tmp;
@@ -285,7 +286,7 @@ int main()
     // ── Save
     auto path = makeTempPath("roundtrip");
     std::string err;
-    if (!mem.saveSnapshot(path.string(), err, &cpu)) {
+    if (!mem.saveSnapshot(pom1::utf8(path), err, &cpu)) {
         std::fprintf(stderr, "saveSnapshot failed: %s\n", err.c_str());
         return 1;
     }
@@ -326,7 +327,7 @@ int main()
            cpu2.getYRegister()      != expectedY);
 
     // ── Load snapshot into the fresh instance
-    if (!mem2.loadSnapshot(path.string(), err, &cpu2)) {
+    if (!mem2.loadSnapshot(pom1::utf8(path), err, &cpu2)) {
         std::fprintf(stderr, "loadSnapshot failed: %s\n", err.c_str());
         return 1;
     }
@@ -454,7 +455,7 @@ int main()
     //    written above must be skipped cleanly by a reader that doesn't
     //    care about CPU state.
     Memory mem3;
-    if (!mem3.loadSnapshot(path.string(), err)) {
+    if (!mem3.loadSnapshot(pom1::utf8(path), err)) {
         std::fprintf(stderr, "loadSnapshot (memory-only) failed: %s\n", err.c_str());
         return 1;
     }
@@ -470,13 +471,13 @@ int main()
         memJB.memWrite(0xCA00, 0x05);   // page 5 latch
         auto pathJB = makeTempPath("jukebox");
         std::string errJB;
-        if (!memJB.saveSnapshot(pathJB.string(), errJB)) {
+        if (!memJB.saveSnapshot(pom1::utf8(pathJB), errJB)) {
             std::fprintf(stderr, "JB saveSnapshot failed: %s\n", errJB.c_str());
             return 1;
         }
         Memory memJB2;
         memJB2.setJukeBoxEnabled(true);
-        if (!memJB2.loadSnapshot(pathJB.string(), errJB)) {
+        if (!memJB2.loadSnapshot(pom1::utf8(pathJB), errJB)) {
             std::fprintf(stderr, "JB loadSnapshot failed: %s\n", errJB.c_str());
             return 1;
         }
@@ -504,12 +505,12 @@ int main()
         memA.getA1IO_RTC().setDigitalInput(1, 0x00);  // override the pull-up default (1)
         auto pathA = makeTempPath("a1io");
         std::string errA;
-        if (!memA.saveSnapshot(pathA.string(), errA)) {
+        if (!memA.saveSnapshot(pom1::utf8(pathA), errA)) {
             std::fprintf(stderr, "A1-IO saveSnapshot failed: %s\n", errA.c_str());
             return 1;
         }
         Memory memA2;
-        if (!memA2.loadSnapshot(pathA.string(), errA)) {
+        if (!memA2.loadSnapshot(pom1::utf8(pathA), errA)) {
             std::fprintf(stderr, "A1-IO loadSnapshot failed: %s\n", errA.c_str());
             return 1;
         }
@@ -541,13 +542,13 @@ int main()
         memG.setGen2FiftyHz(true);
         auto pathG = makeTempPath("gen2");
         std::string errG;
-        if (!memG.saveSnapshot(pathG.string(), errG)) {
+        if (!memG.saveSnapshot(pom1::utf8(pathG), errG)) {
             std::fprintf(stderr, "GEN2 saveSnapshot failed: %s\n", errG.c_str());
             return 1;
         }
         Memory memG2;   // fresh: GEN2 detached, 60 Hz
         assert(!memG2.isHgrFramebufferAttached());
-        if (!memG2.loadSnapshot(pathG.string(), errG)) {
+        if (!memG2.loadSnapshot(pom1::utf8(pathG), errG)) {
             std::fprintf(stderr, "GEN2 loadSnapshot failed: %s\n", errG.c_str());
             return 1;
         }
@@ -590,12 +591,12 @@ int main()
         }
         auto pathJ = makeTempPath("gen2_journal");
         std::string errJ;
-        if (!memJ.saveSnapshot(pathJ.string(), errJ)) {
+        if (!memJ.saveSnapshot(pom1::utf8(pathJ), errJ)) {
             std::fprintf(stderr, "GEN2 journal saveSnapshot failed: %s\n", errJ.c_str());
             return 1;
         }
         Memory memJ2;
-        if (!memJ2.loadSnapshot(pathJ.string(), errJ)) {
+        if (!memJ2.loadSnapshot(pom1::utf8(pathJ), errJ)) {
             std::fprintf(stderr, "GEN2 journal loadSnapshot failed: %s\n", errJ.c_str());
             return 1;
         }
@@ -635,14 +636,14 @@ int main()
         }
         auto pathSD = makeTempPath("microsd_codetank");
         std::string errSD;
-        if (!memSD.saveSnapshot(pathSD.string(), errSD)) {
+        if (!memSD.saveSnapshot(pom1::utf8(pathSD), errSD)) {
             std::fprintf(stderr, "microSD saveSnapshot failed: %s\n", errSD.c_str());
             return 1;
         }
         Memory memSD2;
         memSD2.setCodeTankEnabled(true);   // different preset — TMS9918 cascades on
         assert(memSD2.isCodeTankEnabled());
-        if (!memSD2.loadSnapshot(pathSD.string(), errSD)) {
+        if (!memSD2.loadSnapshot(pom1::utf8(pathSD), errSD)) {
             std::fprintf(stderr, "microSD loadSnapshot failed: %s\n", errSD.c_str());
             return 1;
         }
@@ -688,11 +689,11 @@ int main()
             }
             if (!img) {
                 std::fprintf(stderr, "CFFA1 multi-sector pin: cannot write %s\n",
-                             imagePath.string().c_str());
+                             pom1::utf8(imagePath).c_str());
                 return 1;
             }
         }
-        const std::string kImage = imagePath.string();
+        const std::string kImage = pom1::utf8(imagePath);
         CFFA1 straight, restored;
         if (!straight.openDiskImage(kImage) || !restored.openDiskImage(kImage)) {
             std::fprintf(stderr, "CFFA1 multi-sector pin: cannot open %s\n",

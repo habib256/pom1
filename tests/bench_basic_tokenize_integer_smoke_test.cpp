@@ -7,6 +7,7 @@
 // enter the RUN handler ($EFEC = clr + run_warm) -- and a compiled PRINT reaches
 // the display. "42" never appears in the source, so a match proves the program ran.
 #include "TMS9918.h"      // IWYU pragma: keep
+#include "Utf8Path.h"
 #include "WiFiModem.h"    // IWYU pragma: keep
 #include "TerminalCard.h" // IWYU pragma: keep
 #include "A1IO_RTC.h"     // IWYU pragma: keep
@@ -29,7 +30,7 @@ constexpr int kSkip = 77;
 
 std::string readFile(const std::string& path)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom1::fsPath(path), std::ios::binary);
     return f ? std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>())
              : std::string();
 }

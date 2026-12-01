@@ -27,6 +27,7 @@
 // Skips (77) when dbus-daemon or libdbus-1 is not on the box.
 
 #include "NativeFileDialog.h"
+#include "Utf8Args.h"
 #include "PortalFileChooser.h"
 
 #include <cassert>
@@ -404,6 +405,7 @@ int runChild(const char* self, const char* mode, const fs::path& emptyBin, const
 
 int main(int argc, char** argv)
 {
+    pom1::Utf8Args utf8Args(argc, argv);
     if (argc == 3 && std::string(argv[1]) == "--child") return childMode(argv[2]);
 
     Dbus probe{};

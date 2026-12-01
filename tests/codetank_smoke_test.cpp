@@ -6,6 +6,7 @@
 // Self-contained — only CodeTank + Logger. Mirrors gt6144_smoke_test in style.
 
 #include "CodeTank.h"
+#include "Utf8Args.h"
 
 #include <cassert>
 #include <cstdio>
@@ -25,6 +26,7 @@ void mustBeTrue(bool cond, const char* msg)
 
 int main(int argc, char** argv)
 {
+    pom1::Utf8Args utf8Args(argc, argv);
     const std::string romPath = (argc > 1) ? argv[1] : "roms/codetank.rom";
 
     CodeTank ct;

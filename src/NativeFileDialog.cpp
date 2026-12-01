@@ -16,6 +16,7 @@
 //               ImGui dialog stays as the only option.
 
 #include "NativeFileDialog.h"
+#include "Utf8Path.h"
 #include "POM1Build.h"
 
 #include <algorithm>
@@ -290,7 +291,8 @@ bool onPath(const char* binary)
 {
     // Walk $PATH ourselves rather than fork+exec a `which` probe. Avoids
     // depending on coreutils being on minimal containers.
-    const char* path = std::getenv("PATH");
+    const std::string pathEnv = pom1::envUtf8("PATH");
+    const char* path = pathEnv.empty() ? nullptr : pathEnv.c_str();
     if (!path) return false;
     std::string dir;
     auto check = [&](const std::string& d) {
@@ -441,8 +443,8 @@ std::string escapeAddressValue(const std::string& v)
 std::string sessionBusAddress()
 {
     if (const char* a = std::getenv("DBUS_SESSION_BUS_ADDRESS"); a && *a) return a;
-    if (const char* rt = std::getenv("XDG_RUNTIME_DIR"); rt && *rt) {
-        const std::string sock = std::string(rt) + "/bus";
+    if (const std::string rt = pom1::envUtf8("XDG_RUNTIME_DIR"); !rt.empty()) {
+        const std::string sock = rt + "/bus";
         struct stat st{};
         if (stat(sock.c_str(), &st) == 0 && S_ISSOCK(st.st_mode))
             return "unix:path=" + escapeAddressValue(sock);
@@ -691,7 +693,7 @@ Pick runPortal(bool save, GLFWwindow* parent, const std::string& title,
                        [&](dbus::Iter& v) { dbus::appendFilters(v, filters); });
     if (!defaultDir.empty()) {
         std::error_code ec;
-        const std::string dir = std::filesystem::absolute(defaultDir, ec).string();
+        const std::string dir = pom1::utf8(std::filesystem::absolute(pom1::fsPath(defaultDir), ec));
         if (!ec)
             dbus::appendOption(options, "current_folder", "ay",
                                [&](dbus::Iter& v) { dbus::appendPathBytes(v, dir); });
@@ -913,7 +915,7 @@ std::string zenityInitialFile(const std::string& dir)
     namespace fs = std::filesystem;
     std::error_code ec;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-        if (it->is_regular_file(ec)) return it->path().filename().string();
+        if (it->is_regular_file(ec)) return pom1::utf8(it->path().filename());
     }
     return ".pom1";   // non-existent placeholder → GTK opens in `dir`
 }

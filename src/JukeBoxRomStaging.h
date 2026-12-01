@@ -16,6 +16,7 @@
 // between) falls through to Memory's own read, which is the old behaviour.
 
 #include "FileBytes.h"
+#include "Utf8Path.h"
 #include "JukeBox.h"
 #include "ResourceLocator.h"
 
@@ -42,9 +43,9 @@ inline StagedJukeBoxRom stageJukeBoxRom(const ResourceLocator& where,
         const std::filesystem::path found = where.find(rel);
         if (found.empty()) continue;
         std::string error;
-        if (readFileBounded(found.string(), JukeBox::kRomReadLimit, "Juke-Box ROM",
+        if (readFileBounded(pom1::utf8(found), JukeBox::kRomReadLimit, "Juke-Box ROM",
                             staged.bytes, error)) {
-            staged.path = found.string();
+            staged.path = pom1::utf8(found);
             break;
         }
     }

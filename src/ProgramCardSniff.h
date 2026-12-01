@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "CardTypes.h"
+#include "Utf8Path.h"
 #include "FileBytes.h"
 #include "MemoryImageLoader.h"
 
@@ -104,7 +105,7 @@ inline std::optional<CardId> cardAddressedByFile(const std::string& path, bool r
     std::string error;
     if (!readFileBounded(path, kMaxMemoryImageBytes, "memory image", bytes, error)) return std::nullopt;
     if (rawBinary) return cardAddressedBy(bytes.data(), bytes.size());
-    const std::string name = std::filesystem::path(path).filename().string();
+    const std::string name = pom1::utf8(pom1::fsPath(path).filename());
     const MemoryImage image = parseMemoryImage(
         std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), name);
     return image.ok ? cardAddressedBy(image) : std::nullopt;

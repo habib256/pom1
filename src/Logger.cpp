@@ -2,6 +2,7 @@
 // Copyright (C) 2000-2026 Verhille Arnaud
 
 #include "Logger.h"
+#include "Utf8Path.h"
 
 #include "POM1Build.h"
 
@@ -176,7 +177,7 @@ FileLogger::FileLogger(const std::string& path) : filePath(path)
     // initialiser would take the process down before main() runs, which is a
     // spectacularly bad trade for a diagnostic convenience.
     std::error_code ec;
-    const std::filesystem::path p(filePath);
+    const std::filesystem::path p(pom1::fsPath(filePath));
     if (p.has_parent_path())
         std::filesystem::create_directories(p.parent_path(), ec);
 

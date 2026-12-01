@@ -10,6 +10,7 @@
 //
 // ROM path: $POM1_ASGEN2_ROM, else roms/applesoft-gen2.rom.
 #include "TMS9918.h"      // IWYU pragma: keep
+#include "Utf8Path.h"
 #include "WiFiModem.h"    // IWYU pragma: keep
 #include "TerminalCard.h" // IWYU pragma: keep
 #include "A1IO_RTC.h"     // IWYU pragma: keep
@@ -64,7 +65,8 @@ std::string runProgram(Memory& mem, const char* listing, const std::string& toke
 
 bool loadRom(Memory& mem)
 {
-    const char* env = std::getenv("POM1_ASGEN2_ROM");
+    const std::string envText = pom1::envUtf8("POM1_ASGEN2_ROM");
+    const char* env = envText.empty() ? nullptr : envText.c_str();
     const char* path = env ? env : "roms/applesoft-gen2.rom";
     mem.setWriteInRom(true);
     const int rc = mem.loadBinary(path, 0x9800, nullptr);
@@ -93,9 +95,10 @@ bool loadRomAt(Memory& mem, const char* path, uint16_t addr)
 // Returns false if the cartridge isn't present (so the caller can skip).
 bool loadTmsApplesoft(Memory& mem)
 {
-    const char* env = std::getenv("POM1_ASTMS_ROM");
+    const std::string envText = pom1::envUtf8("POM1_ASTMS_ROM");
+    const char* env = envText.empty() ? nullptr : envText.c_str();
     const std::string path = env ? env : "roms/codetank/Codetank_BASIC_LOGO.rom";
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom1::fsPath(path), std::ios::binary);
     if (!f) return false;
     std::vector<unsigned char> buf((std::istreambuf_iterator<char>(f)),
                                    std::istreambuf_iterator<char>());

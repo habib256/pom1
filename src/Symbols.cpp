@@ -2,6 +2,7 @@
 // Copyright (C) 2000-2026 Verhille Arnaud
 
 #include "Symbols.h"
+#include "Utf8Path.h"
 
 #include <cctype>
 #include <cstdlib>
@@ -87,7 +88,7 @@ bool isKeyword(const std::string& t)
 
 int SymbolTable::loadFile(const std::string& path, std::string& err)
 {
-    std::ifstream in(path);
+    std::ifstream in(pom1::fsPath(path));
     if (!in) {
         err = "cannot open '" + path + "'";
         return 0;

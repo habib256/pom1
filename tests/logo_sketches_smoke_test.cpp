@@ -25,6 +25,7 @@
 //   §6  no sketch uses the RT/LT spelling this dialect does not have.
 
 #include "LogoProgramLoader.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cassert>
@@ -106,7 +107,7 @@ int main()
         std::error_code ec;
         assert(fs::is_directory(dir, ec) && "run from the repo root");
         for (const fs::directory_entry& e : fs::directory_iterator(dir, ec))
-            if (e.path().extension() == ".logo") names.push_back(e.path().filename().string());
+            if (e.path().extension() == ".logo") names.push_back(pom1::utf8(e.path().filename()));
         std::sort(names.begin(), names.end());
         assert(names.size() >= 10 && "the shipped LOGO catalogue is ten sketches");
     }
@@ -122,7 +123,7 @@ int main()
         assert(tms.procTable != gen2.procTable);
 
         for (const std::string& n : names) {
-            const std::string src = readFile(dir / n);
+            const std::string src = readFile(dir / pom1::fsPath(n));
             assert(!src.empty() && "a shipped sketch must not be empty");
             checkCompiles(n, src, tms);
             checkCompiles(n, src, gen2);
@@ -162,7 +163,7 @@ int main()
             offered.insert(file);
             // Every offer must resolve, or the popup entry is a dead link.
             std::error_code ec;
-            assert(fs::exists(dir / file, ec) && "an offered LOGO sketch is missing");
+            assert(fs::exists(dir / pom1::fsPath(file), ec) && "an offered LOGO sketch is missing");
             // And it must name the target whose RAM layout injectLogo will use.
             // The field after the path is the target index; read it rather than
             // matching a fixed spelling, so re-aligning the table cannot turn
@@ -198,7 +199,7 @@ int main()
     // -----------------------------------------------------------------
     {
         for (const std::string& n : names) {
-            const std::string src = readFile(dir / n);
+            const std::string src = readFile(dir / pom1::fsPath(n));
             assert(!usesWord(src, "RT") && "this dialect turns with TR, not RT");
             assert(!usesWord(src, "LT") && "this dialect turns with TL, not LT");
         }

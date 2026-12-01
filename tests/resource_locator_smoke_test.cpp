@@ -21,6 +21,7 @@
 //       from its ancestors — the inconsistency this class exists to end.
 
 #include "ResourceLocator.h"
+#include "Utf8Path.h"
 
 #include <cassert>
 #include <cstdio>
@@ -108,13 +109,13 @@ int main()
     {
         const ResourceLocator loc({first});
         const fs::path outside = second / "roms" / "only-second.rom";
-        assert(loc.find(outside.string()) == outside);
-        assert(read(loc.find(outside.string())) == "second-only");
+        assert(loc.find(pom1::utf8(outside)) == outside);
+        assert(read(loc.find(pom1::utf8(outside))) == "second-only");
         // ...but an absolute path that is not there is still a miss.
-        assert(loc.find((second / "nope").string()).empty());
+        assert(loc.find(pom1::utf8((second / "nope"))).empty());
         // Absolute-and-a-directory obeys the same rule.
-        assert(loc.findDirectory((second / "sdcard").string()) == second / "sdcard");
-        assert(loc.findDirectory(outside.string()).empty());
+        assert(loc.findDirectory(pom1::utf8((second / "sdcard"))) == second / "sdcard");
+        assert(loc.findDirectory(pom1::utf8(outside)).empty());
     }
 
     // -----------------------------------------------------------------
