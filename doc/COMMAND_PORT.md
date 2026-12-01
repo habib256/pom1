@@ -156,6 +156,28 @@ architecture is two ceilings, both named in CLAUDE.md: one new source outside
 `pom1_test_devices`, and two new consumers of `EmulationController.h` (the
 channel and its test).
 
+## 6b. Hardening — what the channel refuses
+
+Loopback-only and `--headless`-only bound WHO can connect; two rules bound what
+a connection can do. Both are pure functions, pinned by `command_port_smoke` §8.
+
+- **An HTTP request line hangs up.** A web page cannot open a raw TCP socket,
+  but it can make the browser POST a `text/plain` body to `127.0.0.1:N`. The
+  request line and each header would earn an `ERR unknown verb`, and then the
+  body's lines would run as commands. A browser's first line is always
+  `METHOD target HTTP/x.y`, so `serveClient()` drops the connection on it —
+  before a single verb executes, and without a reply
+  (`CommandPort::isHttpRequestLine`). No POM1 verb is upper-case, so no real
+  request is mistaken for one.
+- **`snapshot-save` writes only a `*.snap`** (`CommandPort::isSnapshotSavePath`,
+  case-insensitive). It is the one verb that creates a file; without the rule
+  it was "overwrite any file this user owns". The *directory* is deliberately
+  not confined: the harnesses save into their own temp directories.
+
+`load`, `tape` and `snapshot-load` still READ any path the process can read —
+that is their job, and a local process that can connect could read the file
+itself.
+
 ## 7. Client
 
 [`tools/pom1_control.py`](../tools/pom1_control.py) launches a headless POM1 on

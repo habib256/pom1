@@ -112,6 +112,18 @@ public:
     /// Inverse of escape(), applied to `key` / `expect` arguments.
     static std::string unescape(const std::string& text);
 
+    /// True when `line` is an HTTP request line ("POST / HTTP/1.1"). A web
+    /// page cannot open a raw TCP socket, but it CAN make a browser POST a
+    /// text/plain body to 127.0.0.1:N: the request line and the headers would
+    /// each earn an "unknown verb" and then the body would run as commands.
+    /// A browser's first line is always this one, so serveClient() drops the
+    /// connection on it before a single verb executes.
+    static bool isHttpRequestLine(const std::string& line);
+    /// `snapshot-save` writes a file: it only ever writes one named *.snap
+    /// (case-insensitive), so the channel cannot be turned into "overwrite
+    /// any file this user owns" (~/.zshrc, a source file, ...).
+    static bool isSnapshotSavePath(const std::string& path);
+
 private:
     void serve();                       ///< thread body: accept, then serve one client
     void serveClient(SocketHandle client);

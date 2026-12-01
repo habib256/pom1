@@ -2483,6 +2483,23 @@ if(Python3_FOUND)
     set_tests_properties(action_pins_sync PROPERTIES TIMEOUT 30)
 endif()
 
+# ── The suite checks itself: skipped tests and unregistered tests ────────────
+# Two CI steps, tools/check_ctest_skips.py and tools/check_ctest_inventory.py,
+# read ctest's own output — so they cannot be ctest tests themselves. What IS
+# registered here is their parsers' self-tests: a guard whose regex stopped
+# matching ctest's line format passes forever, silently.
+if(Python3_FOUND)
+    add_test(NAME ctest_guards_selftest
+             COMMAND ${Python3_EXECUTABLE}
+                     "${CMAKE_SOURCE_DIR}/tools/check_ctest_skips.py" --self-test
+             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME ctest_inventory_selftest
+             COMMAND ${Python3_EXECUTABLE}
+                     "${CMAKE_SOURCE_DIR}/tools/check_ctest_inventory.py" --self-test
+             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(ctest_guards_selftest ctest_inventory_selftest PROPERTIES TIMEOUT 30)
+endif()
+
 # Architecture direction + trend baseline. It rejects a new core/device -> UI
 # include immediately while reporting growth of the known large components and
 # header fan-out. Existing debt is explicit in architecture_baseline.json.

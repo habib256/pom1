@@ -16,6 +16,8 @@ cd build && cmake .. && make
 
 Windows: `setup_pom1.bat` + vcpkg + `cmake --build . --config Release`. `compile_commands.json` symlinked for clangd.
 
+**Windows: the process code page is UTF-8** — `packaging/windows/POM1.manifest` (`activeCodePage=UTF-8`, `longPathAware`). POM1 carries every path as UTF-8 text (`NativeFileDialog` converts the picker's wide result) and opens it through the narrow file APIs (`std::ifstream(std::string)`, `fopen`), which Windows reads in the *process* code page: without the manifest that was the ANSI page, and a good path under `C:\Users\Jérôme\` was "file not found". MSVC takes the `.manifest` as a target source (CMake merges it into the linker's own); other Windows toolchains embed it through `POM1_manifest.rc` — listing it in both is a duplicate `RT_MANIFEST` (CVT1100). Windows older than 10 1903 ignores the element and behaves as before. **[F] Not yet run on a real Windows box** — reasoned from the code and from POM2, which ships the same manifest; settled by loading a file from a non-ASCII folder on Windows.
+
 **Hermetic / offline configure:** point CMake at dependencies already present on
 disk with `-DPOM1_IMGUI_DIR=/path/to/imgui` and
 `-DPOM1_KLAUS_BIN=/path/to/6502_functional_test.bin`. The Klaus fixture is

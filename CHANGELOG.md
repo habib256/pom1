@@ -10,6 +10,40 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 
 ## [Unreleased]
 
+### Repris de POM2 — lot 1 : chemins Windows, canal de contrôle, portes de CI
+
+Premier lot d'une comparaison systématique avec POM2 1.3.0 (quatre axes :
+débogueur, audio et services hôte, interface, infrastructure). Ce lot ne
+contient que des corrections courtes.
+
+- **Windows : la page de code du processus est UTF-8**
+  (`packaging/windows/POM1.manifest`, avec `longPathAware`). POM1 transporte ses
+  chemins en UTF-8 puis les ouvre par les API étroites, que Windows lit dans la
+  page de code du processus : un fichier sous `C:\Users\Jérôme\` était
+  « introuvable » sur un chemin juste. **Non vérifié sur une vraie machine
+  Windows** — déduit du code et du manifeste identique que POM2 livre.
+- **Canal de contrôle (`--cmd-port`) durci.** Une ligne de requête HTTP en tête
+  de connexion fait raccrocher avant qu'un seul verbe s'exécute : une page web
+  ne peut pas ouvrir de socket brut, mais elle peut faire poster à un navigateur
+  un corps `text/plain` vers `127.0.0.1:N`, dont les lignes partaient en
+  commandes. Et `snapshot-save` n'écrit plus qu'un `*.snap`. Deux fonctions
+  pures, `command_port_smoke` §8. Exposition réelle faible (dev, headless,
+  loopback) ; aucun exploit n'a été tenté, le défaut se lit dans le code.
+- **`release.yml` se garde lui-même.** Le tag doit égaler le fichier `VERSION`
+  (les paquets sont nommés d'après le tag, le binaire lit `VERSION`), et
+  `publish` dépend d'un job `quality` : le ctest complet sur le commit tagué.
+  « Release sur CI verte » était une consigne ; c'est une arête du graphe.
+- **Un nightly rouge prévient quelqu'un** : `nightly-alert` (sanitizers, fuzz,
+  couverture) et `dry-run-alert` (répétition hebdomadaire de release) ouvrent
+  une issue ou commentent celle qui est ouverte.
+- **La suite se surveille** : `tools/check_ctest_skips.py` fait échouer le job
+  Linux quand un test répond 77 (ce job a cc65 et toutes les fixtures : un saut
+  y est une couverture perdue — vérifié sur les journaux réels, Linux ne saute
+  rien aujourd'hui), et `tools/check_ctest_inventory.py` échoue quand un test de
+  `tools/ctest_registered.txt` n'est plus enregistré du tout (treize blocs de
+  `tests/CMakeLists.txt` dépendent de `Python3_FOUND`). Leurs analyseurs ont
+  leurs propres tests : `ctest_guards_selftest`, `ctest_inventory_selftest`.
+
 ## [1.9.8] — 2026-11-16 — « Ghost Cycles »
 
 Le 6502 émule désormais **ses cycles de bus fantômes** (lectures factices des

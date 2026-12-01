@@ -1,0 +1,175 @@
+# The tests ctest must REGISTER, by name -- checked by
+# tools/check_ctest_inventory.py on the Linux CI job and in release.yml's
+# quality gate, after configure and before ctest.
+#
+# A RATCHET: it grows when a test is added (`check_ctest_inventory.py build
+# --update` appends the new names), and a name leaves it only in the commit
+# that deletes its test. A name followed by platforms is required on those
+# only; a bare name is required everywhere.
+#
+# Seeded on 2026-12-01 from the real CI logs of the three desktop jobs, not
+# from one developer's machine: 160 names on Linux, 158 on macOS, 148 on
+# Windows.
+
+a1io_rtc_smoke
+aci_cassette_roundtrip
+aci_tape_loading
+aci_tape_robustness
+aci_tape_saving
+action_pins_sync
+applesoft_gen2_smoke
+applesoft_tms9918_smoke
+architecture_check
+ascii_art_smoke
+asm_backends_sync
+audio_source_lifetime_smoke
+basic_compiler_smoke
+basic_compiler_tokenize
+basic_float_runtime linux macos
+basic_native_bench linux macos
+basic_native_codegen
+basic_native_run linux macos
+basic_tokenise_integer
+bbs_autodial
+beam_clock_smoke
+bench_basic_inject_smoke
+bench_basic_native_lores_smoke linux macos
+bench_basic_native_lores_tms_smoke linux macos
+bench_basic_native_smoke linux macos
+bench_basic_tokenize_integer_smoke
+bench_basic_tokenize_smoke
+bench_cc65_smoke linux macos
+bench_debug_protocol_smoke linux macos
+bench_debug_session_smoke
+bench_logo_inject_smoke
+card_registry_smoke
+card_shadowing_smoke
+card_topology_smoke
+cffa1_compactflash
+cli_dispatcher_smoke
+cli_flags_sync
+codetank_claudio_gate
+codetank_smoke
+codetank_tms9918_dependency
+command_palette_smoke
+command_port_smoke
+concurrent_frontends_smoke
+cpu_breakpoint_smoke
+cpu_harte_smoke
+cpu_illegal_cycles_smoke
+cpu_interrupt_smoke
+cpu_pc_length_smoke
+crt_params_sync
+ctest_guards_selftest
+ctest_inventory_selftest
+d64_fuzz_smoke
+d64_parse_smoke
+dbgfile_smoke
+deterministic_run_smoke
+disassembler_smoke
+doc_paths_sync
+ehbasic_smoke
+extended_aci_smoke
+file_browser_decisions_smoke
+gen2_beam_geometry_smoke
+gen2_beam_race_smoke
+gen2_beam_scanline_smoke
+gen2_chargen_smoke
+gen2_composite_smoke
+gen2_field_pacer_smoke
+gen2_floatingbus_smoke
+gen2_frame_latch_smoke
+gen2_horizontal_split_smoke
+gen2_journal_snapshot_smoke
+gen2_softswitch_msb_smoke
+gen2_vsplits_smoke
+gfx_regress_gen2_testcard
+gt6144_smoke
+headless_preset_matrix
+hermetic_core_smoke
+hex_dump_extension_smoke
+hex_dump_multi_zone
+hex_dump_turbotype_smoke
+hgr_convert_smoke
+hgr_inflate_x2_smoke
+hgr_paint_plot_smoke
+hgr_sprite_blit_smoke
+iec_bus_wired_and_smoke
+iec_daughterboard
+iec_error_channel_smoke
+iec_snapshot_smoke
+imgui_pin_sync linux macos
+input_movie_smoke
+intel_hex_smoke
+jukebox_paged_rom_smoke
+jukebox_program_manager
+klaus_6502_functional
+layout_decisions_smoke
+lib_micro_tests
+lint_tms_silicon
+lock_order_smoke
+logo_interpreter
+logo_sketches_smoke
+mainwindow_logic_smoke
+measured_cpu_rate_smoke
+memory_dualram_smoke
+memory_image_fuzz_smoke
+memory_image_loader_smoke
+movie_play_cli
+msbasic_smoke
+native_file_dialog_smoke linux
+pcm_file_fuzz_smoke
+pcm_file_smoke
+peripheral_bus_smoke
+pia_ddr_smoke
+portal_file_dialog_smoke linux
+pr40_printer_smoke
+preset_decisions_smoke
+preset_file_boot
+preset_file_smoke
+preset_ram_profiles_smoke
+preset_registry_smoke
+process_util_smoke
+program_card_sniff_smoke
+reset_vectors_smoke
+resource_locator_smoke
+resource_probes_sync
+rewind_buffer_smoke
+rewind_seek_cost_smoke
+rom_fallback_smoke
+rom_swap_reset_smoke
+sdcard_os_commands
+sdcard_subdir_navigation
+sfx_asm_export_smoke
+shortcut_table_smoke
+shortcuts_sync
+sid_audio_smoke
+sid_song_asm_export_smoke
+size_report_smoke
+sketch_manifests_sync
+snapshot_fuzz_smoke
+snapshot_smoke
+snapshot_validate_smoke
+software_dir_rules_smoke
+sprite_asm_export_smoke
+sprite_catalogues_smoke
+staged_card_configuration_smoke
+symbols_smoke
+tape_export_smoke
+tape_pulse_decoder_smoke
+terminal_card_injection_smoke
+terminal_card_smoke
+terminal_timing_smoke
+tms9918_advanced_silicium
+tms9918_per_scanline
+tms9918_silicon_strict_runtime
+tms9918_sprite_status
+tms_convert_smoke
+tms_paint_plot_smoke
+tms_sprite_plot_smoke
+version_sync linux macos
+watchpoint_smoke
+wifi_modem_smoke
+window_registry_sync
+woz_backspace_smoke
+zp_map_check

@@ -10,7 +10,7 @@
 // fight any POM1 the developer has running, which is the exact defect
 // TerminalCard::setEnabled was written to fix (see its header).
 //
-// Seven sections:
+// Eight sections:
 //   1. escape/unescape round-trip, including the control bytes a reply must
 //      never emit raw.
 //   2. trivia verbs and the shape of a reply (OK / ERR, one line, always).
@@ -19,6 +19,8 @@
 //   5. the display verbs: screen, screen-clear and the expect mark.
 //   6. expect's timeout, and that a failed match consumes nothing.
 //   7. key is LITERAL: the control bytes --paste drops must survive.
+//   8. hardening: an HTTP request line is recognised (the socket loop hangs
+//      up on it), and snapshot-save refuses anything but a *.snap.
 
 #include "CommandPort.h"
 #include "EmulationController.h"
@@ -183,6 +185,34 @@ int main()
         assert(port.execute("key \\n") == "OK 1");
         assert(isErr(port.execute("key")));
         std::puts("  [PASS] 7. key is literal, unlike --paste");
+    }
+
+    // ── 8. hardening ─────────────────────────────────────────────────────
+    {
+        // A browser POSTing to 127.0.0.1:N opens with a request line; the
+        // socket loop hangs up on it before any verb runs.
+        assert(CommandPort::isHttpRequestLine("POST / HTTP/1.1"));
+        assert(CommandPort::isHttpRequestLine("GET /status?x=1 HTTP/1.0"));
+        assert(CommandPort::isHttpRequestLine("OPTIONS * HTTP/1.1"));
+        // ...and no real request line is mistaken for one.
+        assert(!CommandPort::isHttpRequestLine("ping"));
+        assert(!CommandPort::isHttpRequestLine("key HTTP/1.1"));
+        assert(!CommandPort::isHttpRequestLine("expect 100 HTTP/1.1"));
+        assert(!CommandPort::isHttpRequestLine("load 0300 /tmp/a b.bin"));
+        assert(!CommandPort::isHttpRequestLine("GET /"));
+        assert(!CommandPort::isHttpRequestLine(""));
+
+        // snapshot-save only ever writes a *.snap.
+        assert(CommandPort::isSnapshotSavePath("out.snap"));
+        assert(CommandPort::isSnapshotSavePath("/tmp/x y/STATE.SNAP"));
+        assert(!CommandPort::isSnapshotSavePath(".snap"));
+        assert(!CommandPort::isSnapshotSavePath("/tmp/.snap"));
+        assert(!CommandPort::isSnapshotSavePath("/home/u/.zshrc"));
+        assert(!CommandPort::isSnapshotSavePath("a.snap.txt"));
+        const std::string refused = port.execute("snapshot-save /tmp/pom1_not_a_snapshot.txt");
+        assert(isErr(refused));
+        assert(refused.find(".snap") != std::string::npos);
+        std::puts("  [PASS] 8. HTTP request lines and non-.snap saves are refused");
     }
 
     std::puts("command_port_smoke: all sections passed");

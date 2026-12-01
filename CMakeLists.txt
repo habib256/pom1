@@ -605,6 +605,17 @@ if(NOT EMSCRIPTEN)
     elseif(WIN32)
         list(APPEND POM1_NATIVE_ICON_SOURCES
              "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows/POM1.rc")
+        # Process code page = UTF-8 + long paths (POM1.manifest explains why).
+        # MSVC: a .manifest listed as a source is merged by CMake into the
+        # linker-generated manifest. Other toolchains ignore such a source, so
+        # they embed it through a one-line resource script instead.
+        if(MSVC)
+            list(APPEND POM1_NATIVE_ICON_SOURCES
+                 "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows/POM1.manifest")
+        else()
+            list(APPEND POM1_NATIVE_ICON_SOURCES
+                 "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows/POM1_manifest.rc")
+        endif()
     endif()
 endif()
 
@@ -815,7 +826,7 @@ list(FILTER POM1_OWN_SOURCES EXCLUDE REGEX "third_party")
 # as an unknown option and killed the whole Windows build with
 # "RC1106: invalid option: -4" — with no warning anywhere else, since Linux and
 # macOS have no .rc to hand it to. The .icns is never compiled at all.
-list(FILTER POM1_OWN_SOURCES EXCLUDE REGEX "\\.(rc|icns)$")
+list(FILTER POM1_OWN_SOURCES EXCLUDE REGEX "\\.(rc|icns|manifest)$")
 set_source_files_properties(${POM1_OWN_SOURCES} PROPERTIES
                             COMPILE_OPTIONS "${POM1_WARNING_FLAGS}")
 

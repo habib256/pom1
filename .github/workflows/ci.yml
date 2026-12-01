@@ -102,11 +102,32 @@ jobs:
       # broke. The emulator lane runs first because it is the release gate: it
       # must also be green on a machine with no cc65, which is why every
       # cc65-dependent test skips (77) rather than failing.
+      # Before a single test runs: is every test still THERE? Thirteen blocks of
+      # tests/CMakeLists.txt register under if(Python3_FOUND) and friends, so a
+      # configure-time miss removes them and leaves a green suite.
+      - name: Every listed test is registered (tools/ctest_registered.txt)
+        run: python3 tools/check_ctest_inventory.py build
+
       - name: Run ctest, emulator lane (release gate)
-        run: ctest --test-dir build --output-on-failure -L emulator
+        shell: bash
+        run: |
+          set -o pipefail
+          ctest --test-dir build --output-on-failure -L emulator | tee ctest-emulator.log
 
       - name: Run ctest, devtools lane (editors, DevBench, BASIC compilers)
-        run: ctest --test-dir build --output-on-failure -L devtools
+        shell: bash
+        run: |
+          set -o pipefail
+          ctest --test-dir build --output-on-failure -L devtools | tee ctest-devtools.log
+
+      # This job installs cc65 and carries every fixture, so the 22 tests that
+      # may answer 77 elsewhere have no reason to here: a skip on THIS job is
+      # coverage that stopped running. (macOS and Windows have no cc65 and skip
+      # the toolchain tests by design — they are not checked.)
+      - name: No test skipped
+        run: |
+          cat ctest-emulator.log ctest-devtools.log > ctest-console.log
+          python3 tools/check_ctest_skips.py ctest-console.log
 
       - name: Rebuild CodeTank cartridges (byte-identical gate)
         run: make -C dev/codetank
@@ -575,3 +596,67 @@ jobs:
           name: coverage-by-module
           path: coverage.json
           if-no-files-found: ignore
+
+  # ── A red scheduled run is seen by somebody ──────────────────────────────────
+  # sanitizers, fuzz and coverage run on `schedule` only. Push CI is a separate
+  # run and stays green, so a red night used to notify nobody. This opens an
+  # issue — which notifies the repository's watchers — or comments on the open
+  # one, so a string of red nights is one thread. `gh` ships on the runner
+  # image: no third-party action, nothing more to pin. Scheduled runs only — a
+  # manual dispatch has someone watching it. Ported from POM2's ci.yml.
+  nightly-alert:
+    name: Report a red nightly
+    needs: [sanitizers, fuzz, coverage]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+      actions: read
+    steps:
+      - name: Open or update the nightly issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Nightly CI is red"
+          body_file=$(mktemp)
+          log_file=$(mktemp)
+          trap 'rm -f "$body_file" "$log_file"' EXIT
+          printf 'A scheduled job (sanitizers, fuzz or coverage) failed on %s: %s\n\n' "$COMMIT" "$RUN_URL" > "$body_file"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure") | "- " + .name + ": " + ([.steps[] | select(.conclusion == "failure") | .name] | join(", "))' \
+            >> "$body_file" || printf 'Job details unavailable; see the run above.\n' >> "$body_file"
+          # Per failed JOB, not per run: this job runs inside the same run,
+          # which is still in progress, and `gh run view --log-failed` refuses
+          # an in-progress run. A finished job's log is served.
+          failed_ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure") | .id' || true)
+          for id in $failed_ids; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" >> "$log_file" || true
+          done
+          if [ -s "$log_file" ]; then
+            python3 - "$log_file" "$body_file" <<'PY'
+          import re, sys
+          lines = []
+          for raw in open(sys.argv[1], encoding="utf-8", errors="replace"):
+              line = raw.rstrip().split("\t")[-1]
+              if re.search(r'ERROR: AddressSanitizer|SUMMARY:|WARNING: ThreadSanitizer|runtime error:|Assertion .*failed|\d+ - .*\((Failed|Timeout|Subprocess aborted)\)|BELOW THE FLOOR|crash-|leak-', line):
+                  if line not in lines:
+                      lines.append(line)
+          if lines:
+              with open(sys.argv[2], "a", encoding="utf-8") as out:
+                  out.write("\nFailure excerpts:\n\n```text\n" + "\n".join(lines[:12]) + "\n```\n")
+          PY
+          fi
+          num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+                  --search "\"$title\" in:title" --json number,title \
+                  --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body-file "$body_file"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body_file"
+          fi
