@@ -20,22 +20,21 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 - **La touche RESET est dans le movie.** C'est une entrée comme une autre :
   l'enregistrement note le cycle et le vecteur, le rejeu la presse au même
   cycle. Un longplay peut traverser un reset.
-- **Le reset MATÉRIEL aussi traverse le movie** (format v3). Une remise sous
-  tension resème la RAM, la DRAM du GEN2 et son verrou depuis le hasard de
-  l'hôte : la « represser » au rejeu donnerait une autre machine. Le movie
-  embarque donc la machine telle qu'elle en SORT (un snapshot, ~115 Ko par
-  reset) et le rejeu la restaure au même cycle. Chaque reset note combien de
-  touches l'ont précédé : une touche et un reset peuvent partager un cycle, et
-  la touche d'avant est effacée, pas celle d'après. Les fichiers v1 et v2 se
-  lisent toujours. Pinné par `input_movie_smoke` §6d (bruit RAM activé ; le
-  même movie avec le reset « repressé », ou la touche déplacée après lui,
-  diverge).
-- **Un movie se ferme proprement quand la machine change sous lui.** Un
-  chargement de programme ou de snapshot, une édition mémoire, un changement
-  de carte, un saut : rien de cela n'est dans un movie, et le rejeu finissait
-  « DIVERGED » sans dire pourquoi. L'enregistrement est maintenant clos à
-  l'instant d'avant, gardé, rejouable, et la raison est affichée. Un rejeu
-  touché par la même chose s'arrête sans verdict : interrompu, pas faux.
+- **Tout ce qu'on fait à la machine traverse le movie** (format v3). Reset
+  matériel, chargement de programme ou de snapshot, édition mémoire,
+  changement de carte, saut : rien de cela n'est une touche, et le reset
+  matériel ne peut même pas être refait (il resème la RAM, la DRAM du GEN2 et
+  son verrou depuis le hasard de l'hôte). L'enregistrement marque donc
+  l'instant, et quand le CPU repart le movie prend la machine telle qu'elle
+  est — un snapshot, ~115 Ko, dans la liste des resets — que le rejeu restaure
+  au même cycle. Plusieurs changements sans cycle entre eux (charger puis
+  sauter) coûtent un seul snapshot. Chaque événement note combien de touches
+  l'ont précédé : une touche et un changement peuvent partager un cycle. Un
+  rewind par-dessus un changement l'emporte avec lui. Un movie sans place pour
+  le snapshot (plafond 32 Mo) est clos AVANT le changement, gardé, la raison
+  dite. Un rejeu touché par un changement s'arrête sans verdict : interrompu,
+  pas faux. Les fichiers v1 et v2 se lisent toujours. Pinné par
+  `input_movie_smoke` §5b et §6d.
 - **Un movie en cours est sauvé quand on quitte POM1** (`src/MovieTake.h`) ; il
   était perdu.
 - **L'A1-IO RTC lit la même heure à chaque rejeu.** Elle lisait l'horloge de
