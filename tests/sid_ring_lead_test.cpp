@@ -42,6 +42,12 @@ struct Listen {
 // consumerOffset: the device's clock against the host's (+0.003 = pulls 0.3 %
 // faster). Every `stallEveryMs` the producer is `stallMs` late and then hands
 // over the whole backlog at once. `burstAtMs` adds one such stall of `burstMs`.
+// Ten seconds of listening per scenario: at 0.3 % of drift that is 30 ms of
+// slip, half the 60 ms lead, so a ring that did not steer would visibly empty
+// or fill. It was thirty — 16 s of wall clock, the slowest test of the suite,
+// and eight minutes under ThreadSanitizer, past its timeout.
+constexpr double kListenSeconds = 10.0;
+
 Listen listen(double seconds, double consumerOffset, int stallEveryMs, int stallMs,
               long burstAtMs = -1, int burstMs = 0)
 {
@@ -128,13 +134,13 @@ int main()
     volatile bool was = false;
     assert(!primed(was, 100, 2646));
 
-    // ── a 30 s listen ─────────────────────────────────────────────────────
-    const Listen steady = listen(30.0, 0.0, 500, 0);
-    const Listen stall10 = listen(30.0, 0.0, 500, 10);
-    const Listen stall30 = listen(30.0, 0.0, 500, 30);
-    const Listen fast = listen(30.0, 0.003, 500, 0);
-    const Listen slow = listen(30.0, -0.003, 500, 0);
-    const Listen slowStall = listen(30.0, -0.003, 500, 10);
+    // ── kListenSeconds of listening ─────────────────────────────────────────────────────
+    const Listen steady = listen(kListenSeconds, 0.0, 500, 0);
+    const Listen stall10 = listen(kListenSeconds, 0.0, 500, 10);
+    const Listen stall30 = listen(kListenSeconds, 0.0, 500, 30);
+    const Listen fast = listen(kListenSeconds, 0.003, 500, 0);
+    const Listen slow = listen(kListenSeconds, -0.003, 500, 0);
+    const Listen slowStall = listen(kListenSeconds, -0.003, 500, 10);
     report("exact clocks, no jitter", steady);
     report("exact clocks, 10 ms stalls", stall10);
     report("exact clocks, 30 ms stalls", stall30);

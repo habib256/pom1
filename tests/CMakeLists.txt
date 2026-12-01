@@ -3320,35 +3320,6 @@ endif()
 message(STATUS
     "POM1: ${pom1_device_consumer_count} test targets bound to pom1_devices")
 
-# ── Timeout scaling under sanitizers ─────────────────────────────────────────
-# Every TIMEOUT above is sized for an optimised build. ASan/UBSan/TSan slow the
-# emulated 6502 down by several times, and POM1's slowest tests boot a whole
-# BASIC interpreter on it — applesoft_gen2_smoke and applesoft_tms9918_smoke
-# both blew their 120 s budget on the first instrumented run here, which reads
-# in CI as "the sanitizer job is red" when in fact it found nothing at all.
-#
-# A false red is worse than no job: it trains you to ignore the one report that
-# was supposed to be believed. So scale every declared timeout instead of
-# picking new numbers by hand in ninety places — the ratios between tests are
-# already right, only the clock changed.
-#
-# The factor is MEASURED, not guessed, and it is far bigger than the usual
-# 2-4x rule of thumb: ASan instruments every access to Memory's 64 KB array,
-# which IS the 6502 interpreter's innermost loop. The emulated-CPU-bound tests
-# slow down by at least 20x (applesoft_gen2_smoke: 31.6 s clean, still running
-# past 600 s instrumented). 30x leaves real headroom on a slower CI runner, and
-# costs nothing on the ~80 tests that finish under a second either way.
-if(POM1_SANITIZE)
-    get_property(pom1_declared_tests DIRECTORY PROPERTY TESTS)
-    foreach(pom1_t IN LISTS pom1_declared_tests)
-        get_test_property(${pom1_t} TIMEOUT pom1_tmo)
-        if(pom1_tmo AND NOT pom1_tmo STREQUAL "NOTFOUND")
-            math(EXPR pom1_scaled "${pom1_tmo} * 30")
-            set_tests_properties(${pom1_t} PROPERTIES TIMEOUT ${pom1_scaled})
-        endif()
-    endforeach()
-    message(STATUS "POM1: test timeouts scaled x30 for the sanitizer build")
-endif()
 
 # -- audio device: buffer ladder, lost output, silent drain --------------------
 # The policies are pure (audio_device_policy_smoke). audio_device_reopen_smoke
@@ -3444,6 +3415,41 @@ if(Python3_FOUND)
     set_tests_properties(utf8_paths_sync utf8_paths_selftest PROPERTIES TIMEOUT 30)
 endif()
 
+
+# audio_mix_law -- the master stage (AudioMix.h): a mute or a volume change is a
+# 5 ms ramp, never a step; gain comes before the clamp; a session that starts
+# muted starts silent. Pure, then through the real AudioDevice::mixSources.
+pom1_add_smoke_test(test_audio_mix_law audio_mix_law_test.cpp audio_mix_law TIMEOUT 10)
+
+# wav_recorder_smoke -- WavRecorder.h: the 16-bit file (header, clamp, published
+# only on close, nothing left on discard), the capture ring the audio thread
+# pushes into, the cycle-to-sample clock, and a take recorded through the real
+# AudioDevice::mixSources -- post-master, so a muted machine records silence.
+pom1_add_smoke_test(test_wav_recorder wav_recorder_smoke_test.cpp wav_recorder_smoke TIMEOUT 10)
+
+# apple1_terminal_smoke -- the Apple-1 terminal section as a model (the 40x24
+# grid, its scroll, the cursor, the power-on sequence, the snapshot layout, the
+# 280x192 rasteriser), out of Screen_ImGui, which no test binary links. The
+# first step of the libretro core: a frontend with no ImGui can show the screen.
+pom1_add_smoke_test(test_apple1_terminal apple1_terminal_smoke_test.cpp apple1_terminal_smoke
+    TIMEOUT 10 ARGS "${CMAKE_SOURCE_DIR}")
+
+# quick_slots_smoke -- QuickSlots.h: Ctrl+Alt+digit loads, with Shift saves, 0
+# undoes the last load. Asserts against the real Apple1KeyMap that none of those
+# chords types anything on the Apple-1, then save / load / undo / redo.
+add_executable(test_quick_slots quick_slots_smoke_test.cpp ${CMAKE_SOURCE_DIR}/src/Apple1KeyMap.cpp)
+target_include_directories(test_quick_slots PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME quick_slots_smoke COMMAND test_quick_slots)
+set_tests_properties(quick_slots_smoke PROPERTIES TIMEOUT 10)
+
+# ═════════════════════════════════════════════════════════════════════════════
+# THE TWO BLOCKS BELOW MUST STAY LAST. Both walk DIRECTORY PROPERTY TESTS, which
+# only holds what has been declared so far: a test added underneath them gets no
+# lane label (so `ctest -L emulator`, the release gate, silently skips it) and
+# no sanitizer timeout scaling (so the nightly reads red on a test that is only
+# slow). Eight tests had ended up there. ADD NEW TESTS ABOVE THIS LINE.
+# ═════════════════════════════════════════════════════════════════════════════
+
 # ── Applying the lanes ───────────────────────────────────────────────────────
 # Run last: DIRECTORY property TESTS only holds what has been declared so far.
 # A name listed above but not declared in this configuration is NOT an error —
@@ -3475,28 +3481,32 @@ if(pom1_lane_missing)
         "POM1: devtools tests not declared in this configuration: ${pom1_lane_missing}")
 endif()
 
-# audio_mix_law -- the master stage (AudioMix.h): a mute or a volume change is a
-# 5 ms ramp, never a step; gain comes before the clamp; a session that starts
-# muted starts silent. Pure, then through the real AudioDevice::mixSources.
-pom1_add_smoke_test(test_audio_mix_law audio_mix_law_test.cpp audio_mix_law TIMEOUT 10)
-
-# wav_recorder_smoke -- WavRecorder.h: the 16-bit file (header, clamp, published
-# only on close, nothing left on discard), the capture ring the audio thread
-# pushes into, the cycle-to-sample clock, and a take recorded through the real
-# AudioDevice::mixSources -- post-master, so a muted machine records silence.
-pom1_add_smoke_test(test_wav_recorder wav_recorder_smoke_test.cpp wav_recorder_smoke TIMEOUT 10)
-
-# apple1_terminal_smoke -- the Apple-1 terminal section as a model (the 40x24
-# grid, its scroll, the cursor, the power-on sequence, the snapshot layout, the
-# 280x192 rasteriser), out of Screen_ImGui, which no test binary links. The
-# first step of the libretro core: a frontend with no ImGui can show the screen.
-pom1_add_smoke_test(test_apple1_terminal apple1_terminal_smoke_test.cpp apple1_terminal_smoke
-    TIMEOUT 10 ARGS "${CMAKE_SOURCE_DIR}")
-
-# quick_slots_smoke -- QuickSlots.h: Ctrl+Alt+digit loads, with Shift saves, 0
-# undoes the last load. Asserts against the real Apple1KeyMap that none of those
-# chords types anything on the Apple-1, then save / load / undo / redo.
-add_executable(test_quick_slots quick_slots_smoke_test.cpp ${CMAKE_SOURCE_DIR}/src/Apple1KeyMap.cpp)
-target_include_directories(test_quick_slots PRIVATE ${CMAKE_SOURCE_DIR}/src)
-add_test(NAME quick_slots_smoke COMMAND test_quick_slots)
-set_tests_properties(quick_slots_smoke PROPERTIES TIMEOUT 10)
+# ── Timeout scaling under sanitizers ─────────────────────────────────────────
+# Every TIMEOUT above is sized for an optimised build. ASan/UBSan/TSan slow the
+# emulated 6502 down by several times, and POM1's slowest tests boot a whole
+# BASIC interpreter on it — applesoft_gen2_smoke and applesoft_tms9918_smoke
+# both blew their 120 s budget on the first instrumented run here, which reads
+# in CI as "the sanitizer job is red" when in fact it found nothing at all.
+#
+# A false red is worse than no job: it trains you to ignore the one report that
+# was supposed to be believed. So scale every declared timeout instead of
+# picking new numbers by hand in ninety places — the ratios between tests are
+# already right, only the clock changed.
+#
+# The factor is MEASURED, not guessed, and it is far bigger than the usual
+# 2-4x rule of thumb: ASan instruments every access to Memory's 64 KB array,
+# which IS the 6502 interpreter's innermost loop. The emulated-CPU-bound tests
+# slow down by at least 20x (applesoft_gen2_smoke: 31.6 s clean, still running
+# past 600 s instrumented). 30x leaves real headroom on a slower CI runner, and
+# costs nothing on the ~80 tests that finish under a second either way.
+if(POM1_SANITIZE)
+    get_property(pom1_declared_tests DIRECTORY PROPERTY TESTS)
+    foreach(pom1_t IN LISTS pom1_declared_tests)
+        get_test_property(${pom1_t} TIMEOUT pom1_tmo)
+        if(pom1_tmo AND NOT pom1_tmo STREQUAL "NOTFOUND")
+            math(EXPR pom1_scaled "${pom1_tmo} * 30")
+            set_tests_properties(${pom1_t} PROPERTIES TIMEOUT ${pom1_scaled})
+        endif()
+    endforeach()
+    message(STATUS "POM1: test timeouts scaled x30 for the sanitizer build")
+endif()
