@@ -3265,6 +3265,25 @@ if(POM1_SANITIZE)
     message(STATUS "POM1: test timeouts scaled x30 for the sanitizer build")
 endif()
 
+# -- audio device: buffer ladder, lost output, silent drain --------------------
+# The policies are pure (audio_device_policy_smoke). audio_device_reopen_smoke
+# runs AudioDevice::maintain on miniaudio's NULL backend -- a callback thread on
+# a timer, no sound -- so re-open, the learned rung and the silent drain are
+# exercised without an audio device; it skips (77) where that backend is absent.
+add_executable(test_audio_device_policy audio_device_policy_smoke_test.cpp)
+target_include_directories(test_audio_device_policy PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME audio_device_policy_smoke COMMAND test_audio_device_policy)
+set_tests_properties(audio_device_policy_smoke PROPERTIES TIMEOUT 5)
+pom1_add_smoke_test(test_audio_device_reopen audio_device_reopen_smoke_test.cpp
+    audio_device_reopen_smoke TIMEOUT 60)
+set_tests_properties(audio_device_reopen_smoke PROPERTIES SKIP_RETURN_CODE 77)
+
+# -- sid_ring_lead: the A1-SID ring over a long listen ------------------------
+# src/SidRingLead.h, simulated with the real chip, no device and no wall clock:
+# clock drift between the audio device and the host, and an emulation thread
+# that is late. Seven listens of 10-30 s of emulated sound: ~12 s of CPU.
+pom1_add_smoke_test(test_sid_ring_lead sid_ring_lead_test.cpp sid_ring_lead TIMEOUT 180)
+
 # -- host_pacing_law: the speed setting speeds up the sound too ----------------
 # src/HostPacing.h on the two sources that obey it, with no device and no clock:
 # one emulated second is 1/k host seconds of samples, for the cassette's live

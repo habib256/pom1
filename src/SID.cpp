@@ -3,6 +3,7 @@
 
 #include "SID.h"
 #include "HostPacing.h"
+#include "SidRingLead.h"
 #include "Logger.h"
 #include "SnapshotIO.h"
 
@@ -71,7 +72,8 @@ double SID::renderRateLocked() const
     // simply runs dry between samples, as it always did in slow motion.
     constexpr uint32_t kMaxRenderRate = 192000;
     const uint32_t paced = pom1::pacedRenderRate(static_cast<uint32_t>(outputRate), hostPacing_);
-    return static_cast<double>(paced < kMaxRenderRate ? paced : kMaxRenderRate);
+    // STEER (SidRingLead.h): a fraction of a percent towards the target lead.
+    return static_cast<double>(paced < kMaxRenderRate ? paced : kMaxRenderRate) * leadCorrection_;
 }
 
 void SID::setHostPacing(double k)
@@ -147,6 +149,16 @@ void SID::flushPendingCycles()
 
     std::lock_guard<decltype(chipMutex)> lock(chipMutex);
     clockChipLocked(cycles);
+
+    // STEER. The level is low-passed first: it saw-tooths by one callback's
+    // worth, and that must not rebuild the resampler.
+    const size_t target = pom1::sidlead::targetSamples(static_cast<uint32_t>(outputRate));
+    levelSmoothed_ += (static_cast<double>(queuedSamples()) - levelSmoothed_) * (1.0 / 256.0);
+    const double wanted = pom1::sidlead::renderCorrection(levelSmoothed_, target);
+    if (wanted != leadCorrection_) {
+        leadCorrection_ = wanted;
+        chip->setSamplingParameters(kCpuClockHz, reSIDfp::DECIMATE, renderRateLocked());
+    }
 }
 
 void SID::clockChipLocked(int cycles)
@@ -186,10 +198,22 @@ void SID::fillAudioBuffer(float* output, int frameCount)
 {
     if (!output || frameCount <= 0) return;
 
+    // PRIME and BOUND (SidRingLead.h). Consumer-owned state, audio thread only;
+    // the tail is this side's to move.
+    const size_t target = pom1::sidlead::targetSamples(static_cast<uint32_t>(outputRate));
+    size_t level = queuedSamples();
+    if (const size_t skip = pom1::sidlead::samplesToSkip(level, target)) {
+        ringTail.store((ringTail.load(std::memory_order_relaxed) + skip) % kRingCapacity,
+                       std::memory_order_release);
+        level -= skip;
+    }
+    consumerPrimed_ = pom1::sidlead::primed(consumerPrimed_, level, target);
+
     for (int i = 0; i < frameCount; ++i) {
         const size_t tail = ringTail.load(std::memory_order_relaxed);
-        if (tail == ringHead.load(std::memory_order_acquire)) {
+        if (!consumerPrimed_ || tail == ringHead.load(std::memory_order_acquire)) {
             output[i] = 0.0f;
+            consumerPrimed_ = false;   // ran dry mid-buffer: prime again
 #if POM1_REALTIME_DIAGNOSTICS
             ringUnderruns.fetch_add(1, std::memory_order_relaxed);
 #endif

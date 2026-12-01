@@ -43,6 +43,7 @@ double cassetteQueuedFor(uint32_t pacedHz, int edgePeriodCycles)
 
 // Samples the A1-SID hands the device for one EMULATED second of a sustained
 // note, under pacing k. The ring is drained as it fills, so nothing is dropped.
+// The tolerance below covers the ring's own steering (at most 0.4 %).
 long sidSamplesPerEmulatedSecond(double k)
 {
     pom1::SID sid(static_cast<int>(kHostRate));
@@ -63,7 +64,48 @@ long sidSamplesPerEmulatedSecond(double k)
         sid.advanceCycles(kChunk);
         drain();
     }
-    return produced;
+    // What the ring still holds was produced too: the consumer keeps a lead
+    // (SidRingLead.h), so it never plays the last few milliseconds.
+    return produced + static_cast<long>(sid.queuedSamples());
+}
+
+// The pitch a listener hears: frequency of the same sustained note in HOST
+// samples, by counting its periods in what the device pulls.
+double sidHeardHz(double k)
+{
+    pom1::SID sid(static_cast<int>(kHostRate));
+    sid.setHostPacing(k);
+    sid.writeRegister(24, 0x0F);
+    sid.writeRegister(1, 0x1C);
+    sid.writeRegister(5, 0x00);
+    sid.writeRegister(6, 0xF0);
+    sid.writeRegister(4, 0x21);
+    std::vector<float> buf(256), heard;
+    // Two host seconds: k emulated seconds each, pulled at the device's rate.
+    const double cyclesPerCallback = POM1_CPU_CLOCK_HZ * k * 256.0 / kHostRate;
+    double carry = 0.0;
+    for (int callback = 0; callback < 2 * static_cast<int>(kHostRate) / 256; ++callback) {
+        carry += cyclesPerCallback;
+        const int c = static_cast<int>(carry);
+        carry -= c;
+        sid.advanceCycles(c);
+        sid.fillAudioBuffer(buf.data(), 256);
+        if (callback >= 40) heard.insert(heard.end(), buf.begin(), buf.end());   // past priming and attack
+    }
+    // Periods, counted with hysteresis around the mean so the filter's ringing
+    // after each edge is not a period of its own.
+    float lo = heard[0], hi = heard[0];
+    double sum = 0.0;
+    for (float v : heard) { if (v < lo) lo = v; if (v > hi) hi = v; sum += v; }
+    const float mean = static_cast<float>(sum / static_cast<double>(heard.size()));
+    const float band = (hi - lo) * 0.25f;
+    long periods = 0;
+    bool high = false;
+    for (float v : heard) {
+        if (!high && v > mean + band) { high = true; ++periods; }
+        else if (high && v < mean - band) high = false;
+    }
+    return static_cast<double>(periods) * kHostRate / static_cast<double>(heard.size());
 }
 
 bool near(double value, double expected, double tolerance)
@@ -116,6 +158,17 @@ int main()
     assert(near(static_cast<double>(sid1x), kHostRate, 0.02));
     assert(near(static_cast<double>(sid2x), kHostRate / 2.0, 0.02));
     assert(near(static_cast<double>(sidHalf), kHostRate * 2.0, 0.02));
+
+    // What it SOUNDS like: the same note, an octave up at x2 and an octave
+    // down at x0.5 -- "a tape played fast". Register $1C00 on a 1.0227 MHz
+    // clock is 7168 x 1022727 / 2^24 = 437 Hz.
+    const double hz1x = sidHeardHz(1.0);
+    const double hz2x = sidHeardHz(2.0);
+    const double hzHalf = sidHeardHz(0.5);
+    std::printf("  SID, the note heard: x1 %.1f Hz, x2 %.1f Hz, x0.5 %.1f Hz\n", hz1x, hz2x, hzHalf);
+    assert(near(hz1x, 437.0, 0.02));
+    assert(near(hz2x, 2.0 * hz1x, 0.02));
+    assert(near(hzHalf, 0.5 * hz1x, 0.02));
 
     std::puts("host_pacing_law: OK");
     return 0;

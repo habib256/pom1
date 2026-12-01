@@ -25,7 +25,7 @@ contribuer : [`CONTRIBUTING.md`](CONTRIBUTING.md). Invariants et pièges :
 
 ## Où en est le projet
 
-166 tests verts (~2 min en parallèle), deux oracles CPU cycle-exacts, quatre campagnes de
+169 tests verts (~2 min en parallèle), deux oracles CPU cycle-exacts, quatre campagnes de
 fuzzing dont deux ont trouvé de vrais défauts, ordre des verrous prouvé, cinq
 tiers de CI en warnings-as-errors. Un clone neuf compile et passe la suite.
 
@@ -76,9 +76,11 @@ Livré (`CHANGELOG.md`). Reste :
 
 ### Lot B — cadence audio
 
-- [ ] **Écouter x2 et x0,5** `[S · solid]` — la loi de cadence hôte est livrée et prouvée en nombre d'échantillons (`host_pacing_law`) ; un SID et une bande à x2 doivent sonner « lus vite », sans hachures. À l'oreille, sur une vraie sortie.
-- [ ] **Taille du tampon audio en échelle, et surveillance de la sortie** `[M · nice]` — tampon fixe 256×3 aujourd'hui, `--audio-latency` manuel sur le Pi, aucune réouverture si la sortie disparaît. Modèles purs : `AudioBufferPolicy.h`, `AudioBufferLadder.h`, `AudioDeviceWatch.h` — des brouillons POM1 non branchés et non testés existent sur la branche locale `draft/pom2-prototypes`. Piège : `initAudio()` appelle `shutdownAudio()`, qui vide les sources.
-- [ ] **Avance cible de l'anneau SID** `[M · nice]` — à mesurer avant tout portage : relever `sidUnderruns` / `sidOverflows` (build Debug) sur une longue écoute et au démarrage sur Pi. Sans mesure, ne rien porter d'`AudioWarmup.h`.
+Livré (`CHANGELOG.md`). Reste ce qu'aucun test ne peut faire :
+
+- [ ] **Débrancher une vraie sortie** `[S · solid]` — casque ou sortie par défaut changée pendant qu'un SID joue, sous CoreAudio, WASAPI, ALSA et PipeWire : le son doit revenir en quelques secondes, la machine ne jamais s'arrêter. `AudioDevice::maintain` n'est prouvé que sur le backend NULL de miniaudio.
+- [ ] **Relever les rappels en retard sur une borne Pi** `[S · solid]` — avec et sans l'échelle de tampon, sur les dix premières secondes puis sur une longue écoute ; c'est ce qui trancherait les `[F]` d'`AudioBufferPolicy.h`, d'`AudioBufferLadder.h` et de `SidRingLead.h`. Retirer `--audio-latency` du kiosk si l'échelle suffit.
+- [ ] **Écouter x2 et x0,5** `[S · nice]` — prouvé en hauteur de note et en nombre d'échantillons (`host_pacing_law`), pas à l'oreille.
 
 ### Lot C — débogueur
 

@@ -26,11 +26,14 @@
 #include <memory>
 #include <mutex>
 #include <vector>
+#include "AudioBufferLadder.h"
+#include "AudioDeviceWatch.h"
 #include "AudioService.h"        // AudioSource + the pom1::IAudioService seam
 #include "RealtimeDiagnostics.h"
 
 #if !POM1_IS_WASM
 struct ma_device;
+struct ma_context;
 #endif
 
 /// Central audio device that owns the hardware output (miniaudio on desktop,
@@ -63,6 +66,33 @@ public:
     void mixSources(float* output, int frameCount) override;
     void copyRealtimeDiagnostics(pom1::RealtimeDiagnostics& out) const override;
 
+    /// Once per UI frame (or per idle tick of a headless run), with any
+    /// monotonic clock. Three duties, none of which the audio thread can do:
+    ///   * climb a rung of the buffer ladder when the device was caught
+    ///     underrunning (AudioBufferLadder.h);
+    ///   * re-open the device when it stopped, or stopped asking for audio
+    ///     (AudioDeviceWatch.h);
+    ///   * while a device that WAS open is gone, pull the sources itself, in
+    ///     real time, and throw the samples away. The sources were told audio
+    ///     is available and keep queueing; with nobody pulling, the cassette's
+    ///     live queue fills and the pacing loop's audio-lead brake holds the
+    ///     whole machine at 0 Hz — an unplugged headset froze the emulator.
+    /// No-op for an offline mixer (constructed without hardware) and on WASM.
+    void maintain(double nowSec);
+
+    /// Re-open the device on the current rung, keeping every registered
+    /// source and the sample rate the sources were configured for. False when
+    /// no device could be opened; the service is then unavailable until a
+    /// later attempt succeeds.
+    bool reopen();
+
+    /// The buffer ladder's memory across launches (`ini/audio.settings`).
+    void restoreLearnedPeriod(int frames);
+    uint32_t learnedPeriodFrames() const { return ladder_.learned(); }
+    uint32_t periodFrames() const { return periodFrames_; }
+    uint64_t lateCallbacks() const { return lateCallbacks_.load(std::memory_order_relaxed); }
+    uint64_t dataCallbacks() const { return dataCallbacks_.load(std::memory_order_relaxed); }
+
     /// `preferredLatencyMs` sizes the output buffer for that many milliseconds
     /// of cushion instead of the ~17 ms default (256 frames × 3 periods at
     /// 44.1 kHz).
@@ -85,6 +115,8 @@ public:
 private:
     bool initAudio();
     void shutdownAudio();
+    bool openDevice();     // on periodFrames_; sources untouched
+    void closeDevice();    // sources untouched
 
     /// Per-source scratch, sized ONCE in the constructor. `mixSources` runs on
     /// the OS audio thread, where a heap allocation is a real-time hazard: it
@@ -109,6 +141,24 @@ private:
     bool audioAvailable = false;
     uint32_t actualSampleRate = kSampleRate;
     int preferredLatencyMs_ = 0;   // 0 = miniaudio's default cushion
+
+    // maintain()'s state. UI thread, except the atomics the callback writes.
+    bool hostMode_ = false;                 // built with hardware: maintain() acts
+    bool everOpened_ = false;               // sources were told audio is available
+    uint32_t periodFrames_ = 0;             // current rung (0 = not chosen yet)
+    pom1::AudioBufferLadder ladder_;
+    pom1::AudioDeviceWatch watch_;
+    double lastMaintainSec_ = -1.0;
+    double silentOwedFrames_ = 0.0;
+    static constexpr double kSilentAfterSec = 0.25;   // no callback this long: pull the sources here
+    uint64_t drainSeenCallbacks_ = 0;
+    double drainLastProgressSec_ = 0.0;
+    std::atomic<uint64_t> dataCallbacks_{0};
+    std::atomic<uint64_t> lateCallbacks_{0};
+    std::atomic<int64_t>  lastCallbackNs_{0};
+    std::atomic<bool>     stoppedByBackend_{false};
+    std::atomic<bool>     closing_{false};
+    std::atomic_flag      pulling_ = ATOMIC_FLAG_INIT;   // one consumer at a time
 #if POM1_REALTIME_DIAGNOSTICS
     std::atomic<uint64_t> callbackCount{0};
     std::atomic<uint64_t> maxCallbackNs{0};
@@ -119,6 +169,9 @@ private:
     std::unique_ptr<ma_device, MaDeviceDeleter> device;
     static void audioDataCallback(ma_device* pDevice, void* pOutput,
                                   const void* pInput, uint32_t frameCount);
+    static void audioNotificationCallback(const void* notification);
+    struct MaContextDeleter { void operator()(ma_context* c) const noexcept; };
+    std::unique_ptr<ma_context, MaContextDeleter> forcedContext_;   // POM1_AUDIO_BACKEND=null
 #endif
 };
 

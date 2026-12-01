@@ -20,7 +20,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 #include <thread>
 
 #if POM1_IS_WASM
@@ -252,7 +254,36 @@ void AudioDevice::audioDataCallback(ma_device* pDevice, void* pOutput,
         std::fill(output, output + frameCount, 0.0f);
         return;
     }
+    // The device's own underrun detector (AudioBufferPolicy.h): a gap between
+    // two callbacks longer than the whole buffer. A clock read and three
+    // atomics — nothing here allocates or waits.
+    const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    const int64_t lastNs = self->lastCallbackNs_.exchange(nowNs, std::memory_order_relaxed);
+    if (lastNs != 0 &&
+        pom1::AudioBufferPolicy::callbackIsLate(static_cast<double>(nowNs - lastNs) * 1e-9,
+                                                self->periodFrames_, self->actualSampleRate))
+        self->lateCallbacks_.fetch_add(1, std::memory_order_relaxed);
+    self->dataCallbacks_.fetch_add(1, std::memory_order_relaxed);
+    // The sources are single-consumer. maintain() pulls them while the device
+    // is silent, and a device can wake up in the middle of that: whoever
+    // arrives second plays silence for one buffer rather than wait.
+    if (self->pulling_.test_and_set(std::memory_order_acquire)) {
+        std::fill(output, output + frameCount, 0.0f);
+        return;
+    }
     self->mixSources(output, static_cast<int>(frameCount));
+    self->pulling_.clear(std::memory_order_release);
+}
+
+void AudioDevice::audioNotificationCallback(const void* notification)
+{
+    // The backend stopped the device and POM1 did not ask (a removed output).
+    const auto* n = static_cast<const ma_device_notification*>(notification);
+    if (!n || !n->pDevice || n->type != ma_device_notification_type_stopped) return;
+    auto* self = static_cast<AudioDevice*>(n->pDevice->pUserData);
+    if (self && !self->closing_.load(std::memory_order_relaxed))
+        self->stoppedByBackend_.store(true, std::memory_order_relaxed);
 }
 
 #endif
@@ -269,6 +300,12 @@ AudioDevice::AudioDevice(bool initializeHardware, int preferredLatencyMs)
     // Size the mixing scratch before the device exists, so the very first
     // callback finds it ready. See kMixScratchFrames in the header.
     tmpBuf.resize(static_cast<size_t>(kMixScratchFrames));
+    hostMode_ = initializeHardware;
+#if defined(__linux__) && (defined(__arm__) || defined(__aarch64__))
+    periodFrames_ = pom1::AudioBufferPolicy::defaultPeriodFrames(pom1::AudioBufferPolicy::Platform::LinuxArm);
+#else
+    periodFrames_ = pom1::AudioBufferPolicy::defaultPeriodFrames(pom1::AudioBufferPolicy::Platform::Desktop);
+#endif
     if (initializeHardware) initAudio();
 }
 
@@ -333,14 +370,47 @@ bool AudioDevice::initAudio()
     return true;
 #else
     shutdownAudio();
+    return openDevice();
+#endif
+}
+
+#if !POM1_IS_WASM
+bool AudioDevice::openDevice()
+{
+    closeDevice();
+
+    // A test names the backend: miniaudio's null device runs a real callback
+    // thread on a timer and makes no sound, so open / re-open / the ladder can
+    // be exercised on a box with no audio at all. Anything else: the OS default.
+    ma_context* context = nullptr;
+    if (const char* forced = std::getenv("POM1_AUDIO_BACKEND")) {
+        if (std::strcmp(forced, "null") == 0) {
+            const ma_backend backends[] = {ma_backend_null};
+            auto ctx = std::unique_ptr<ma_context, MaContextDeleter>(new ma_context());
+            if (ma_context_init(backends, 1, nullptr, ctx.get()) != MA_SUCCESS) {
+                delete ctx.release();
+                return false;
+            }
+            forcedContext_ = std::move(ctx);
+            context = forcedContext_.get();
+        } else if (std::strcmp(forced, "none") == 0) {
+            return false;   // "no output at all", for the same tests
+        }
+    }
 
     ma_device_config config = ma_device_config_init(ma_device_type_playback);
     config.playback.format = ma_format_f32;
     config.playback.channels = 1;
-    config.sampleRate = kSampleRate;
-    config.periodSizeInFrames = 256;
-    config.periods = 3;
+    // A RE-open keeps the rate the sources were configured for at the first
+    // one: the SID and the cassette read it once, and a device that comes back
+    // at another rate is miniaudio's to convert, not theirs to drift on.
+    config.sampleRate = everOpened_ ? actualSampleRate : kSampleRate;
+    config.periodSizeInFrames = periodFrames_;
+    config.periods = pom1::AudioBufferPolicy::kPeriods;
     config.performanceProfile = ma_performance_profile_low_latency;
+    config.notificationCallback = [](const ma_device_notification* n) {
+        AudioDevice::audioNotificationCallback(n);
+    };
     if (preferredLatencyMs_ > 0) {
         // Keep 3 periods and stretch each one: miniaudio wakes the callback
         // once per period, so fewer/larger wake-ups is exactly what a loaded
@@ -362,7 +432,7 @@ bool AudioDevice::initAudio()
     // device is fully live. That keeps the deleter's invariant intact
     // (MaDeviceDeleter always calls ma_device_uninit + delete).
     ma_device* raw = new ma_device();
-    if (ma_device_init(nullptr, &config, raw) != MA_SUCCESS) {
+    if (ma_device_init(context, &config, raw) != MA_SUCCESS) {
         delete raw;
         audioAvailable = false;
         return false;
@@ -387,10 +457,124 @@ bool AudioDevice::initAudio()
         (actualSampleRate == kSampleRate ? "" : " (rate mismatch — sources will use the actual rate)"));
 
     device.reset(raw);
+    periodFrames_ = config.periodSizeInFrames;   // --audio-latency may have set its own
+    lastCallbackNs_.store(0, std::memory_order_relaxed);
+    stoppedByBackend_.store(false, std::memory_order_relaxed);
+    everOpened_ = true;
     audioAvailable = true;
     return true;
-#endif
 }
+
+void AudioDevice::closeDevice()
+{
+    // device.reset() -> ma_device_uninit drains the callback synchronously.
+    closing_.store(true, std::memory_order_relaxed);
+    device.reset();
+    forcedContext_.reset();
+    closing_.store(false, std::memory_order_relaxed);
+    audioAvailable = false;
+}
+
+void AudioDevice::MaContextDeleter::operator()(ma_context* c) const noexcept
+{
+    if (!c) return;
+    ma_context_uninit(c);
+    delete c;
+}
+
+bool AudioDevice::reopen()
+{
+    if (!hostMode_) return false;
+    const bool ok = openDevice();
+    lastMaintainSec_ = -1.0;
+    return ok;
+}
+
+void AudioDevice::restoreLearnedPeriod(int frames)
+{
+    // With --audio-latency the device keeps the cushion it was asked for.
+    if (!hostMode_ || preferredLatencyMs_ > 0) return;
+    const uint32_t rung = ladder_.restore(frames, periodFrames_);
+    if (rung == 0) return;
+    periodFrames_ = rung;
+    if (reopen())
+        pom1::log().info("Audio", "output buffer " + std::to_string(rung) +
+                                  " frames x 3, learned on an earlier run");
+}
+
+void AudioDevice::maintain(double nowSec)
+{
+    if (!hostMode_) return;
+    const double elapsed = lastMaintainSec_ < 0.0 ? 0.0 : nowSec - lastMaintainSec_;
+    if (lastMaintainSec_ < 0.0) ladder_.restartWindow(nowSec);
+    lastMaintainSec_ = nowSec;
+
+    // 1. The buffer ladder — not when the user chose the cushion.
+    if (preferredLatencyMs_ == 0) {
+        const auto climb = ladder_.poll(nowSec, lateCallbacks(), periodFrames_, audioAvailable);
+        if (climb.frames != 0) {
+            const uint32_t previous = periodFrames_;
+            periodFrames_ = climb.frames;
+            if (openDevice()) {
+                ladder_.reached(periodFrames_);
+                pom1::log().warn("Audio", "output underran " + std::to_string(climb.lateInWindow) +
+                    " times in " + std::to_string(static_cast<int>(climb.windowSec)) +
+                    " s: buffer raised to " + std::to_string(periodFrames_) + " frames x 3");
+            } else {
+                periodFrames_ = previous;
+            }
+            ladder_.restartWindow(nowSec);
+        }
+    }
+
+    // 2. A device that went away.
+    pom1::AudioDeviceWatch::Input in;
+    in.nowSec    = nowSec;
+    in.hostMode  = everOpened_;       // never opened: nothing to bring back
+    in.available = audioAvailable;
+    in.callbacks = dataCallbacks();
+    in.stopped   = stoppedByBackend_.exchange(false, std::memory_order_relaxed);
+    const auto why = watch_.poll(in);
+    if (why != pom1::AudioDeviceWatch::Reason::None) {
+        const bool ok = openDevice();
+        watch_.reopened(ok, nowSec);
+        if (ok) ladder_.restartWindow(nowSec);
+        // Once per outage, not once per retry.
+        if (ok || watch_.failures() == 1)
+            pom1::log().warn("Audio", std::string(pom1::AudioDeviceWatch::describe(why)) +
+                                      (ok ? ": re-opened" : ": no output available, running silent"));
+    }
+
+    // 3. Nobody is pulling, but the sources believe somebody is: pull them
+    //    ourselves. "Nobody" is no device at all, or a device that has not
+    //    asked for a quarter of a second — long before the watch gives up on
+    //    it, because the machine is held for exactly as long as this waits.
+    const uint64_t callbacksNow = dataCallbacks();
+    if (callbacksNow != drainSeenCallbacks_ || !audioAvailable) {
+        drainSeenCallbacks_ = callbacksNow;
+        drainLastProgressSec_ = nowSec;
+    }
+    const bool deviceAsking = audioAvailable && nowSec - drainLastProgressSec_ < kSilentAfterSec;
+    if (everOpened_ && !deviceAsking && elapsed > 0.0 && elapsed < 1.0) {
+        silentOwedFrames_ += elapsed * static_cast<double>(actualSampleRate);
+        float scratch[1024];
+        while (silentOwedFrames_ >= 1.0) {
+            const int n = silentOwedFrames_ > 1024.0 ? 1024 : static_cast<int>(silentOwedFrames_);
+            if (!pulling_.test_and_set(std::memory_order_acquire)) {   // see audioDataCallback
+                mixSources(scratch, n);
+                pulling_.clear(std::memory_order_release);
+            }
+            silentOwedFrames_ -= n;
+        }
+    } else if (deviceAsking) {
+        silentOwedFrames_ = 0.0;
+    }
+}
+#else
+void AudioDevice::maintain(double) {}
+bool AudioDevice::reopen() { return false; }
+void AudioDevice::restoreLearnedPeriod(int) {}
+#endif
 
 void AudioDevice::shutdownAudio()
 {
@@ -405,10 +589,9 @@ void AudioDevice::shutdownAudio()
     );
     g_wasmAudioDevice = nullptr;
 #else
-    // device.reset() -> MaDeviceDeleter -> ma_device_uninit synchronously
-    // drains the callback, so by the time we clear `sources` no audio
-    // thread is racing against us.
-    device.reset();
+    // closeDevice() drains the callback synchronously, so by the time we
+    // clear `sources` no audio thread is racing against us.
+    closeDevice();
 #endif
     audioAvailable = false;
     // Drop all registered AudioSource pointers. The caller (or a later
