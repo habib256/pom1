@@ -1147,35 +1147,24 @@ std::string MainWindow_ImGui::stepCpu()
     return pcLabel;
 }
 
-// Continue / Step Over / Step Out / Run-to. The step itself runs on the
-// emulation thread (DebugSession.h); the window only follows.
+// Continue / Step Over / Step Out / Run-to: the emulation thread steps, the window follows.
 void MainWindow_ImGui::debugGo(pom1::debug::Verb verb, uint16_t address)
 {
     stepMode = true;
     codeTankPendingWozRunAt = 0.0;
-    pom1::debug::Command command;
-    command.verb = verb;
-    command.bp.address = address;
-    emulation->debugCommand(command);
+    emulation->debugCommand(pom1::debug::go(verb, address));
     emulation->copySnapshot(uiSnapshot);
     cpuRunning = uiSnapshot.cpuRunning;
 }
 
 void MainWindow_ImGui::beforeFrame()
 {
-    if (const int i = pendingPreset_.take(); i >= 0) applyMachineConfig(i);
+    if (const int p = deferredLayoutPreset_; p >= 0) { deferredLayoutPreset_ = -1; loadIncomingLayout(p); }
     if (showAtStart_.empty() || ImGui::GetFrameCount() <= 30) return;   // --show: once the layout settled
     for (const WindowDescriptor& w : windowRegistry())
         for (const std::string& wanted : showAtStart_)
             if (pom1::palette::sameIgnoringCase(w.key, wanted)) this->*(w.show) = true;
     showAtStart_.clear();
-}
-
-void MainWindow_ImGui::loadSymbols(const std::string& path)
-{
-    std::string error;
-    const int added = memoryViewer->loadSymbolsFile(path, error);
-    pom1::log().info("CLI", "--symbols " + path + ": " + (error.empty() ? std::to_string(added) + " labels" : error));
 }
 
 pom1::DebuggerPanels_ImGui::Host MainWindow_ImGui::debugHost()

@@ -123,7 +123,7 @@ public:
     void setInitialTapePath(std::string path) { initialTapePath = std::move(path); }
     void setInitialTapeAutoPlay(bool play)    { initialTapeAutoPlay = play; }
     void setSaveTapePath(std::string path, pom1::TapeExportProfile p) { saveTapePath = std::move(path); saveTapeProfile = p; }
-    void loadSymbols(const std::string& path);   // --symbols
+    void loadSymbols(const std::string& path) { memoryViewer->loadSymbolsLogged(path); }   // --symbols
     void showWindowsAtStart(std::vector<std::string> keys) { showAtStart_ = std::move(keys); }   // --show
     // --cpu-max: boot with executionSpeed pinned at 1 000 000 cycles/frame
     // (MAX button in the UI). Scripted runs that drive the ACI through
@@ -922,9 +922,8 @@ private:
     void configMemory();
     void about();
     void applyMachineConfig(int presetIndex);
-    // A preset picked from inside a frame is applied by the frame loop, before NewFrame.
-    void requestPreset(int i) { pendingPreset_.request(i); }
-    pom1::presets::PendingPresetSwitch pendingPreset_;
+    void loadIncomingLayout(int presetIndex);   // the ImGui half; never inside a frame
+    int deferredLayoutPreset_ = -1;             // set by applyMachineConfig when a frame is open
     std::vector<std::string> showAtStart_;
     // ── Command palette (F9) ──────────────────────────────────────────────
     // Derived, never declared: its entries are built each frame from

@@ -10,6 +10,44 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 
 ## [Unreleased]
 
+### Les sept limites du lot C, reprises une à une
+
+- **Step Back avec une carte qui parle à l'hôte.** Il refusait dès qu'une
+  microSD, une CFFA1, un lecteur IEC, le modem Wi-Fi, la Terminal Card, l'horloge
+  RTC ou la PR-40 était BRANCHÉE. Chacune compte maintenant ses usages
+  (`hostTouches()`), une trame du rewind porte le total, et seul un tronçon où
+  ce total a bougé n'est pas rejoué. Une carte branchée mais inactive n'est plus
+  un obstacle ; une carte utilisée refuse toujours, parce que rejouer répéterait
+  l'effet. `debugger_steps_smoke` §8, avec une vraie microSD.
+- **Le SID n'est plus rejoué à l'oreille** : il est cadencé pendant le rejeu
+  pour que son état suive, mais ne met rien en file.
+- **Carte de chaleur par octet** : 256×256, un point par adresse, jamais sous un
+  pixel par octet ; un clic ouvre le listing à l'adresse.
+- **`--trace <fichier>` en headless** : la file est vidée entre les runs du
+  pilote et n'est pas bornée dans ce mode. Test `headless_trace`.
+- **Preset changé par le DevBench.** Seule la moitié ImGui d'un changement de
+  preset (vider le magasin de réglages, charger l'ini entrant) posait problème
+  en pleine trame. Elle attend maintenant `beforeFrame()` ; la moitié machine
+  reste immédiate, ce dont le DevBench a besoin pour charger son programme à la
+  ligne suivante. Le menu et la palette passent par le même chemin, et la file
+  `PendingPresetSwitch` disparaît.
+- **Les boutons ont été pressés.** `--ui-event <trame:genre:…>` injecte clics,
+  molette, texte et Entrée dans la file d'ImGui : ni événement système, ni
+  curseur, ni focus. Avec `--show`, POM1 lancé en arrière-plan et la capture de
+  sa seule fenêtre, cela a permis d'essayer sans prendre la souris : la case
+  Profile et la table des points chauds, Export callgrind, l'onglet Heat et sa
+  case de comptage, Start / Stop trace (590 291 instructions écrites), la
+  gouttière du listing, son menu contextuel, « Run to here », la molette,
+  Step Over, Step Out, Step Back (refus affiché), Settings ▸ Mute Sound
+  (enregistré), deux changements de preset au menu et un par le sélecteur de
+  mode du DevBench, et le zoom à 150 %.
+- **Un bug trouvé en cliquant** : Export callgrind, la trace et l'historique
+  échouaient tant que `logs/` n'existait pas.
+
+**Toujours ouvert** : Step Back à travers un tronçon où une carte hôte a
+RÉELLEMENT servi (il faudrait enregistrer ses échanges) ; MSVC, que seule la CI
+peut trancher.
+
 ### Limites levées après le lot C
 
 - **Step Back rejoue les touches.** Il refusait dès qu'une touche avait été
@@ -132,9 +170,9 @@ décide, `DebugCoordinator` agit sur la machine, le contrôleur garde trois rela
 - **`--record-wav <fichier>`** (`src/WavRecorder.h`) : ce que joue la machine,
   après le volume maître, dans un WAV 16 bits mono, écrit dans un fichier
   temporaire et publié à la sortie.
-- **Un preset choisi au menu ou à la palette est appliqué entre deux trames**
-  (`PendingPresetSwitch`) : il vidait et rechargeait l'ini d'ImGui au milieu
-  d'une trame.
+- **Un preset choisi au menu ou à la palette est appliqué entre deux trames** :
+  il vidait et rechargeait l'ini d'ImGui au milieu d'une trame. (Repris plus
+  haut : c'est la moitié ImGui de tout changement de preset qui attend.)
 - **WASM** : les aides de l'échelle de tampon audio étaient sous
   `#if !POM1_IS_WASM` alors que le chemin commun les appelle ; le job wasm ne
   compilait plus.

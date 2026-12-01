@@ -251,6 +251,59 @@ void MainWindow_ImGui::applySiliconFidelity(const pom1::presets::SiliconFidelity
     emulation->setGen2RandomPowerOn(f.gen2RandomPowerOn);
 }
 
+void MainWindow_ImGui::loadIncomingLayout(int presetIndex)   // never inside a frame
+{
+    // Clear ImGui's accumulated window settings before loading the
+    // incoming preset's ini. Without this, each per-preset ini grows on
+    // every save to include every window ever seen across any preset
+    // (TMS9918 entries end up in the Bare Apple-1 ini, etc.) because
+    // LoadIniSettingsFromDisk merges into an already-populated settings
+    // store.
+    //
+    // Use ImGui::ClearIniSettings() rather than SettingsWindows.clear()
+    // directly: the public API also resets each ImGuiWindow's
+    // SettingsOffset back to -1. Clearing just the chunk stream leaves
+    // live windows pointing at freed memory (ImVector::clear frees the
+    // buffer), and FindWindowSettingsByWindow follows the stale offset
+    // via ptr_from_offset on the next save/read — segfault on the second
+    // preset switch.
+    ImGui::ClearIniSettings();
+
+    // Try loading the INCOMING preset's saved layout. When found, ImGui
+    // merges the file's window states into the live context — windows that
+    // were positioned by hand in a previous session snap back. When no file
+    // exists (first time this preset is used), the pendingLayout defaults
+    // above provide the initial arrangement and the GLFW OS window is
+    // sized to contain it via computePresetLayoutExtent.
+    const bool layoutLoaded = loadPresetLayout(presetIndex);
+#if !POM1_IS_WASM
+    if (!layoutLoaded && window) {
+        if (osWindowIsFullscreen()) {
+            // Fullscreen session: the OS frame is the screen and stays that way
+            // (same rule as loadPresetLayout). Only the Apple 1 Screen window
+            // needs re-expanding — the pendingLayout defaults just installed are
+            // windowed-frame coordinates.
+            armFullscreenScreenExpand();
+        } else {
+            // No saved size — derive a default OS-window bounding box from the
+            // preset's layout table (factored so resetActivePresetLayout reuses it).
+            int glfwW = 0, glfwH = 0;
+            defaultOsWindowSize(presetIndex, glfwW, glfwH);
+            glfwSetWindowSize(window, glfwW, glfwH);
+        }
+    }
+#else
+    // WASM: resize the HTML canvas to the incoming profile — ONCE, here, on the
+    // profile change (not every frame). We store the target in wasmCanvasPixelW/H;
+    // the main loop (main_imgui.cpp) issues emscripten_set_canvas_element_size
+    // only when the element size actually differs, so no profile change means no
+    // resize. In browser fullscreen the main loop uses the CSS viewport instead
+    // and reads this value again only when fullscreen is exited.
+    (void)layoutLoaded;
+    computeWasmCanvasSize(presetIndex, wasmCanvasPixelW, wasmCanvasPixelH);
+#endif
+}
+
 void MainWindow_ImGui::applyMachineConfig(int presetIndex)
 {
     if (presetIndex < 0 || presetIndex >= kMachinePresetCount) return;
@@ -284,22 +337,6 @@ void MainWindow_ImGui::applyMachineConfig(int presetIndex)
     // Two pieces of transient state that hang off panels the loop just closed.
     codeTankPendingWozRunAt   = 0.0;
     bringTms9918WindowToFront = false;
-
-    // Clear ImGui's accumulated window settings before loading the
-    // incoming preset's ini. Without this, each per-preset ini grows on
-    // every save to include every window ever seen across any preset
-    // (TMS9918 entries end up in the Bare Apple-1 ini, etc.) because
-    // LoadIniSettingsFromDisk merges into an already-populated settings
-    // store.
-    //
-    // Use ImGui::ClearIniSettings() rather than SettingsWindows.clear()
-    // directly: the public API also resets each ImGuiWindow's
-    // SettingsOffset back to -1. Clearing just the chunk stream leaves
-    // live windows pointing at freed memory (ImVector::clear frees the
-    // buffer), and FindWindowSettingsByWindow follows the stale offset
-    // via ptr_from_offset on the next save/read — segfault on the second
-    // preset switch.
-    ImGui::ClearIniSettings();
 
     screen->setShowBanner(pom1::presets::showsBanner(presetId));
 
@@ -435,39 +472,13 @@ void MainWindow_ImGui::applyMachineConfig(int presetIndex)
     if (cfg.hasCard(CardId::JukeBox))
         evictMemoryMapRegionsForJukeBox();
 
-    // Try loading the INCOMING preset's saved layout. When found, ImGui
-    // merges the file's window states into the live context — windows that
-    // were positioned by hand in a previous session snap back. When no file
-    // exists (first time this preset is used), the pendingLayout defaults
-    // above provide the initial arrangement and the GLFW OS window is
-    // sized to contain it via computePresetLayoutExtent.
-    const bool layoutLoaded = loadPresetLayout(presetIndex);
-#if !POM1_IS_WASM
-    if (!layoutLoaded && window) {
-        if (osWindowIsFullscreen()) {
-            // Fullscreen session: the OS frame is the screen and stays that way
-            // (same rule as loadPresetLayout). Only the Apple 1 Screen window
-            // needs re-expanding — the pendingLayout defaults just installed are
-            // windowed-frame coordinates.
-            armFullscreenScreenExpand();
-        } else {
-            // No saved size — derive a default OS-window bounding box from the
-            // preset's layout table (factored so resetActivePresetLayout reuses it).
-            int glfwW = 0, glfwH = 0;
-            defaultOsWindowSize(presetIndex, glfwW, glfwH);
-            glfwSetWindowSize(window, glfwW, glfwH);
-        }
-    }
-#else
-    // WASM: resize the HTML canvas to the incoming profile — ONCE, here, on the
-    // profile change (not every frame). We store the target in wasmCanvasPixelW/H;
-    // the main loop (main_imgui.cpp) issues emscripten_set_canvas_element_size
-    // only when the element size actually differs, so no profile change means no
-    // resize. In browser fullscreen the main loop uses the CSS viewport instead
-    // and reads this value again only when fullscreen is exited.
-    (void)layoutLoaded;
-    computeWasmCanvasSize(presetIndex, wasmCanvasPixelW, wasmCanvasPixelH);
-#endif
+    // The ImGui half (empty the settings store, load the incoming ini) must not
+    // run inside a frame, whose first windows were laid out under the old
+    // settings. The machine half above is done NOW — the DevBench loads a program
+    // on its next line — and the layout half waits for beforeFrame().
+    const ImGuiContext* frame = ImGui::GetCurrentContext();
+    if (frame && frame->WithinFrameScope) deferredLayoutPreset_ = presetIndex;
+    else loadIncomingLayout(presetIndex);
 
     activePresetIndex = presetIndex;
 

@@ -104,6 +104,12 @@ inline Command breakAt(uint16_t address, Owner owner = Owner::User)
     Command c; c.verb = Verb::SetBreakpoint; c.bp.address = address; c.bp.owner = owner;
     return c;
 }
+/// Continue / Step Over / Step Out / Step Back / Run-to (address) / Set PC (address).
+inline Command go(Verb verb, uint16_t address = 0)
+{
+    Command c; c.verb = verb; c.bp.address = address;
+    return c;
+}
 inline Command clearOwned(Owner owner)
 {
     Command c; c.verb = Verb::ClearOwner; c.bp.owner = owner;

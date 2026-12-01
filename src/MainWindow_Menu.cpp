@@ -908,7 +908,7 @@ void MainWindow_ImGui::renderMenuBar()
                 if (!entry) return;
                 std::snprintf(ramLabel, sizeof(ramLabel), "%d KB RAM", entry->ramKB);
                 if (ImGui::MenuItem(entry->name, ramLabel))
-                    requestPreset(i);
+                    applyMachineConfig(i);
             };
             // Re-open the full-screen boot profile chooser mid-session — a
             // one-click way back to "pick a machine / language / editor" without
@@ -1895,7 +1895,7 @@ void MainWindow_ImGui::runPaletteEntry(const pom1::palette::Entry& e)
             runShortcutCommand(pom1::shortcuts::kBindings[e.index].command);
         break;
     case Kind::Preset:
-        requestPreset(e.index);
+        applyMachineConfig(e.index);
         break;
     }
     showCommandPalette = false;

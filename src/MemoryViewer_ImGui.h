@@ -5,6 +5,7 @@
 #include "CodeTank.h"
 #include "JukeBox.h"
 #include "Disassembler6502.h"
+#include "Logger.h"
 #include "Symbols.h"
 #include "imgui.h"
 #include <functional>
@@ -68,6 +69,14 @@ public:
     /// defaults. Called before merging a freshly-loaded program's sibling
     /// label file so symbols from a previous program don't linger.
     const pom1::SymbolTable& symbolTable() const { return symbols; }
+    /// loadSymbolsFile, with the outcome in the log (the --symbols flag).
+    void loadSymbolsLogged(const std::string& path)
+    {
+        std::string error;
+        const int added = symbols.loadFile(path, error);
+        pom1::log().info("CLI", "--symbols " + path + ": " +
+                                (error.empty() ? std::to_string(added) + " labels" : error));
+    }
     void resetSymbolsToDefaults() {
         symbols.clear();
         symbols.loadApple1Defaults();

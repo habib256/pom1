@@ -1899,7 +1899,7 @@ int main(int argc, char* argv[])
             glfwSetWindowSize(c->window, targetW, targetH);
         }
 
-        c->mainWindow->beforeFrame();   // a preset picked last frame lands between frames
+        c->mainWindow->beforeFrame();   // the layout half of a preset switch lands between frames
         pom1::renderer()->beginFrame();
         ImGui_ImplGlfw_NewFrame();
 
@@ -1965,7 +1965,7 @@ int main(int argc, char* argv[])
         }
 
         // Start the Dear ImGui frame
-        mainWindow.beforeFrame();   // a preset picked last frame lands between frames
+        mainWindow.beforeFrame();   // the layout half of a preset switch lands between frames
         pom1::renderer()->beginFrame();
         ImGui_ImplGlfw_NewFrame();
         injectUiEvents(plan.uiEvents);   // --ui-event: after the backend's own, so they win this frame

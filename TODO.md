@@ -25,7 +25,7 @@ contribuer : [`CONTRIBUTING.md`](CONTRIBUTING.md). Invariants et pièges :
 
 ## Où en est le projet
 
-175 tests verts (~2 min en parallèle), deux oracles CPU cycle-exacts, quatre campagnes de
+176 tests verts (~2 min en parallèle), deux oracles CPU cycle-exacts, quatre campagnes de
 fuzzing dont deux ont trouvé de vrais défauts, ordre des verrous prouvé, cinq
 tiers de CI en warnings-as-errors. Un clone neuf compile et passe la suite.
 
@@ -70,9 +70,7 @@ avant de coder.
 
 ### Lot A — défauts de POM1 que POM2 a déjà corrigés chez lui
 
-Livré (`CHANGELOG.md`). Reste :
-
-- [ ] **Preset changé par le DevBench : encore en pleine trame** `[M · nice]` — les presets choisis au menu et à la palette sont appliqués entre deux trames (`PendingPresetSwitch`). Le DevBench (`Pom1BenchHost::applyTargetPreset`) applique toujours le sien sur-le-champ : la compilation et le chargement qui suivent dans la même fonction ont besoin de la machine prête. Le mettre en file demande de couper `build()` en deux temps.
+Livré (`CHANGELOG.md`).
 
 ### Lot B — cadence audio
 
@@ -84,12 +82,10 @@ Livré (`CHANGELOG.md`). Reste ce qu'aucun test ne peut faire :
 
 ### Lot C — débogueur
 
-Livré (`CHANGELOG.md`). Reste :
+Livré (`CHANGELOG.md`), fenêtres essayées par clics injectés (`--ui-event`). Reste :
 
-- [ ] **Cliquer dans les fenêtres du débogueur** `[S · solid]` — Watch, Disassembly, Profiler et la console sont vues à l'écran (ancrage, bandeau de point d'arrêt, onglets), sans interaction. Reste à cliquer : gouttière et menu contextuel du listing, molette, Step Back, Start trace, Mute / Volume, et le zoom à 150 %. `--show <fenêtre>` les ouvre au démarrage.
-- [ ] **Step Back à travers les E/S hôte** `[L · nice]` — il REFUSE (`src/StepBack.h`) avec microSD, CFFA1, IEC, Wi-Fi, Terminal Card, RTC, PR-40, cassette en mouvement, movie ou télémétrie. Le lever demande des barrières par carte. Les touches, elles, sont rejouées (64 retenues). L'A1-SID rejoue jusqu'à un quart de seconde de son à chaque pas en arrière : il faudrait vider son anneau après le rejeu.
-- [ ] **Carte de chaleur par octet** `[S · nice]` — lecture, écriture et exécution sont comptées par adresse, mais affichées par page (16×16). Une grille 256×256 demande une texture (`PomRenderer`).
-- [ ] **Trace d'instructions en headless** `[S · nice]` — la trace continue est vidée par la fenêtre Profiler ; un `--trace <fichier>` demande le même vidage dans la boucle headless.
+- [ ] **Step Back à travers un échange avec l'hôte** `[L · nice]` — une carte hôte branchée mais inactive ne gêne plus ; un tronçon où elle a servi est refusé (`src/StepBack.h`), tout comme la cassette en mouvement, un movie et la télémétrie. Le lever demande d'enregistrer les échanges pour les resservir au rejeu, comme le fait POM2.
+- [ ] **Une suite de tests d'interface** `[M · solid]` — `--ui-event` et `--show` permettent de piloter la GUI sans souris ; les essais du lot C ont été faits à la main avec, capture à l'appui. En faire des tests ctest demande un oracle (hash de capture, ou un verbe qui lit l'état d'un widget) et un affichage en CI (Xvfb).
 
 ### Lot D — movies et snapshots
 
