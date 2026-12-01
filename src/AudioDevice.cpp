@@ -409,7 +409,7 @@ bool AudioDevice::openDevice()
     // A RE-open keeps the rate the sources were configured for at the first
     // one: the SID and the cassette read it once, and a device that comes back
     // at another rate is miniaudio's to convert, not theirs to drift on.
-    config.sampleRate = everOpened_ ? actualSampleRate : kSampleRate;
+    config.sampleRate = everOpened_ ? actualSampleRate.load() : kSampleRate;
     config.periodSizeInFrames = periodFrames_;
     config.periods = pom1::AudioBufferPolicy::kPeriods;
     config.performanceProfile = ma_performance_profile_low_latency;

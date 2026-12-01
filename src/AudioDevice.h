@@ -167,13 +167,16 @@ private:
     std::atomic<pom1::AudioCaptureRing*>    capture_{nullptr};
     pom1::WavFileWriter                     writer_;
     bool audioAvailable = false;
-    uint32_t actualSampleRate = kSampleRate;
+    // Both are written when a device is (re)opened and read by the audio
+    // callback, which the backend may already be running: atomics, or it is a
+    // data race (found by the nightly ThreadSanitizer job).
+    std::atomic<uint32_t> actualSampleRate{kSampleRate};
     int preferredLatencyMs_ = 0;   // 0 = miniaudio's default cushion
 
     // maintain()'s state. UI thread, except the atomics the callback writes.
     bool hostMode_ = false;                 // built with hardware: maintain() acts
     bool everOpened_ = false;               // sources were told audio is available
-    uint32_t periodFrames_ = 0;             // current rung (0 = not chosen yet)
+    std::atomic<uint32_t> periodFrames_{0}; // current rung (0 = not chosen yet)
     pom1::AudioBufferLadder ladder_;
     pom1::AudioDeviceWatch watch_;
     double lastMaintainSec_ = -1.0;
