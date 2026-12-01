@@ -11,6 +11,7 @@
 #include "DisasmListing.h"
 #include "EmulationController.h"
 #include "Symbols.h"
+#include "Utf8Path.h"
 
 #include "imgui.h"
 
@@ -46,6 +47,7 @@ const char* stopName(debug::Stop s)
         case debug::Stop::StepOver:   return "STEP OVER done";
         case debug::Stop::StepOut:    return "STEP OUT done";
         case debug::Stop::RunTo:      return "RUN TO reached";
+        case debug::Stop::StepBack:   return "STEPPED BACK";
         case debug::Stop::None:       break;
     }
     return "";
@@ -101,6 +103,15 @@ void DebuggerPanels_ImGui::renderStepButtons(const Host& host)
         ImGui::SetTooltip("One instruction; a JSR runs its whole subroutine.\n"
                           "The return is found by stack frame, so a routine that\n"
                           "returns past inline data still ends the step.");
+    ImGui::SameLine();
+    if (ImGui::Button("Step Back")) {
+        host.go(Verb::StepBack, 0);
+        const debug::State after = host.emulation->debugState();
+        if (after.note && host.status) host.status(after.note);
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("One instruction backwards, by replaying from the rewind timeline.\n"
+                          "Needs rewind recording on; refused while a card talks to the host.");
     ImGui::SameLine();
     if (ImGui::Button("Step Out")) host.go(Verb::StepOut, 0);
     if (ImGui::IsItemHovered())
@@ -392,6 +403,25 @@ void DebuggerPanels_ImGui::renderListingWindow(bool* open, const Host& host)
     ImGui::End();
 }
 
+// The trace queue is drained here, on the UI thread, and written with no lock
+// held: the emulation thread only ever pushes into a vector under its own lock.
+void DebuggerPanels_ImGui::drainTrace(const Host& host)
+{
+    if (!traceFile_) return;
+    debug::Report report;
+    report.wantTrace = true;
+    host.emulation->debugReport(report);
+    traceDropped_ = report.traceDropped;
+    char line[64];
+    for (const debug::Regs& r : report.trace) {
+        int len = 1;
+        const std::string op = disassemble6502(host.snapshot->memory.data(), r.pc, len, host.symbols);
+        debug::traceLine(r, line, sizeof line);
+        std::fprintf(traceFile_.get(), "%s  %s\n", line, op.c_str());
+    }
+    traceLines_ += report.trace.size();
+}
+
 // ── Profiler and history ────────────────────────────────────────────────────
 
 void DebuggerPanels_ImGui::renderProfilerWindow(bool* open, const Host& host)
@@ -399,6 +429,8 @@ void DebuggerPanels_ImGui::renderProfilerWindow(bool* open, const Host& host)
     ImGui::SetNextWindowSize(ImVec2(em(30.0f), em(28.0f)), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Profiler", open)) { ImGui::End(); return; }
     const debug::State st = host.emulation->debugState();
+
+    if (st.tracing) drainTrace(host);
 
     bool profiling = st.profiling;
     if (ImGui::Checkbox("Profile", &profiling)) send(host, Verb::Profile, 0, 0, profiling);
@@ -417,9 +449,16 @@ void DebuggerPanels_ImGui::renderProfilerWindow(bool* open, const Host& host)
     // The report is ~770 KB copied under the machine's lock: four times a
     // second is plenty for a table a human reads.
     const double now = ImGui::GetTime();
-    if ((st.profiling || st.history) && (reportAt_ < 0.0 || now - reportAt_ > 0.25)) {
+    if ((st.profiling || st.history || st.heat) && (reportAt_ < 0.0 || now - reportAt_ > 0.25)) {
         reportAt_ = now;
-        host.emulation->debugReport(&visits_, &cycles_, &history_);
+        debug::Report report;
+        report.wantProfile = st.profiling;
+        report.wantHistory = st.history;
+        report.wantHeat = st.heat;
+        host.emulation->debugReport(report);
+        if (st.profiling) { visits_.swap(report.visits); cycles_.swap(report.cycles); }
+        if (st.history) history_.swap(report.history);
+        if (st.heat) heat_.swap(report.heat);
         hottest_.clear();
         for (std::size_t pc = 0; pc < visits_.size(); ++pc)
             if (visits_[pc]) hottest_.push_back(static_cast<uint16_t>(pc));
@@ -489,12 +528,22 @@ void DebuggerPanels_ImGui::renderProfilerWindow(bool* open, const Host& host)
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Heat")) {
-            // Where the CPU spends its time, one cell per 256-byte page: $00xx
-            // top left, $FFxx bottom right. Execution only — read and write
-            // heat would need a hook on every bus access.
+            // One cell per 256-byte page, $00xx top left, $FFxx bottom right.
+            // Execute comes from the profile; reads and writes are counted on
+            // the CPU's bus accesses (the NMOS dummy cycles excluded).
+            bool heatOn = st.heat;
+            if (ImGui::Checkbox("Count reads and writes", &heatOn)) send(host, Verb::Heat, 0, 0, heatOn);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(em(7.0f));
+            ImGui::Combo("##layer", &heatLayer_, "execute\0read\0write\0");
             std::array<uint64_t, 256> page{};
             uint64_t hottestPage = 1;
-            for (std::size_t pc = 0; pc < cycles_.size(); ++pc) page[pc >> 8] += cycles_[pc];
+            if (heatLayer_ == 0) {
+                for (std::size_t pc = 0; pc < cycles_.size(); ++pc) page[pc >> 8] += cycles_[pc];
+            } else if (heat_.size() == 0x20000) {
+                const std::size_t base = heatLayer_ == 1 ? 0 : 0x10000;
+                for (std::size_t a = 0; a < 0x10000; ++a) page[a >> 8] += heat_[base + a];
+            }
             for (const uint64_t c : page) hottestPage = std::max(hottestPage, c);
             const float cell = std::max(4.0f, std::min(ImGui::GetContentRegionAvail().x,
                                                        ImGui::GetContentRegionAvail().y) / 16.0f);
@@ -515,9 +564,11 @@ void DebuggerPanels_ImGui::renderProfilerWindow(bool* open, const Host& host)
                 const ImVec2 m = ImGui::GetIO().MousePos;
                 const int p = std::clamp(static_cast<int>((m.y - origin.y) / cell), 0, 15) * 16 +
                               std::clamp(static_cast<int>((m.x - origin.x) / cell), 0, 15);
-                ImGui::SetTooltip("$%02Xxx: %llu cycles", static_cast<unsigned>(p),
-                                  static_cast<unsigned long long>(page[static_cast<std::size_t>(p)]));
-                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && page[static_cast<std::size_t>(p)]) {
+                ImGui::SetTooltip("$%02Xxx: %llu %s", static_cast<unsigned>(p),
+                                  static_cast<unsigned long long>(page[static_cast<std::size_t>(p)]),
+                                  heatLayer_ == 0 ? "cycles" : heatLayer_ == 1 ? "reads" : "writes");
+                if (heatLayer_ == 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+                    page[static_cast<std::size_t>(p)]) {
                     // Open the listing on the page's hottest instruction.
                     std::size_t best = static_cast<std::size_t>(p) << 8;
                     for (std::size_t pc = best; pc < best + 256; ++pc)
@@ -525,6 +576,32 @@ void DebuggerPanels_ImGui::renderProfilerWindow(bool* open, const Host& host)
                     showInListing(static_cast<uint16_t>(best));
                 }
             }
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Trace")) {
+            if (!st.tracing) {
+                if (ImGui::Button("Start trace")) {
+                    traceFile_.reset(fopenUtf8("logs/pom1-trace.txt", "wb"));
+                    traceLines_ = 0; traceDropped_ = 0;
+                    if (traceFile_) send(host, Verb::Trace, 0, 0, true);
+                    else if (host.status) host.status("Cannot create logs/pom1-trace.txt");
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Every instruction the CPU executes, with its registers,\n"
+                                      "to logs/pom1-trace.txt (about 12 MB per second at 1 MHz).");
+            } else if (ImGui::Button("Stop trace")) {
+                send(host, Verb::Trace, 0, 0, false);
+                drainTrace(host);
+                traceFile_.reset();
+                if (host.status) host.status("Wrote logs/pom1-trace.txt");
+            }
+            ImGui::Text("%llu instructions written", static_cast<unsigned long long>(traceLines_));
+            if (traceDropped_)
+                ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.3f, 1.0f),
+                                   "%llu dropped: the window was not drawn often enough to keep up",
+                                   static_cast<unsigned long long>(traceDropped_));
+            ImGui::TextWrapped("The mnemonics are read from memory when the line is written: "
+                               "self-modifying code shows its form at that instant, give or take a frame.");
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("History")) {

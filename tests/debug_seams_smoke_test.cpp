@@ -8,6 +8,7 @@
 
 #include "DebugSession.h"
 #include "DisasmListing.h"
+#include "StepBack.h"
 #include "WatchList.h"
 
 #include <cassert>
@@ -172,6 +173,44 @@ void commands()
     std::printf("[4] commands\n");
 }
 
+void stepBackRules()
+{
+    StepBackInputs ok;
+    ok.rewindRecording = true; ok.frameBeforeNow = true;
+    assert(stepBackRefusal(ok) == nullptr);
+    ok.cards.add(CardId::Tms9918).add(CardId::Sid).add(CardId::Gen2).add(CardId::Aci);
+    assert(stepBackRefusal(ok) == nullptr && "cards that only compute are no barrier");
+
+    const auto refused = [&ok](auto&& change) {
+        StepBackInputs in = ok;
+        change(in);
+        return stepBackRefusal(in) != nullptr;
+    };
+    assert(refused([](StepBackInputs& in) { in.rewindRecording = false; }));
+    assert(refused([](StepBackInputs& in) { in.frameBeforeNow = false; }));
+    assert(refused([](StepBackInputs& in) { in.keysSinceFrame = true; }));
+    assert(refused([](StepBackInputs& in) { in.movieActive = true; }));
+    assert(refused([](StepBackInputs& in) { in.tapeMoving = true; }));
+    assert(refused([](StepBackInputs& in) { in.telemetryArmed = true; }));
+    for (const CardId host : {CardId::MicroSD, CardId::Cffa1, CardId::Iec, CardId::WifiModem,
+                              CardId::TerminalCard, CardId::A1IoRtc, CardId::Pr40})
+        assert(refused([host](StepBackInputs& in) { in.cards.add(host); }));
+
+    // The replay counts instructions and stops one short; nothing else is consulted.
+    Session s;
+    s.setBreakpoint({0x0300});
+    s.setProfiling(true);
+    s.beginReplay(false, 0);
+    for (int i = 0; i < 5; ++i) assert(!s.offer(at(0x0300), 2, false, peek) && "a breakpoint does not stop a replay");
+    assert(s.endReplay() == 5 && s.visits()[0x0300] == 0 && "nor does the profile see it");
+    s.beginReplay(true, 4);
+    for (int i = 0; i < 4; ++i) assert(!s.offer(at(0x0300), 2, false, peek));
+    assert(s.offer(at(0x0302), 2, false, peek) && s.state().stop == Stop::StepBack);
+    s.endReplay();
+    assert(s.offer(at(0x0300), 2, false, peek) && s.state().stop == Stop::Breakpoint);
+    std::printf("[4b] step back: refusal rules, replay counting\n");
+}
+
 void watchList()
 {
     WatchList w;
@@ -242,6 +281,7 @@ int main()
     amnesty();
     watchValuesProfileHistory();
     commands();
+    stepBackRules();
     watchList();
     listing();
     std::printf("debug_seams_smoke: OK\n");

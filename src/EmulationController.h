@@ -39,7 +39,7 @@
 #include "DisplayDevice.h"
 #include "Tms9918Diagnostics.h"
 #include "RealtimeDiagnostics.h"
-namespace pom1::debug { struct Command; struct State; struct Regs; class Session; }
+namespace pom1::debug { struct Command; struct State; struct Report; class Session; }
 #if POM1_REALTIME_DIAGNOSTICS
 #include <chrono>
 #endif
@@ -235,9 +235,8 @@ public:
     // out — a new debugger feature is a Verb, not a method here.
     void              debugCommand(const pom1::debug::Command& command);
     pom1::debug::State debugState() const;
-    /// Copies of what is armed; a null pointer skips that part.
-    void debugReport(std::vector<uint32_t>* visits, std::vector<uint64_t>* cycles,
-                     std::vector<pom1::debug::Regs>* history) const;
+    /// Copies out what `report` asks for (its `want` flags); drains the trace.
+    void debugReport(pom1::debug::Report& report);
     bool     isCpuBreakpointTripped() const;
 
     // Memory watchpoints — halt after an instruction reads/writes `address`.
@@ -737,6 +736,7 @@ private:
     std::unique_ptr<pom1::debug::Session> debug_;
     static bool debugHook(void* self, uint16_t pc, int lastCycles, bool interruptEntered);
     bool debugStoppedAfterSlice();
+    void debugStepBack();
     std::atomic<int> executionSpeedCyclesPerFrame { POM1_CPU_CYCLES_PER_FRAME_1X_60HZ };
     /// Dernière vitesse utilisée pour le budget temps réel (réinitialise le budget si elle change).
     int cycleBudgetAnchorCpf = -1;

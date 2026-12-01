@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cstdio>
 #include <memory>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -180,14 +181,49 @@ int main()
         on.verb = Verb::History;
         emu->debugCommand(on);
         go(*emu, Verb::RunTo, 0x0309);
-        std::vector<uint32_t> visits; std::vector<uint64_t> cycles; std::vector<Regs> history;
-        emu->debugReport(&visits, &cycles, &history);
+        Report report;
+        report.wantProfile = report.wantHistory = true;
+        emu->debugReport(report);
+        const auto& visits = report.visits; const auto& cycles = report.cycles;
+        const auto& history = report.history;
         assert(visits[0x0318] == 2 && visits[0x0300] == 1 && visits[0x0306] == 0);
         assert(cycles[0x0318] == 4 && "INY, twice");
         assert(cycles[0x0300] == 6 && "JSR");
         assert(!history.empty() && history.front().pc == 0x0300 && history.back().pc == 0x0309);
         std::printf("[5] profile: sub2 visited %u times, %zu instructions of history\n",
                     visits[0x0318], history.size());
+    }
+
+    // ---- 5b: access heat and the continuous trace --------------------------------
+    {
+        auto emu = machine(Mode::Deterministic);
+        Command on; on.on = true;
+        on.verb = Verb::Heat;  emu->debugCommand(on);
+        on.verb = Verb::Trace; emu->debugCommand(on);
+        go(*emu, Verb::RunTo, 0x0309);
+        Report report;
+        report.wantHeat = report.wantTrace = true;
+        emu->debugReport(report);
+        const uint32_t* reads = report.heat.data();
+        const uint32_t* writes = report.heat.data() + 0x10000;
+        std::printf("[5b] heat: $0010 read %u, written %u; trace of %zu instructions, %llu dropped\n",
+                    reads[0x0010], writes[0x0010], report.trace.size(),
+                    static_cast<unsigned long long>(report.traceDropped));
+        assert(writes[0x0010] == 2 && reads[0x0010] == 2 && "STA, LDA, STA, LDA on $10");
+        assert(writes[0x0011] == 1 && reads[0x0011] == 1);
+        assert(reads[0x0318] == 2 && "an opcode fetch is a read");
+        assert(writes[0x0300] == 0 && reads[0x0306] == 0 && "the inline data is never touched");
+        // The trace is every instruction, in order, taken once.
+        assert(report.trace.size() == 24 && report.traceDropped == 0);
+        assert(report.trace.front().pc == 0x0300 && report.trace.back().pc == 0x0308);
+        assert(report.trace[1].pc == 0x0310 && report.trace[2].pc == 0x0318);
+        Report again;
+        again.wantTrace = true;
+        emu->debugReport(again);
+        assert(again.trace.empty() && "drained");
+        char line[64];
+        traceLine(report.trace[2], line, sizeof line);
+        assert(std::string(line).rfind("0318  A=", 0) == 0);
     }
 
     // ---- 6: on the emulation thread ---------------------------------------------
@@ -203,6 +239,75 @@ int main()
         assert(s->programCounter == 0x0303 && !s->cpuRunning && "parked where the step ended");
         std::printf("[6] live: Step Over ran on the emulation thread and parked at $%04X\n",
                     s->programCounter);
+    }
+
+    // ---- 7: Step Back -------------------------------------------------------------
+    // A live machine with the rewind timeline on runs a counter; stopped, it is
+    // stepped forward once and back once, and must be EXACTLY where it was:
+    // registers, the 64 KB, and the cycle count.
+    {
+        auto emu = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Live);
+        emu->stopCpu();
+        // $0400  INC $10 ; BNE $0400 ; INC $11 ; JSR $0410 ; JMP $0400     $0410  INX ; RTS
+        emu->writeMemoryBatch({{uint16_t{0x0400}, uint8_t{0xE6}}, {uint16_t{0x0401}, uint8_t{0x10}},
+                               {uint16_t{0x0402}, uint8_t{0xD0}}, {uint16_t{0x0403}, uint8_t{0xFC}},
+                               {uint16_t{0x0404}, uint8_t{0xE6}}, {uint16_t{0x0405}, uint8_t{0x11}},
+                               {uint16_t{0x0406}, uint8_t{0x20}}, {uint16_t{0x0407}, uint8_t{0x10}},
+                               {uint16_t{0x0408}, uint8_t{0x04}}, {uint16_t{0x0409}, uint8_t{0x4C}},
+                               {uint16_t{0x040A}, uint8_t{0x00}}, {uint16_t{0x040B}, uint8_t{0x04}},
+                               {uint16_t{0x0410}, uint8_t{0xE8}}, {uint16_t{0x0411}, uint8_t{0x60}}});
+
+        // Refused without a timeline, and the refusal says why and changes nothing.
+        emu->jumpToPaused(0x0400);
+        emu->stepCpu(3);
+        const auto untouched = snap(*emu);
+        go(*emu, Verb::StepBack);
+        assert(emu->debugState().note != nullptr);
+        assert(snap(*emu)->programCounter == untouched->programCounter);
+        assert(snap(*emu)->emulatedCycles == untouched->emulatedCycles);
+
+        emu->setRewindEnabled(true);
+        emu->jumpTo(0x0400);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (emu->getRewindStatus().frameCount < 3 && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        emu->stopCpu();
+        assert(emu->getRewindStatus().frameCount >= 3);
+
+        const auto here = snap(*emu);
+        emu->stepCpu(1);
+        const auto ahead = snap(*emu);
+        assert(ahead->emulatedCycles > here->emulatedCycles);
+        go(*emu, Verb::StepBack);
+        const auto back = snap(*emu);
+        if (emu->debugState().note) std::printf("    note: %s\n", emu->debugState().note);
+        std::printf("[7] step back: $%04X -> $%04X -> back to $%04X, cycles %llu -> %llu -> %llu\n",
+                    here->programCounter, ahead->programCounter, back->programCounter,
+                    static_cast<unsigned long long>(here->emulatedCycles),
+                    static_cast<unsigned long long>(ahead->emulatedCycles),
+                    static_cast<unsigned long long>(back->emulatedCycles));
+        assert(emu->debugState().note == nullptr && emu->debugState().stop == Stop::StepBack);
+        assert(back->programCounter == here->programCounter && back->emulatedCycles == here->emulatedCycles);
+        assert(back->accumulator == here->accumulator && back->xRegister == here->xRegister &&
+               back->stackPointer == here->stackPointer && back->statusRegister == here->statusRegister);
+        assert(back->memory == here->memory && "the whole 64 KB");
+        assert(!back->cpuRunning);
+
+        // Twice more, then forward again: the same two instructions, the same place.
+        go(*emu, Verb::StepBack);
+        go(*emu, Verb::StepBack);
+        assert(emu->debugState().note == nullptr);
+        assert(snap(*emu)->emulatedCycles < here->emulatedCycles);
+        emu->stepCpu(2);
+        const auto again = snap(*emu);
+        assert(again->programCounter == here->programCounter &&
+               again->emulatedCycles == here->emulatedCycles && again->memory == here->memory);
+
+        // A user breakpoint between the frame and now does not stop the replay.
+        emu->debugCommand(breakAt(0x0400));
+        emu->stepCpu(1);
+        go(*emu, Verb::StepBack);
+        assert(emu->debugState().note == nullptr && snap(*emu)->emulatedCycles == here->emulatedCycles);
     }
 
     std::printf("debugger_steps_smoke: OK\n");

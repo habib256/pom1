@@ -15,6 +15,8 @@
 #include "WatchList.h"
 
 #include <cstdint>
+#include <cstdio>
+#include <memory>
 #include <functional>
 #include <string>
 #include <vector>
@@ -81,6 +83,12 @@ private:
     std::vector<uint32_t>  visits_;
     std::vector<uint64_t>  cycles_;
     std::vector<debug::Regs> history_;
+    std::vector<uint32_t>  heat_;                 // reads, then writes
+    int                    heatLayer_ = 0;        // 0 execute, 1 read, 2 write
+    struct FileCloser { void operator()(std::FILE* f) const { if (f) std::fclose(f); } };
+    std::unique_ptr<std::FILE, FileCloser> traceFile_;
+    uint64_t               traceLines_ = 0, traceDropped_ = 0;
+    void drainTrace(const Host& host);
     std::vector<uint16_t>  hottest_;
 };
 
