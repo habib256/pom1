@@ -177,6 +177,8 @@ struct CliPlan {
     /// --symbols: a label file for the disassembler (GUI; the debugger's
     /// listing, breakpoints and watch show the names).
     std::string                        symbolsPath;
+    /// --trace: every instruction executed, to a text file (headless).
+    std::string                        tracePath;
     /// --show: windows to open at start, by registry key (repeatable).
     std::vector<std::string>           showWindows;
     /// --record-wav: what the machine plays, to a 16-bit mono WAV, published

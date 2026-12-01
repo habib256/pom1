@@ -190,6 +190,7 @@ uint8_t A1IO_RTC::getBroadcastPortB() const
 // --- VIA register read ---
 uint8_t A1IO_RTC::readRegister(uint16_t address)
 {
+    ++hostTouches_;   // the program used this card (Step Back barrier, StepBack.h)
     uint8_t reg = address & 0x0F;
 
     switch (reg) {
@@ -252,6 +253,7 @@ uint8_t A1IO_RTC::readRegister(uint16_t address)
 // --- VIA register write ---
 void A1IO_RTC::writeRegister(uint16_t address, uint8_t value)
 {
+    ++hostTouches_;   // the program used this card (Step Back barrier, StepBack.h)
     uint8_t reg = address & 0x0F;
 
     switch (reg) {

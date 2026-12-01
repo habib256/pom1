@@ -178,9 +178,6 @@ void stepBackRules()
     StepBackInputs ok;
     ok.rewindRecording = true; ok.frameBeforeNow = true;
     assert(stepBackRefusal(ok) == nullptr);
-    ok.cards.add(CardId::Tms9918).add(CardId::Sid).add(CardId::Gen2).add(CardId::Aci);
-    assert(stepBackRefusal(ok) == nullptr && "cards that only compute are no barrier");
-
     const auto refused = [&ok](auto&& change) {
         StepBackInputs in = ok;
         change(in);
@@ -192,9 +189,7 @@ void stepBackRules()
     assert(refused([](StepBackInputs& in) { in.movieActive = true; }));
     assert(refused([](StepBackInputs& in) { in.tapeMoving = true; }));
     assert(refused([](StepBackInputs& in) { in.telemetryArmed = true; }));
-    for (const CardId host : {CardId::MicroSD, CardId::Cffa1, CardId::Iec, CardId::WifiModem,
-                              CardId::TerminalCard, CardId::A1IoRtc, CardId::Pr40})
-        assert(refused([host](StepBackInputs& in) { in.cards.add(host); }));
+    assert(refused([](StepBackInputs& in) { in.hostCardUsed = true; }));
 
     // The replay counts instructions and stops one short; nothing else is consulted.
     Session s;

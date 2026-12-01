@@ -883,7 +883,7 @@ void EmulationController::runEmulationSlice(double elapsedSeconds)
                 // but encode the delta below, once stateMutex is released.
                 rewindBlob = memory->saveSnapshotToBuffer(cpu.get());
                 rewindBlobGeneration = rewindGeneration_.load();
-                rewindBlobStamp = {emulatedCycles_, keysDelivered_};
+                rewindBlobStamp = {emulatedCycles_, keysDelivered_, debug_->hostTouches()};
             }
         }
 #endif

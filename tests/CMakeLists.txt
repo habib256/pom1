@@ -2286,6 +2286,18 @@ if(Python3_FOUND)
     set_tests_properties(text_frame_dump PROPERTIES TIMEOUT 60
                          PASS_REGULAR_EXPRESSION "TEXT frame 280x192 hash=0x22e6dc24c3ced536")
 
+    # ── headless_trace — every instruction of a counted run, to a file ───────
+    # --trace queues in the debug session and the headless driver drains
+    # between its runs. 2000 cycles of the Monitor's boot: the count of lines
+    # written is reported, and must not be zero.
+    add_test(NAME headless_trace
+             COMMAND "$<TARGET_FILE:pom1_imgui>" --headless --preset 3
+                     --trace "${CMAKE_BINARY_DIR}/headless_trace.txt"
+                     --exit-after-cycles 2000
+             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(headless_trace PROPERTIES TIMEOUT 60
+                         PASS_REGULAR_EXPRESSION "--trace: [1-9][0-9]+ instructions written")
+
     # ── headless_preset_matrix — boot every preset with no display ────────────
     # The widest test in the suite for its cost: every preset first runs a
     # loaded three-byte loop for exactly one cycle with zero UI frames, then

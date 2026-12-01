@@ -10,6 +10,7 @@
 #include "Disassembler6502.h"
 #include "DisasmListing.h"
 #include "EmulationController.h"
+#include "PomRenderer.h"
 #include "Symbols.h"
 #include "Utf8Path.h"
 
@@ -62,6 +63,15 @@ void send(const DebuggerPanels_ImGui::Host& host, Verb verb, uint16_t address = 
 }
 
 } // namespace
+
+DebuggerPanels_ImGui::DebuggerPanels_ImGui() = default;
+
+DebuggerPanels_ImGui::~DebuggerPanels_ImGui()
+{
+    // The renderer may already be gone at exit; then the texture went with it.
+    if (heatTexture_)
+        if (PomRenderer* r = pom1::renderer()) r->destroyTexture(heatTexture_);
+}
 
 // ── Inside the CPU Debug Console ────────────────────────────────────────────
 
@@ -525,53 +535,58 @@ void DebuggerPanels_ImGui::renderProfilerWindow(bool* open, const Host& host)
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Heat")) {
-            // One cell per 256-byte page, $00xx top left, $FFxx bottom right.
-            // Execute comes from the profile; reads and writes are counted on
-            // the CPU's bus accesses (the NMOS dummy cycles excluded).
+            // The whole 64 KB, one dot per byte: 256 x 256, the page down the
+            // side ($00xx at the top) and the low byte across. Execute comes
+            // from the profile; reads and writes are counted on the CPU's bus
+            // accesses (the NMOS dummy cycles excluded).
             bool heatOn = st.heat;
             if (ImGui::Checkbox("Count reads and writes", &heatOn)) send(host, Verb::Heat, 0, 0, heatOn);
             ImGui::SameLine();
             ImGui::SetNextItemWidth(em(7.0f));
-            ImGui::Combo("##layer", &heatLayer_, "execute\0read\0write\0");
-            std::array<uint64_t, 256> page{};
-            uint64_t hottestPage = 1;
-            if (heatLayer_ == 0) {
-                for (std::size_t pc = 0; pc < cycles_.size(); ++pc) page[pc >> 8] += cycles_[pc];
-            } else if (heat_.size() == 0x20000) {
-                const std::size_t base = heatLayer_ == 1 ? 0 : 0x10000;
-                for (std::size_t a = 0; a < 0x10000; ++a) page[a >> 8] += heat_[base + a];
-            }
-            for (const uint64_t c : page) hottestPage = std::max(hottestPage, c);
-            const float cell = std::max(4.0f, std::min(ImGui::GetContentRegionAvail().x,
-                                                       ImGui::GetContentRegionAvail().y) / 16.0f);
-            const ImVec2 origin = ImGui::GetCursorScreenPos();
-            ImDrawList* draw = ImGui::GetWindowDrawList();
-            for (int p = 0; p < 256; ++p) {
-                const ImVec2 a(origin.x + static_cast<float>(p % 16) * cell,
-                               origin.y + static_cast<float>(p / 16) * cell);
-                // Log scale: a loop body and the code around it are both visible.
-                const float heat = page[static_cast<std::size_t>(p)] == 0 ? 0.0f
-                    : 0.15f + 0.85f * std::log1p(static_cast<float>(page[static_cast<std::size_t>(p)])) /
-                                      std::log1p(static_cast<float>(hottestPage));
-                draw->AddRectFilled(a, ImVec2(a.x + cell - 1.0f, a.y + cell - 1.0f),
-                                    ImGui::GetColorU32(ImVec4(heat, heat * 0.45f, 0.10f + 0.10f * (1.0f - heat), 1.0f)));
-            }
-            ImGui::InvisibleButton("##heat", ImVec2(cell * 16.0f, cell * 16.0f));
-            if (ImGui::IsItemHovered()) {
-                const ImVec2 m = ImGui::GetIO().MousePos;
-                const int p = std::clamp(static_cast<int>((m.y - origin.y) / cell), 0, 15) * 16 +
-                              std::clamp(static_cast<int>((m.x - origin.x) / cell), 0, 15);
-                ImGui::SetTooltip("$%02Xxx: %llu %s", static_cast<unsigned>(p),
-                                  static_cast<unsigned long long>(page[static_cast<std::size_t>(p)]),
-                                  heatLayer_ == 0 ? "cycles" : heatLayer_ == 1 ? "reads" : "writes");
-                if (heatLayer_ == 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-                    page[static_cast<std::size_t>(p)]) {
-                    // Open the listing on the page's hottest instruction.
-                    std::size_t best = static_cast<std::size_t>(p) << 8;
-                    for (std::size_t pc = best; pc < best + 256; ++pc)
-                        if (cycles_[pc] > cycles_[best]) best = pc;
-                    showInListing(static_cast<uint16_t>(best));
+            if (ImGui::Combo("##layer", &heatLayer_, "execute\0read\0write\0")) heatPixelsAt_ = -3.0;
+            const auto count = [this](std::size_t address) -> uint64_t {
+                if (heatLayer_ == 0) return address < cycles_.size() ? cycles_[address] : 0;
+                const std::size_t at = (heatLayer_ == 1 ? 0u : 0x10000u) + address;
+                return at < heat_.size() ? heat_[at] : 0;
+            };
+            PomRenderer* renderer = pom1::renderer();
+            if (renderer && heatPixelsAt_ != reportAt_) {          // repaint when the report moved
+                heatPixelsAt_ = reportAt_;
+                uint64_t hottest = 1;
+                for (std::size_t a = 0; a < 0x10000; ++a) hottest = std::max(hottest, count(a));
+                const float scale = 1.0f / std::log1p(static_cast<float>(hottest));
+                heatPixels_.resize(0x10000);
+                for (std::size_t a = 0; a < 0x10000; ++a) {
+                    const uint64_t c = count(a);
+                    // Log scale: a loop body and the code around it are both visible.
+                    const float heat = c ? 0.25f + 0.75f * std::log1p(static_cast<float>(c)) * scale : 0.0f;
+                    heatPixels_[a] = c ? IM_COL32(static_cast<int>(255.0f * heat),
+                                                  static_cast<int>(120.0f * heat),
+                                                  static_cast<int>(40.0f * (1.0f - heat)), 255)
+                                       : IM_COL32(18, 18, 24, 255);
                 }
+                if (!heatTexture_) heatTexture_ = renderer->createTexture(256, 256, PomRenderer::Filter::Nearest);
+                renderer->updateTexture(heatTexture_, heatPixels_.data());
+            }
+            if (renderer && heatTexture_) {
+                const float side = std::max(64.0f, std::floor(std::min(ImGui::GetContentRegionAvail().x,
+                                                                       ImGui::GetContentRegionAvail().y)));
+                const ImVec2 origin = ImGui::GetCursorScreenPos();
+                ImGui::Image(renderer->asImTextureID(heatTexture_), ImVec2(side, side));
+                if (ImGui::IsItemHovered()) {
+                    const ImVec2 m = ImGui::GetIO().MousePos;
+                    const int lo = std::clamp(static_cast<int>((m.x - origin.x) * 256.0f / side), 0, 255);
+                    const int hi = std::clamp(static_cast<int>((m.y - origin.y) * 256.0f / side), 0, 255);
+                    const uint16_t address = static_cast<uint16_t>((hi << 8) | lo);
+                    const std::string* name = host.symbols ? host.symbols->find(address) : nullptr;
+                    ImGui::SetTooltip("$%04X %s: %llu %s", static_cast<unsigned>(address),
+                                      name ? name->c_str() : "",
+                                      static_cast<unsigned long long>(count(address)),
+                                      heatLayer_ == 0 ? "cycles" : heatLayer_ == 1 ? "reads" : "writes");
+                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) showInListing(address);
+                }
+            } else {
+                ImGui::TextDisabled("No renderer: the heat map needs a window.");
             }
             ImGui::EndTabItem();
         }

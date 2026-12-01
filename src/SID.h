@@ -87,6 +87,9 @@ public:
     /// tempo follows the emulation speed, not the audio device sample rate).
     /// Produced samples are pushed into an internal ring buffer that the
     /// audio callback drains.
+    /// Clock the chip without queueing what it renders (producer side only):
+    /// a Step Back replay must not be heard a second time.
+    void setOutputDiscarded(bool discard) { flushPendingCycles(); discardOutput_ = discard; }
     void advanceCycles(int cycles);
 
     /// The speed setting's factor k (HostPacing.h): at x2 the chip is clocked
@@ -210,6 +213,7 @@ private:
     /// swap) with the emulation thread parked. Deliberately NOT atomic —
     /// making it so would advertise a concurrency that does not exist.
     int pendingCycles = 0;
+    bool discardOutput_ = false;   // see setOutputDiscarded()
 
     /// Clock everything accumulated so far, then reset. Takes chipMutex, so
     /// callers must NOT already hold it.

@@ -311,6 +311,7 @@ constexpr CliFlagHelp kCliFlagHelp[] = {
     {'A', "--save-tape <path>",                 "Dump the deck on clean shutdown."},
     {'A', "--record-wav <path>",                "Record what the machine plays to a WAV, written on exit."},
     {'A', "--show <window>",                    "Open a window at start, by name (Debugger, Watch, Disassembly, Profiler...). Repeatable."},
+    {'A', "--trace <path>",                     "Headless: write every instruction executed, with its registers."},
     {'A', "--symbols <path>",                   "Load a label file for the disassembler and the debugger (GUI)."},
     {'A', "--save-tape-format <aci|wav|aiff>",  "Format for --save-tape."},
     {'A', "--save-tape-profile <auto|computer|phone>", "WAV/AIFF rendering (auto: aiff=phone)."},
@@ -461,6 +462,11 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& cleanExitOut)
         if (arg == "--show") {
             if (!needArg(i, "--show")) return std::nullopt;
             plan.showWindows.push_back(argv[++i]);
+            continue;
+        }
+        if (arg == "--trace") {
+            if (!needArg(i, "--trace")) return std::nullopt;
+            plan.tracePath = argv[++i];
             continue;
         }
         if (arg == "--symbols") {

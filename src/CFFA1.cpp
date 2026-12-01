@@ -104,6 +104,7 @@ void CFFA1::writeByte(uint16_t address, uint8_t value)
 
 uint8_t CFFA1::readRegister(uint8_t offset)
 {
+    ++hostTouches_;   // the program used this card (Step Back barrier, StepBack.h)
     switch (offset) {
     case RegDevCtrl: // AltStatus (same as Status)
         return ataStatus;
@@ -173,6 +174,7 @@ uint8_t CFFA1::readRegister(uint8_t offset)
 
 void CFFA1::writeRegister(uint8_t offset, uint8_t value)
 {
+    ++hostTouches_;   // the program used this card (Step Back barrier, StepBack.h)
     switch (offset) {
     case RegSetCSMask:
     case RegClearCSMask:

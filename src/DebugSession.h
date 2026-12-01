@@ -92,6 +92,10 @@ struct Command {
     Verb       verb = Verb::Continue;
     Breakpoint bp{};
     bool       on = false;
+    /// Verb::Trace only: let the queue grow instead of dropping past
+    /// kTraceCapacity. For a cycle-bounded headless run, whose driver drains
+    /// between runs it cannot interrupt; 8 bytes per instruction.
+    bool       unbounded = false;
 };
 
 /// The two commands every caller writes: arm one breakpoint, drop an owner's.
@@ -388,6 +392,7 @@ public:
         case Verb::Trace:
             if (c.on && !tracing_) { trace_.clear(); trace_.reserve(kTraceCapacity); traceDropped_ = 0; }
             tracing_ = c.on;
+            traceLimit_ = c.unbounded ? static_cast<std::size_t>(-1) : kTraceCapacity;
             break;
         case Verb::SetPc:           return Action::SetPc;
         case Verb::StepBack:        return Action::StepBack;
@@ -420,7 +425,7 @@ public:
         // The trace lists what EXECUTED: the instruction a stop lands on has
         // not run, and is traced when the machine resumes through it.
         if (tracing_ && !stop) {
-            if (trace_.size() < kTraceCapacity) trace_.push_back(r);
+            if (trace_.size() < traceLimit_) trace_.push_back(r);
             else ++traceDropped_;
         }
         return stop;
@@ -591,6 +596,7 @@ private:
     bool heatOn_ = false, tracing_ = false;
     std::vector<Regs> trace_;
     uint64_t traceDropped_ = 0;
+    std::size_t traceLimit_ = kTraceCapacity;
     std::vector<Regs> historyRing_;
     std::size_t historyHead_ = 0, historyCount_ = 0;
 };

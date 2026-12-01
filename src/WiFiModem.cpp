@@ -86,6 +86,7 @@ void WiFiModem::reset()
 
 uint8_t WiFiModem::readRegister(uint16_t address)
 {
+    ++hostTouches_;   // the program used this card (Step Back barrier, StepBack.h)
     std::lock_guard<decltype(modemMutex)> lock(modemMutex);
     uint16_t reg = address - kAciaBase;
 
@@ -133,6 +134,7 @@ uint8_t WiFiModem::readRegister(uint16_t address)
 
 void WiFiModem::writeRegister(uint16_t address, uint8_t value)
 {
+    ++hostTouches_;   // the program used this card (Step Back barrier, StepBack.h)
     std::lock_guard<decltype(modemMutex)> lock(modemMutex);
     uint16_t reg = address - kAciaBase;
 

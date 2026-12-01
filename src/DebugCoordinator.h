@@ -28,12 +28,19 @@
 #ifndef POM1_DEBUG_COORDINATOR_H
 #define POM1_DEBUG_COORDINATOR_H
 
+#include "A1IO_RTC.h"
+#include "CFFA1.h"
 #include "CassetteDevice.h"
 #include "DebugSession.h"
 // EmulationController.h is NOT included here: this header is included by
 // EmulationController.cpp, after it, and by nothing else.
 #include "Logger.h"
+#include "MicroSD.h"
+#include "PR40Printer.h"
+#include "SID.h"
 #include "StepBack.h"
+#include "TerminalCard.h"
+#include "WiFiModem.h"
 
 #include <algorithm>
 #include <array>
@@ -114,6 +121,16 @@ public:
         return true;
     }
 
+    /// Every use the program has made of the cards that talk to the host
+    /// (StepBack.h). The IEC drive rides the microSD's VIA, so that count is its.
+    uint64_t hostTouches() const
+    {
+        const Memory& m = *e_.memory;
+        return m.getMicroSD().hostTouches() + m.getCFFA1().hostTouches() +
+               m.getWiFiModem().hostTouches() + m.getTerminalCard().hostTouches() +
+               m.getA1IO_RTC().hostTouches() + m.getPR40().hostTouches();
+    }
+
     /// A key just reached the machine at `cycle` (stateMutex held). Step Back
     /// replays the recent ones at the cycle they arrived at.
     void noteKey(uint64_t cycle, char key)
@@ -189,7 +206,7 @@ private:
         in.movieActive     = e_.movie_.state() != movie::Session::State::Idle;
         in.tapeMoving      = e_.memory->getCassetteDevice().isPlaybackActive();
         in.telemetryArmed  = e_.memory->isTelemetryEnabled();
-        in.cards           = e_.memory->enabledCards();
+        in.hostCardUsed    = in.frameBeforeNow && stamp.hostTouches != hostTouches();
         if (const char* why = debug::stepBackRefusal(in)) { session_.setNote(why); return; }
 
         const std::vector<uint8_t> present = e_.memory->saveSnapshotToBuffer(e_.cpu.get());
@@ -223,6 +240,13 @@ private:
             e_.memory->clearWatchTrip();
             return e_.emulatedCycles_ == now;
         };
+        // The A1-SID is clocked through the replay but not heard a second time.
+        const bool sid = e_.memory->isSIDEnabled() || e_.memory->isSIDSpecialEditionEnabled();
+        if (sid) e_.memory->getSID().setOutputDiscarded(true);
+        struct Unmute {
+            Memory& memory; bool on;
+            ~Unmute() { if (on) memory.getSID().setOutputDiscarded(false); }
+        } unmute{*e_.memory, sid};
         const bool landed = replay(false, 0);
         const uint64_t instructions = session_.endReplay();
         if (landed && instructions > 0) {

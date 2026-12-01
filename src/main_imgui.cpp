@@ -7,6 +7,8 @@
 #include <vector>
 #include <mutex>
 #include <GLFW/glfw3.h>
+#include "Disassembler6502.h"
+#include "DebugSession.h"
 #include "Apple1Terminal.h"
 #include "POM1Build.h"
 #include "Utf8Path.h"
@@ -765,6 +767,62 @@ static bool dumpRgbaPng(const char* tag, const std::string& path,
 // two headless runs (e.g. --vram-noise ON vs OFF) land on the SAME game frame
 // regardless of host speed, which the title-screen-gated TMS9918 sprite tests
 // could not reach with wall-clock --paste.
+// --trace: the instruction trace of a headless run. The emulation only queues
+// (DebugSession.h); this drains the queue to the file between runs, with no
+// lock held while it writes.
+struct HeadlessTrace;
+static HeadlessTrace* g_headlessTrace = nullptr;
+
+struct HeadlessTrace {
+    EmulationController* emu = nullptr;
+    std::FILE* file = nullptr;
+    uint64_t lines = 0;
+
+    void open(EmulationController& e, const std::string& path)
+    {
+        file = pom1::fopenUtf8(path, "wb");
+        if (!file) { pom1::log().error("CLI", "--trace: cannot create " + path); return; }
+        emu = &e;
+        pom1::debug::Command c;
+        c.verb = pom1::debug::Verb::Trace; c.on = true; c.unbounded = true;
+        e.debugCommand(c);
+    }
+    void drain()
+    {
+        if (!file) return;
+        pom1::debug::Report report;
+        report.wantTrace = true;
+        emu->debugReport(report);
+        if (report.trace.empty()) return;
+        auto snap = std::make_unique<EmulationSnapshot>();
+        emu->copySnapshot(*snap);
+        char line[64];
+        for (const pom1::debug::Regs& r : report.trace) {
+            int len = 1;
+            pom1::debug::traceLine(r, line, sizeof line);
+            std::fprintf(file, "%s  %s\n", line,
+                         pom1::disassemble6502(snap->memory.data(), r.pc, len).c_str());
+        }
+        lines += report.trace.size();
+    }
+    ~HeadlessTrace()
+    {
+        if (!file) return;
+        drain();
+        std::fclose(file);
+        pom1::log().info("CLI", "--trace: " + std::to_string(lines) + " instructions written");
+        g_headlessTrace = nullptr;
+    }
+};
+
+/// runCyclesSync, then the trace drained: every counted run of the headless
+/// driver goes through here.
+static void runCounted(EmulationController& emu, uint64_t cycles)
+{
+    emu.runCyclesSync(cycles);
+    if (g_headlessTrace) g_headlessTrace->drain();
+}
+
 static void runCyclesWithTimedPastes(EmulationController& emu, uint64_t totalCycles,
                                      std::vector<pom1::CliTimedPaste> pastes)
 {
@@ -784,7 +842,7 @@ static void runCyclesWithTimedPastes(EmulationController& emu, uint64_t totalCyc
             continue;
         }
         if (p.cycle > done) {
-            emu.runCyclesSync(p.cycle - done);
+            runCounted(emu, p.cycle - done);
             done = p.cycle;
         }
         int sent = pom1::queueKeystrokes(emu, p.keys, kTimedPasteCap);
@@ -800,7 +858,7 @@ static void runCyclesWithTimedPastes(EmulationController& emu, uint64_t totalCyc
         pom1::log().info("CLI", m);
     }
     if (done < totalCycles)
-        emu.runCyclesSync(totalCycles - done);
+        runCounted(emu, totalCycles - done);
 }
 
 // --movie-play: replay an input movie on a Deterministic controller and judge
@@ -846,7 +904,7 @@ static int playMovieHeadless(EmulationController& emu, const pom1::CliPlan& plan
     uint64_t lastCycles = 0;
     const uint64_t frameCycles = POM1_CPU_CYCLES_PER_FRAME_1X_60HZ;
     while (snap->movieState == 2) {
-        emu.runCyclesSync(frameCycles);
+        runCounted(emu, frameCycles);
         emu.copySnapshot(*snap);
         if (snap->movieState == 2 && snap->movieCycles == lastCycles) {
             pom1::log().error("Movie", "--movie-play: the CPU stopped advancing mid-replay");
@@ -941,6 +999,11 @@ static int runHeadless(pom1::CliPlan& plan)
                                           : EmulationController::ExecutionMode::Live);
     if (deterministic)
         pom1::log().info("POM1", "deterministic run: the CPU advances only by counted cycles");
+    HeadlessTrace trace;   // after `emu`: it drains one last time before the machine goes
+    if (!plan.tracePath.empty()) {
+        trace.open(emu, plan.tracePath);
+        g_headlessTrace = &trace;
+    }
 
     // Machine config: apply the preset (RAM + cards + BASIC ROM) immediately —
     // no GUI deferred plug — then explicit --enable/--disable overrides, then
@@ -1138,7 +1201,7 @@ static int runHeadless(pom1::CliPlan& plan)
             runCyclesWithTimedPastes(emu, budget, plan.timedPastes);
         }
         else if (plan.dumpAfterCycles > 0)
-            emu.runCyclesSync(static_cast<uint64_t>(plan.dumpAfterCycles));
+            runCounted(emu, static_cast<uint64_t>(plan.dumpAfterCycles));
         else if (plan.dumpSettleMs > 0)
             std::this_thread::sleep_for(std::chrono::milliseconds(plan.dumpSettleMs));
         if (emu.isDramRefreshEnabled()) {
@@ -1190,7 +1253,7 @@ static int runHeadless(pom1::CliPlan& plan)
         runCyclesWithTimedPastes(emu, budget, plan.timedPastes);
     }
     else if (plan.exitAfterCycles > 0) {
-        emu.runCyclesSync(static_cast<uint64_t>(plan.exitAfterCycles));
+        runCounted(emu, static_cast<uint64_t>(plan.exitAfterCycles));
     }
 
     // Bounded run (--exit-after-cycles): the machine booted, every plugged card
@@ -1216,6 +1279,7 @@ static int runHeadless(pom1::CliPlan& plan)
     while (!g_headlessStop.load()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         maintainAudio(audio, savedAudioPeriod);
+        if (g_headlessTrace) g_headlessTrace->drain();
     }
     saveTapeOnExit(emu, plan);
     pom1::log().info("POM1", "headless shutdown");

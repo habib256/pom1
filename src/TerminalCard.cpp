@@ -119,6 +119,7 @@ void TerminalCard::setKeyInjector(KeyInjector injector)
 
 void TerminalCard::onDisplayWrite(uint8_t rawValue)
 {
+    ++hostTouches_;   // the program used this card (Step Back barrier, StepBack.h)
     std::lock_guard<decltype(cardMutex)> lock(cardMutex);
     if (!clientFd) return;
 
@@ -649,6 +650,7 @@ void TerminalCard::pollClient()
     if (FD_ISSET(clientFd, &readSet)) {
         char buf[256];
         int n = recv(clientFd, buf, sizeof(buf), 0);
+        if (n > 0) ++hostTouches_;   // bytes from the network are input the snapshot does not hold
         if (n < 0) {
             // Spurious readiness (WSAEWOULDBLOCK) — no data, keep the connection.
             if (WSAGetLastError() == WSAEWOULDBLOCK) return;
@@ -679,6 +681,7 @@ void TerminalCard::pollClient()
     if (pfd.revents & POLLIN) {
         uint8_t buf[256];
         ssize_t n = recv(clientFd, buf, sizeof(buf), 0);
+        if (n > 0) ++hostTouches_;   // bytes from the network are input the snapshot does not hold
         if (n < 0) {
             // Transient condition (spurious POLLIN, EINTR) — keep the connection.
             if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return;

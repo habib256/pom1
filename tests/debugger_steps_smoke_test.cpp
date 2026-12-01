@@ -326,6 +326,52 @@ int main()
         assert(emu->debugState().note == nullptr && snap(*emu)->emulatedCycles == here->emulatedCycles);
     }
 
+    // ---- 8: the host-card barrier ---------------------------------------------------
+    // A card that talks to the host no longer forbids Step Back by being
+    // plugged: only a stretch in which the program USED it is not replayed.
+    {
+        auto emu = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Live);
+        emu->stopCpu();
+        emu->setCardEnabled(pom1::CardId::MicroSD, true);
+        // $0400  INC $10 ; JMP $0400          (never touches the card)
+        // $0420  LDA $A000 ; JMP $0420        (reads the microSD's VIA, forever)
+        emu->writeMemoryBatch({{uint16_t{0x0400}, uint8_t{0xE6}}, {uint16_t{0x0401}, uint8_t{0x10}},
+                               {uint16_t{0x0402}, uint8_t{0x4C}}, {uint16_t{0x0403}, uint8_t{0x00}},
+                               {uint16_t{0x0404}, uint8_t{0x04}},
+                               {uint16_t{0x0420}, uint8_t{0xAD}}, {uint16_t{0x0421}, uint8_t{0x00}},
+                               {uint16_t{0x0422}, uint8_t{0xA0}}, {uint16_t{0x0423}, uint8_t{0x4C}},
+                               {uint16_t{0x0424}, uint8_t{0x20}}, {uint16_t{0x0425}, uint8_t{0x04}}});
+        emu->setRewindEnabled(true);
+        const auto runUntilFrames = [&emu](uint16_t at, std::size_t more) {
+            const std::size_t base = emu->getRewindStatus().frameCount;
+            emu->jumpTo(at);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (emu->getRewindStatus().frameCount < base + more &&
+                   std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            emu->stopCpu();
+            assert(emu->getRewindStatus().frameCount >= base + more);
+        };
+
+        runUntilFrames(0x0400, 3);
+        const auto here = snap(*emu);
+        emu->stepCpu(1);
+        go(*emu, Verb::StepBack);
+        if (emu->debugState().note) std::printf("    note: %s\n", emu->debugState().note);
+        assert(emu->debugState().note == nullptr && "plugged but unused: no obstacle");
+        assert(snap(*emu)->emulatedCycles == here->emulatedCycles);
+
+        runUntilFrames(0x0420, 3);
+        const auto used = snap(*emu);
+        emu->stepCpu(1);
+        const auto ahead = snap(*emu);
+        go(*emu, Verb::StepBack);
+        assert(emu->debugState().note != nullptr && "the stretch used the card: not replayed");
+        assert(snap(*emu)->emulatedCycles == ahead->emulatedCycles && "and nothing moved");
+        (void)used;
+        std::printf("[8] host-card barrier: idle microSD steps back, a used one refuses\n");
+    }
+
     std::printf("debugger_steps_smoke: OK\n");
     return 0;
 }
