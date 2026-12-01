@@ -20,7 +20,7 @@
   ],
   "metric_ceilings": {
     "controller_lines": 3418,
-    "controller_public_methods": 206,
+    "controller_public_methods": 205,
     "mainwindow_lines": 17435,
     "memory_lines": 4081,
     "memory_public_methods": 190,

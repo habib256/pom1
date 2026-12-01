@@ -3265,6 +3265,13 @@ if(POM1_SANITIZE)
     message(STATUS "POM1: test timeouts scaled x30 for the sanitizer build")
 endif()
 
+# -- host_pacing_law: the speed setting speeds up the sound too ----------------
+# src/HostPacing.h on the two sources that obey it, with no device and no clock:
+# one emulated second is 1/k host seconds of samples, for the cassette's live
+# queue and for the A1-SID. measured_cpu_rate_smoke holds the end-to-end half --
+# x2 stays x2 while the ACI makes sound, counted in ACI edges.
+pom1_add_smoke_test(test_host_pacing_law host_pacing_law_test.cpp host_pacing_law)
+
 # -- debug_edit_decisions_smoke: what a Memory Viewer edit is reported as -------
 # Pure header. A viewer edit is a deposit on the bus, like `D012: C1` at the
 # Monitor prompt; when the byte does not read back the user is told who answered.

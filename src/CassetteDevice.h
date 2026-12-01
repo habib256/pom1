@@ -160,9 +160,7 @@ public:
     /// Cleared the moment REW reaches index 0 (armed-at-start state).
     bool isRewinding() const { return rewinding; }
     bool isAudioAvailable() const { return audioAvailable; }
-    bool isHardwareAccurateLiveAudio() const { return hardwareAccurateLiveAudio; }
     double getQueuedAudioSeconds() const;
-    void setHardwareAccurateLiveAudio(bool enabled);
     void setLiveAudioTimebaseHz(uint32_t hz);
 
     /// Drop any pending live-audio samples (the queue recording feedback
@@ -357,7 +355,6 @@ private:
 
 private:
     bool audioAvailable = false;
-    bool hardwareAccurateLiveAudio = false;
     uint32_t liveAudioTimebaseHz = kRealtimeAudioTimebaseHz;
     /// Live output sample rate (set by AudioDevice after negotiation).
     /// Defaults to kWavFileSampleRate so existing callers still work before
