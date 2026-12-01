@@ -240,14 +240,6 @@ double CassetteDevice::getQueuedAudioSeconds() const
     return static_cast<double>(queuedSamples) / static_cast<double>(audioOutputSampleRate);
 }
 
-void CassetteDevice::setHardwareAccurateLiveAudio(bool enabled)
-{
-    if (hardwareAccurateLiveAudio != enabled) {
-        clearLiveAudioState();
-    }
-    hardwareAccurateLiveAudio = enabled;
-}
-
 void CassetteDevice::setLiveAudioTimebaseHz(uint32_t hz)
 {
     liveAudioTimebaseHz = std::max<uint32_t>(1, hz);
@@ -511,9 +503,12 @@ void CassetteDevice::queueAudioSegment(uint32_t cycles, bool level)
         return;
     }
 
-    const uint32_t liveTimebaseHz = hardwareAccurateLiveAudio ? liveAudioTimebaseHz : kRealtimeAudioTimebaseHz;
+    // The PACED clock (HostPacing.h): at x2 a cycle is worth half the samples,
+    // so one host second of emulation queues one host second of sound. At the
+    // crystal's fixed rate the queue filled twice as fast as it drained and the
+    // pacing loop's brake held the whole machine at x1.
     const double totalSamples = audioSampleRemainder +
-        (static_cast<double>(cycles) * static_cast<double>(audioOutputSampleRate) / static_cast<double>(liveTimebaseHz));
+        (static_cast<double>(cycles) * static_cast<double>(audioOutputSampleRate) / static_cast<double>(liveAudioTimebaseHz));
     const uint32_t sampleCount = static_cast<uint32_t>(totalSamples);
     audioSampleRemainder = totalSamples - static_cast<double>(sampleCount);
 

@@ -96,7 +96,6 @@ void SnapshotPublisher::publish(Memory& mem, const M6502& cpu, bool cpuRunning)
     snapshot.cassettePlaybackArmed             = cassette.isPlaybackArmed();
     snapshot.cassetteRewinding                 = cassette.isRewinding();
     snapshot.cassetteAudioAvailable            = cassette.isAudioAvailable();
-    snapshot.cassetteHardwareAccurateLiveAudio = cassette.isHardwareAccurateLiveAudio();
     snapshot.cassettePlaybackPaused            = cassette.isPlaybackPaused();
     snapshot.cassetteAudioStreamMode           = cassette.isAudioStreamMode();
     snapshot.cassetteQueuedAudioSeconds        = cassette.getQueuedAudioSeconds();

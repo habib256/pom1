@@ -54,6 +54,48 @@ contient que des corrections courtes.
 - `CLAUDE.md` et `doc/TESTING.md` annonçaient `controller_public_methods` à 203 ;
   la baseline est à 206 depuis les movies (1.9.8).
 
+### Repris de POM2 — lot B : x2 accélère aussi le son, et x2 reste x2
+
+**Le défaut, mesuré.** Réglée sur x2, la machine tournait à x1 dès que
+l'interface cassette produisait du son — 1 023 214 Hz pour une cible de
+2 045 514, comptés en fronts de l'ACI — pendant que la barre d'état affichait
+2 045 482 Hz. Deux défauts pour un symptôme.
+
+- **Loi de cadence hôte** (`src/HostPacing.h`, repris de POM2) : une source
+  sonore rend le temps ÉMULÉ, et le facteur de vitesse k n'intervient qu'à la
+  conversion en échantillons hôte. À x2 on entend la machine x1 jouée deux fois
+  plus vite — une bande lue vite : tempo ET hauteur.
+- **Cassette.** Le son en direct des accès `$C0xx` était converti au rythme du
+  quartz. L'horloge cadencée lui était bien transmise à chaque tranche
+  (`setLiveAudioTimebaseHz`), mais elle ne servait que derrière un
+  interrupteur, `hardwareAccurateLiveAudio`, que rien n'allumait. À x2 sa file
+  se remplissait deux fois plus vite qu'elle ne se vidait, et le frein d'avance
+  audio de la boucle de cadence retenait toute la machine. L'horloge cadencée
+  est maintenant LA conversion ; l'interrupteur et ses trois accesseurs
+  disparaissent. Après correction : 2 045 874 Hz, file à 6 ms au plus (27 avant).
+- **A1-SID.** libresidfp était configuré pour `quartz → fréquence hôte` quelle
+  que soit la vitesse : à x2 il produisait deux fois les échantillons que la
+  sortie consomme, l'anneau de 16 384 se remplissait en 370 ms et un échantillon
+  sur deux était jeté. `SID::setHostPacing(k)` rend à `fréquence hôte / k`. Le
+  contrôleur ne le pousse que si la carte est branchée, pour ne pas construire
+  la puce (120 ms la première fois).
+- **Le débit mesuré compte le temps retenu.** `getMeasuredCpuHz()` ne chargeait
+  aucun temps au frein audio — le commentaire le disait « borné et bénin ». Il
+  ne l'était pas : c'est ce qui affichait x2 à un x1 réel.
+
+Tests : `host_pacing_law` (la loi pure, la file de la cassette et le nombre
+d'échantillons du SID pour une seconde émulée, à x0,5, x1 et x2 — sans
+périphérique audio ni horloge) ; `measured_cpu_rate_smoke` gagne la moitié de
+bout en bout, avec un service audio qui vide ses sources en temps réel : le
+débit réel par comptage des fronts de l'ACI, et l'accord du débit mesuré avec
+lui. **Non écouté** : la justesse du son à x2 n'a été vérifiée qu'en nombre
+d'échantillons, pas à l'oreille.
+
+`controller_public_methods` BAISSE, 206 → 205 (`setHardwareAccurateLiveAudio`
+n'avait aucun appelant). `HostPacing.h` vient d'un brouillon laissé par une
+session précédente dans un worktree ; son commentaire affirmait que la
+cassette « n'avait jamais eu le problème », ce que la mesure dément.
+
 ### Repris de POM2 — lot A : les défauts que POM2 avait déjà corrigés chez lui
 
 Chacun vient d'un défaut que POM2 a rencontré, puis retrouvé ici à la lecture

@@ -22,6 +22,7 @@
 #include "TMS9918.h"
 #include "TelemetryPort.h"   // complete type for memory->getTelemetryPort()
 #include "CassetteDevice.h"  // complete type for memory->getCassetteDevice()
+#include "HostPacing.h"
 #include "Logger.h"
 #include "ThreadGuard.h"
 
@@ -805,20 +806,7 @@ void EmulationController::runEmulationSlice(double elapsedSeconds)
     // isn't full yet (the normal case at x1, where the host is far faster than
     // an Apple-1), and charging only the running slices would report the burst
     // rate -- tens of MHz -- as the sustained one.
-    //
-    // One path still escapes it: the emulation loop's live-audio-lead throttle
-    // `continue`s without entering this function at all, so a long tape
-    // playback under-charges time and reads slightly high. Bounded and benign
-    // -- MAX speed skips that throttle entirely (so the one mode that DISPLAYS
-    // the raw number is unaffected), and at x1/x2 an over-estimate can only
-    // suppress the "(real ...)" warning, never invent one.
-    measuredTimeAccum_ += elapsedSeconds;
-    if (measuredTimeAccum_ >= kMeasuredWindowSec) {
-        measuredCpuHz_.store(measuredCycleAccum_ / measuredTimeAccum_,
-                             std::memory_order_relaxed);
-        measuredCycleAccum_ = 0.0;
-        measuredTimeAccum_ = 0.0;
-    }
+    chargeMeasuredWindow(elapsedSeconds);
 
     const double cyclesPerSecond = pom1CyclesPerSecond(cpf);   // x1 = the crystal, exactly
     emulationCycleBudget += cyclesPerSecond * elapsedSeconds;
@@ -851,7 +839,12 @@ void EmulationController::runEmulationSlice(double elapsedSeconds)
     bool termClearScreen = false;
     {
         std::lock_guard<PriorityMutex> lock(stateMutex);
+        // Host pacing law (HostPacing.h): sound follows the PACED clock. The SID
+        // only when plugged — getSID() builds the chip, 120 ms the first time.
         memory->getCassetteDevice().setLiveAudioTimebaseHz(static_cast<uint32_t>(std::max(1.0, cyclesPerSecond)));
+        if (memory->isSIDEnabled())
+            memory->getSID().setHostPacing(pom1::hostPacingForCyclesPerFrame(
+                executionSpeedCyclesPerFrame.load(), POM1_CPU_CYCLES_PER_FRAME_1X_60HZ));
         drainKeyboard();
 
         // Lock-step: the CPU is parked at an end-frame marker until the harness
@@ -990,6 +983,17 @@ void EmulationController::runEmulationSlice(double elapsedSeconds)
     }
 }
 
+void EmulationController::chargeMeasuredWindow(double elapsedSeconds)
+{
+    measuredTimeAccum_ += elapsedSeconds;
+    if (measuredTimeAccum_ >= kMeasuredWindowSec) {
+        measuredCpuHz_.store(measuredCycleAccum_ / measuredTimeAccum_,
+                             std::memory_order_relaxed);
+        measuredCycleAccum_ = 0.0;
+        measuredTimeAccum_ = 0.0;
+    }
+}
+
 void EmulationController::pumpEmulationMainThread(double deltaSeconds)
 {
 #if POM1_IS_WASM
@@ -1087,7 +1091,10 @@ void EmulationController::emulationLoop()
         }
         if (!maxSpeed && queuedAudioSeconds > kMaxLiveAudioLeadSeconds) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            lastTick = clock::now();
+            // Held time counts: left out, the status bar read x2 at a real x1.
+            const auto held = clock::now();
+            chargeMeasuredWindow(std::chrono::duration<double>(held - lastTick).count());
+            lastTick = held;
             continue;
         }
 

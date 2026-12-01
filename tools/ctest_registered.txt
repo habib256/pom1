@@ -178,3 +178,4 @@ utf8_paths_smoke
 utf8_paths_sync
 file_safety_smoke
 debug_edit_decisions_smoke
+host_pacing_law

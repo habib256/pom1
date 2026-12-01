@@ -116,13 +116,6 @@ void EmulationController::clearTapeCapture()
     publisher.publish(*memory, *cpu, runRequested.load());
 }
 
-void EmulationController::setHardwareAccurateLiveAudio(bool enabled)
-{
-    std::lock_guard<PriorityMutex> lock(stateMutex);
-    memory->getCassetteDevice().setHardwareAccurateLiveAudio(enabled);
-    publisher.publish(*memory, *cpu, runRequested.load());
-}
-
 void EmulationController::setCassetteVolume(float volume)
 {
     // No stateMutex: CassetteDevice::setVolume() only writes to a

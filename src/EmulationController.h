@@ -515,7 +515,6 @@ public:
     void seekTapeRelative(double deltaSeconds);
     void ejectTape();
     void clearTapeCapture();
-    void setHardwareAccurateLiveAudio(bool enabled);
     void setCassetteVolume(float volume);
     // Arm recording on the tape deck without waiting for the first CPU
     // $C000 toggle. Used by the cassette deck's REC key and the CLI
@@ -763,6 +762,7 @@ private:
     std::atomic<double> measuredCpuHz_ { 0.0 };
     double measuredCycleAccum_ = 0.0;
     double measuredTimeAccum_ = 0.0;
+    void chargeMeasuredWindow(double elapsedSeconds);   // emulation thread only
     /// Averaging window. Long enough that slice jitter cancels, short enough
     /// that the reading follows a program's phases.
     static constexpr double kMeasuredWindowSec = 0.5;

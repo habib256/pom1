@@ -52,7 +52,6 @@ struct EmulationSnapshot
     bool cassettePlaybackArmed = false;
     bool cassetteRewinding = false;
     bool cassetteAudioAvailable = false;
-    bool cassetteHardwareAccurateLiveAudio = true;
     bool cassettePlaybackPaused = false;
     bool cassetteAudioStreamMode = false;
     double cassetteQueuedAudioSeconds = 0.0;

@@ -89,6 +89,13 @@ public:
     /// audio callback drains.
     void advanceCycles(int cycles);
 
+    /// The speed setting's factor k (HostPacing.h): at x2 the chip is clocked
+    /// twice as many cycles per host second, so it must render at half the
+    /// host rate or it produces twice the samples the device pulls — the ring
+    /// fills and every other sample is dropped. Cheap when k is unchanged, so
+    /// the emulation thread may call it on every slice. Emulation thread only.
+    void setHostPacing(double k);
+
     /// AudioSource — called from the audio callback thread. Mono float32
     /// samples in [-1, +1] at 44.1 kHz. Drains the ring buffer; outputs
     /// silence on underrun (audio thread faster than emulation).
@@ -159,6 +166,7 @@ private:
     // setChipModel() early-out, written under chipMutex in rebuildChip().
     std::atomic<ChipModel> currentModel { ChipModel::MOS6581 };
     int outputRate = kSampleRate;
+    double hostPacing_ = 1.0;   // see setHostPacing(); guarded by chipMutex
 
     /// Shadow of the last value written to each register. libresidfp does
     /// not expose its internal register file (intentional — see header
@@ -192,6 +200,7 @@ private:
     /// Clock everything accumulated so far, then reset. Takes chipMutex, so
     /// callers must NOT already hold it.
     void flushPendingCycles();
+    double renderRateLocked() const;   // host rate / k, capped (chipMutex held)
 
     /// Clock `cycles` into the chip and push the produced samples to the ring.
     /// chipMutex must already be held.

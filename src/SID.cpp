@@ -2,6 +2,7 @@
 // Copyright (C) 2000-2026 Verhille Arnaud
 
 #include "SID.h"
+#include "HostPacing.h"
 #include "Logger.h"
 #include "SnapshotIO.h"
 
@@ -58,10 +59,28 @@ void SID::rebuildChip(ChipModel m)
     // indicate a corrupt vendored data table, i.e. a build problem).
     chip = std::make_unique<reSIDfp::SID>();
     chip->setChipModel(toUpstream(m));
-    chip->setSamplingParameters(kCpuClockHz, reSIDfp::DECIMATE,
-                                static_cast<double>(outputRate));
+    chip->setSamplingParameters(kCpuClockHz, reSIDfp::DECIMATE, renderRateLocked());
     chip->reset();
     currentModel.store(m, std::memory_order_relaxed);
+}
+
+double SID::renderRateLocked() const
+{
+    // The decimator needs a rate well under the chip clock: below about a
+    // third of x1 the paced rate would exceed it, so it is capped and the ring
+    // simply runs dry between samples, as it always did in slow motion.
+    constexpr uint32_t kMaxRenderRate = 192000;
+    const uint32_t paced = pom1::pacedRenderRate(static_cast<uint32_t>(outputRate), hostPacing_);
+    return static_cast<double>(paced < kMaxRenderRate ? paced : kMaxRenderRate);
+}
+
+void SID::setHostPacing(double k)
+{
+    if (k == hostPacing_) return;   // hostPacing_ is written here only, on this thread
+    flushPendingCycles();           // what was clocked so far belongs to the old pace
+    std::lock_guard<decltype(chipMutex)> lock(chipMutex);
+    hostPacing_ = k;
+    chip->setSamplingParameters(kCpuClockHz, reSIDfp::DECIMATE, renderRateLocked());
 }
 
 void SID::resetChip()
