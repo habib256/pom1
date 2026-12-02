@@ -11,6 +11,7 @@
 #include "Disassembler6502.h"
 #include "DisasmListing.h"
 #include "EmulationController.h"
+#include "FileBytes.h"
 #include "HeatmapView.h"
 #include "PomRenderer.h"
 #include "Symbols.h"
@@ -18,6 +19,7 @@
 
 #include "Logger.h"
 #include "imgui.h"
+#include "third_party/stb/stb_image_write.h"   // decl only; impl lives in main_imgui.cpp
 
 #include <algorithm>
 #include <sstream>
@@ -770,21 +772,29 @@ void DebuggerPanels_ImGui::renderProfilerWindow(bool* open, const Host& host)
 // down to the Apple-1's single flat 64 KB:
 //
 //   * a toolbar: the mode (how recent / how many), the three kinds as coloured
-//     chips — they are the legend — the fade, Clear, Freeze, Fit, Go to, and
-//     the hottest bytes since Clear;
-//   * zoom (wheel) down to the byte, its hex value in its cell; drag to pan;
-//     below a pixel a byte the map is MAX-POOLED (the hottest byte of each
-//     pixel wins);
+//     chips — they are the legend — the fade, Clear, Freeze, Fit, PNG, a View
+//     popup, the hottest bytes since Clear, and Go to;
+//   * zoom (wheel) down to the byte, its hex value in its cell and the
+//     symbols where they fall; drag to pan; Home to fit; a minimap while
+//     zoomed in (click it to move); below a pixel a byte the map is
+//     MAX-POOLED (the hottest byte of each pixel wins);
+//   * the zero page, the stack and the I/O page again, sixteen bytes a row,
+//     beside the map or under it: the same bytes, hovered, clicked and asked
+//     like the map's;
 //   * a status line, always: the byte under the pointer (or the selected one),
 //     its label, region, value, and its last read, write and execution — how
-//     long ago, how many times, and by which instruction;
-//   * click: select; double-click: the listing; right click: breakpoint, run
-//     to, stop on read / write, watch, the Memory Viewer, the last writer.
+//     long ago, how many times, and by which instruction; or the range;
+//   * click: select; shift-drag or shift-click: a range, in address order;
+//     double-click: the listing; right click: breakpoint, run to, stop on
+//     read / write, watch, the Memory Viewer, the last writer — on a range:
+//     watchpoints on every byte, zoom, the Monitor's `lo.hi`;
+//   * what the user chose is kept between sessions (ini/heatmap.settings).
 //
 // Draws and wires; the recording is AccessHeat.h and every decision about the
 // picture is HeatmapView.h, both pure and tested. The recording runs only
-// while this window is DRAWN — closed, collapsed or a hidden dock tab, the CPU
-// is handed nothing — and is cleared when the window shows again: what it held
+// while this window is DRAWN — closed, collapsed, a hidden dock tab or a frame
+// that draws no window at all, the CPU is handed nothing (heatmapFrame()) —
+// and is cleared when the window shows again: what it held
 // stopped at the hide, and a map with a hole in it must not pass for a live one.
 // Every size is a multiple of the live font size (the interface zoom).
 
@@ -800,6 +810,12 @@ ImU32 kindU32(int kind, float alpha = 1.0f)
 constexpr int kOrder[AccessHeat::kKinds] = {AccessHeat::Write, AccessHeat::Read, AccessHeat::Exec};
 constexpr const char* kChip[AccessHeat::kKinds] = {"Read", "Write", "Exec"};   // by Kind
 
+// A value is read on its cell: light ink, dark on a cell that flashes.
+ImU32 inkOn(uint32_t cell)
+{
+    return heatview::luma(cell) > 150 ? IM_COL32(12, 12, 16, 235) : IM_COL32(235, 235, 235, 220);
+}
+
 void ageText(double seconds, char* out, std::size_t size)
 {
     if (seconds < 1.0) std::snprintf(out, size, "%.0f ms ago", seconds * 1000.0);
@@ -810,67 +826,116 @@ void ageText(double seconds, char* out, std::size_t size)
 } // namespace
 
 struct DebuggerPanels_ImGui::Heatmap {
+    static constexpr bool kBottomUp = true;   // FT / Apple: $0000 at the bottom
+    static constexpr const char* kSettings = "ini/heatmap.settings";
+
     AccessHeat data;                     // the copy that is drawn
     bool recording = false;              // this window asked the CPU for heat
+    int  drawnFrame = -1;                // the last frame the window was drawn on
     bool frozen = false;
     bool atFit = true;                   // the view follows the window's size
-    static constexpr bool kBottomUp = true;   // FT / Apple: $0000 at the bottom
-    heatview::Style style;
+    heatview::Options opt;
+    bool optDirty = false;
     heatview::Transform xf;
-    float viewW = 0, viewH = 0;
     double refreshedAt = -1.0;
     bool repaint = true;
-    int pooledTo = 256;
-    std::vector<heatview::Cell> cells;
+    int pooledTo = 0, miniSide = 0;
+    std::vector<heatview::Cell> cells, work;   // every byte; then pooled for a texture
     std::vector<uint32_t> pixels;
     Texture* texture = nullptr;
-    bool selected = false, dragged = false;
-    uint16_t selAddr = 0, menuAddr = 0;
+    Texture* miniTexture = nullptr;
+
+    bool selected = false, ranged = false;
+    uint16_t selAddr = 0, anchor = 0, menuAddr = 0;
+    heatview::Range range;
+    bool menuRange = false;
+    enum class Press { None, Map, Range, Mini } press = Press::None;
+    bool dragged = false;
     char gotoText[8] = "";
     int hotKind = AccessHeat::Write;
     std::vector<heatview::Hot> hot;
+    std::string note;                    // "Saved …", for a few seconds
+    double noteUntil = 0.0;
+
+    // This frame: where things are, and the byte under the pointer.
+    ImVec2 area, origin, end;
+    float w = 0, ht = 0;
+    heatview::MagMetrics metrics;
+    heatview::MagLayout mag;
+    heatview::MiniMap mini;
+    bool hovered = false;
+    uint16_t hoverAddr = 0;
+
+    Heatmap();
+    void saveOptions();
+    void changed() { optDirty = true; repaint = true; }
+    void select(uint16_t address) { selAddr = address; selected = true; ranged = false; }
+    void click(uint16_t address);
+    bool toolbar(const Host& host);                 // true: centre the view on the selection
+    void pointer(const Host& host);
+    void paint(const Host& host);
+    void drawMap(const Host& host);
+    void drawPages(const Host& host);
+    void menu(DebuggerPanels_ImGui& panels, const Host& host);
+    void status(const Host& host);
+    void exportPng(const Host& host);
+    float sx(float cx) const { return origin.x + xf.toScreenX(cx); }
+    float sy(float cy) const { return origin.y + xf.toScreenY(cy); }
 };
+
+DebuggerPanels_ImGui::Heatmap::Heatmap()
+{
+    std::vector<uint8_t> bytes;
+    std::string error;                   // no file yet: the defaults
+    if (pom1::readFileBounded(kSettings, 4096, "heat map settings", bytes, error))
+        opt = heatview::parseOptions(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+}
+
+void DebuggerPanels_ImGui::Heatmap::saveOptions()
+{
+    optDirty = false;
+    const std::string text = heatview::optionsText(opt) + "\n";
+    std::error_code ec;
+    std::filesystem::create_directories(pom1::fsPath("ini"), ec);
+    std::string error;
+    if (!pom1::writeFileAtomic(std::string(kSettings), text.data(), text.size(), error))
+        pom1::log().warn("Heatmap", error);
+}
 
 DebuggerPanels_ImGui::DebuggerPanels_ImGui() = default;
 
 DebuggerPanels_ImGui::~DebuggerPanels_ImGui()
 {
-    // The renderer may already be gone at exit; then the texture went with it.
-    if (heatmap_ && heatmap_->texture)
-        if (PomRenderer* r = pom1::renderer()) r->destroyTexture(heatmap_->texture);
+    // The renderer may already be gone at exit; then the textures went with it.
+    PomRenderer* r = heatmap_ ? pom1::renderer() : nullptr;
+    if (r && heatmap_->texture) r->destroyTexture(heatmap_->texture);
+    if (r && heatmap_->miniTexture) r->destroyTexture(heatmap_->miniTexture);
 }
 
-void DebuggerPanels_ImGui::heatmapHidden(EmulationController& emulation)
+void DebuggerPanels_ImGui::heatmapFrame(EmulationController& emulation)
 {
-    if (!heatmap_ || !heatmap_->recording) return;
+    // Called at the top of every frame: the window was not drawn on the last
+    // one — closed, collapsed, a hidden tab, or nothing drawn at all (the
+    // profile chooser) — so the CPU stops paying for a map nobody sees.
+    if (!heatmap_ || !heatmap_->recording || heatmap_->drawnFrame >= ImGui::GetFrameCount() - 1) return;
     Command off;
     off.verb = Verb::Heat;
     emulation.debugCommand(off);
     heatmap_->recording = false;
 }
 
-void DebuggerPanels_ImGui::renderHeatmapWindow(bool* open, const Host& host)
+bool DebuggerPanels_ImGui::heatmapLive() const
 {
-    const bool drawn = ImGui::Begin("Memory Heatmap", open,
-                                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    if (!drawn || (open && !*open)) {
-        heatmapHidden(*host.emulation);
-        ImGui::End();
-        return;
-    }
-    if (!heatmap_) heatmap_ = std::make_unique<Heatmap>();      // 1.8 MB, on first use
-    Heatmap& h = *heatmap_;
-    EmulationController& emulation = *host.emulation;
-    if (!h.recording) {
-        send(host, Verb::Heat, 0, 0, true);
-        send(host, Verb::ClearHeat);
-        h.recording = true;
-        h.refreshedAt = -1.0;
-    }
-    const ImGuiIO& io = ImGui::GetIO();
-    const ImGuiStyle& ui = ImGui::GetStyle();
+    return heatmap_ && heatmap_->recording && !heatmap_->frozen &&
+           heatmap_->drawnFrame >= ImGui::GetFrameCount() - 1;
+}
 
-    // ── Toolbar: wraps when the window is narrow ────────────────────────────
+// ── Toolbar: wraps when the window is narrow ────────────────────────────────
+
+bool DebuggerPanels_ImGui::Heatmap::toolbar(const Host& host)
+{
+    const ImGuiStyle& ui = ImGui::GetStyle();
+    heatview::Style& style = opt.style;
     const float rowRight = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
     const auto next = [&](float width) {            // stay on the row if `width` still fits
         if (ImGui::GetItemRectMax().x + ui.ItemSpacing.x + width <= rowRight) ImGui::SameLine();
@@ -878,192 +943,320 @@ void DebuggerPanels_ImGui::renderHeatmapWindow(bool* open, const Host& host)
     const auto buttonW = [&](const char* label) {
         return ImGui::CalcTextSize(label).x + ui.FramePadding.x * 2.0f;
     };
-    if (ImGui::RadioButton("Recent", !h.style.cumulative)) { h.style.cumulative = false; h.repaint = true; }
+    if (ImGui::RadioButton("Recent", !style.cumulative)) { style.cumulative = false; changed(); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("How recently each byte was touched: it fades with age");
     next(buttonW("Count") + em(1.5f));
-    if (ImGui::RadioButton("Count", h.style.cumulative)) { h.style.cumulative = true; h.repaint = true; }
+    if (ImGui::RadioButton("Count", style.cumulative)) { style.cumulative = true; changed(); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("How many times each byte was touched since Clear");
     for (int kind : kOrder) {                       // the chips are the legend
         const auto k = static_cast<std::size_t>(kind);
         next(buttonW(kChip[kind]));
-        const bool on = h.style.show[k];
+        const bool on = style.show[k];
         ImGui::PushStyleColor(ImGuiCol_Button, kindU32(kind, on ? 0.80f : 0.18f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kindU32(kind, on ? 1.0f : 0.35f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, kindU32(kind, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_Text, on ? IM_COL32(0, 0, 0, 255) : IM_COL32(200, 200, 200, 255));
-        if (ImGui::Button(kChip[kind])) { h.style.show[k] = !on; h.repaint = true; }
+        if (ImGui::Button(kChip[kind])) { style.show[k] = !on; changed(); }
         ImGui::PopStyleColor(4);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show the bytes %s", heatview::kindName(kind));
     }
     next(em(8.0f));
-    ImGui::BeginDisabled(h.style.cumulative);
+    ImGui::BeginDisabled(style.cumulative);
     ImGui::SetNextItemWidth(em(8.0f));
-    if (ImGui::SliderFloat("##fade", &h.style.fadeSeconds, 0.05f, 10.0f, "fade %.2f s",
+    if (ImGui::SliderFloat("##fade", &style.fadeSeconds, heatview::kFadeMin, heatview::kFadeMax, "fade %.2f s",
                            ImGuiSliderFlags_Logarithmic))
-        h.repaint = true;
+        changed();
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("An access is at full colour when it happens and gone after this\n"
                           "much EMULATED time; what was touched since Clear keeps a dim tint");
     next(buttonW("Clear"));
-    if (ImGui::Button("Clear")) { send(host, Verb::ClearHeat); h.refreshedAt = -1.0; }
+    if (ImGui::Button("Clear")) { send(host, Verb::ClearHeat); refreshedAt = -1.0; }
     next(buttonW("Freeze") + em(1.5f));
-    ImGui::Checkbox("Freeze", &h.frozen);
+    ImGui::Checkbox("Freeze", &frozen);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keep this picture; the recording carries on underneath");
     next(buttonW("Fit"));
-    if (ImGui::Button("Fit")) h.atFit = true;
+    if (ImGui::Button("Fit")) atFit = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The whole map (Home)");
+    next(buttonW("PNG"));
+    if (ImGui::Button("PNG")) exportPng(host);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Save the map and the three pages to screenshots/");
+    next(buttonW("View"));
+    if (ImGui::Button("View")) ImGui::OpenPopup("##heatview");
     next(buttonW("Hottest"));
     if (ImGui::Button("Hottest")) ImGui::OpenPopup("##heathot");
     next(em(4.0f) + buttonW("Go to"));
     ImGui::SetNextItemWidth(em(4.0f));
-    bool go = ImGui::InputTextWithHint("##goto", "addr", h.gotoText, sizeof h.gotoText,
+    bool go = ImGui::InputTextWithHint("##goto", "addr", gotoText, sizeof gotoText,
                                        ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase |
                                        ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine(0.0f, ui.ItemInnerSpacing.x);
     go |= ImGui::Button("Go to");
     bool centre = false;
-    if (go && h.gotoText[0]) {
-        h.selAddr = static_cast<uint16_t>(std::strtoul(h.gotoText, nullptr, 16));
-        h.selected = centre = true;
+    if (go && gotoText[0]) {
+        select(static_cast<uint16_t>(std::strtoul(gotoText, nullptr, 16)));
+        centre = true;
     }
 
+    if (ImGui::BeginPopup("##heatview")) {
+        if (ImGui::MenuItem("Minimap", nullptr, &opt.minimap)) changed();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Zoomed in: the whole map in a corner, click it to move");
+        if (ImGui::MenuItem("Labels", nullptr, &opt.labels)) changed();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Zoomed in: the symbols, where they fall");
+        if (ImGui::MenuItem("Zero page, stack and I/O", nullptr, &opt.pages)) changed();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The three pages again, sixteen bytes a row");
+        if (ImGui::MenuItem("Trail", nullptr, &style.trail)) changed();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A byte touched since Clear keeps a dim tint");
+        ImGui::EndPopup();
+    }
     if (ImGui::BeginPopup("##heathot")) {
         ImGui::SetNextItemWidth(em(7.0f));
-        ImGui::Combo("##hotkind", &h.hotKind, "read\0written\0executed\0");
+        ImGui::Combo("##hotkind", &hotKind, "read\0written\0executed\0");
         ImGui::SameLine();
         ImGui::TextDisabled("most, since Clear");
-        h.hot = heatview::hottest(h.data, h.hotKind, 16);
-        if (h.hot.empty()) ImGui::TextDisabled("nothing yet");
-        for (const heatview::Hot& hot : h.hot) {
-            const std::string* name = host.symbols ? host.symbols->find(hot.address) : nullptr;
+        hot = heatview::hottest(data, hotKind, 16);
+        if (hot.empty()) ImGui::TextDisabled("nothing yet");
+        for (const heatview::Hot& one : hot) {
+            const std::string* name = host.symbols ? host.symbols->find(one.address) : nullptr;
             char label[96];
-            std::snprintf(label, sizeof label, "$%04X  %-16s %u", hot.address,
-                          name ? name->c_str() : "", hot.count);
-            if (ImGui::Selectable(label)) { h.selAddr = hot.address; h.selected = centre = true; }
+            std::snprintf(label, sizeof label, "$%04X  %-16s %u", one.address, name ? name->c_str() : "", one.count);
+            if (ImGui::Selectable(label)) { select(one.address); centre = true; }
         }
         ImGui::EndPopup();
     }
+    return centre;
+}
 
-    // ── Refresh: a 1.8 MB copy under the machine's lock, thirty times a second ──
-    const double nowTime = ImGui::GetTime();
-    if (!h.frozen && (h.refreshedAt < 0.0 || nowTime - h.refreshedAt > 1.0 / 30.0)) {
-        h.refreshedAt = nowTime;
-        debug::Report report;
-        report.heat = &h.data;
-        emulation.debugReport(report);
-        h.repaint = true;
-    }
+// ── The pointer: the map, its minimap, the three pages ──────────────────────
 
-    // ── The map ─────────────────────────────────────────────────────────────
-    const float statusH = ImGui::GetTextLineHeightWithSpacing() * 2.0f + ui.ItemSpacing.y;
-    const float gutter = ImGui::CalcTextSize("$FF ").x;
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float w = std::max(avail.x - gutter, em(4.0f)), ht = std::max(avail.y - statusH, em(4.0f));
-    const ImVec2 corner = ImGui::GetCursorScreenPos();
-    const ImVec2 origin(corner.x + gutter, corner.y);
-    if (h.atFit) h.xf = heatview::fit(w, ht);
-    else {
-        h.xf.scale = std::max(h.xf.scale, heatview::fit(w, ht).scale);
-        heatview::clampPan(h.xf, w, ht);
+void DebuggerPanels_ImGui::Heatmap::click(uint16_t address)
+{
+    if (ImGui::GetIO().KeyShift && selected) {          // shift-click: from the selected byte to this one
+        range = heatview::rangeOf(selAddr, address);
+        ranged = true;
+        return;
     }
-    h.viewW = w; h.viewH = ht;
-    if (centre) {
-        heatview::centreOn(h.xf, w, ht, h.selAddr, Heatmap::kBottomUp, std::max(h.xf.scale, em(1.4f)));
-        h.atFit = false;
-    }
+    const bool letGo = selected && !ranged && selAddr == address;   // a second click lets go
+    select(address);
+    selected = !letGo;
+}
+
+void DebuggerPanels_ImGui::Heatmap::pointer(const Host& host)
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    hovered = false;
+    const auto more = [&](uint16_t address) {            // what every byte answers, wherever it is drawn
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            select(address);
+            dragged = true;                              // the release that follows is not a click
+            if (host.reveal) host.reveal(true, address);
+        }
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+            menuAddr = address;
+            menuRange = ranged && range.holds(address);
+            ImGui::OpenPopup("##heatmenu");
+        }
+    };
 
     ImGui::SetCursorScreenPos(origin);
     ImGui::InvisibleButton("##heatmap", ImVec2(w, ht),
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
-    const bool hoveredItem = ImGui::IsItemHovered();
+    const bool over = ImGui::IsItemHovered();
     const ImVec2 mouse(io.MousePos.x - origin.x, io.MousePos.y - origin.y);
-    if (hoveredItem && io.MouseWheel != 0.0f) {
-        heatview::zoomAt(h.xf, w, ht, mouse.x, mouse.y, std::pow(1.25f, io.MouseWheel), em(4.0f));
-        h.atFit = h.xf.scale <= heatview::fit(w, ht).scale * 1.001f;
+    const bool onMini = mini.holds(mouse.x, mouse.y);
+    uint16_t under = 0;                                  // the byte under the pointer, held inside the map
+    heatview::hit(std::clamp(xf.toCanvasX(mouse.x), 0.0f, 255.9f), std::clamp(xf.toCanvasY(mouse.y), 0.0f, 255.9f),
+                  kBottomUp, under);
+    if (over && !onMini) {
+        if (io.MouseWheel != 0.0f) {
+            heatview::zoomAt(xf, w, ht, mouse.x, mouse.y, std::pow(1.25f, io.MouseWheel), em(4.0f));
+            atFit = xf.scale <= heatview::fit(w, ht).scale * 1.001f;
+        }
+        hovered = heatview::hit(xf.toCanvasX(mouse.x), xf.toCanvasY(mouse.y), kBottomUp, hoverAddr);
     }
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) h.dragged = false;
-    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
-        h.dragged = true;
-        h.xf.panX -= io.MouseDelta.x / h.xf.scaleX;
-        h.xf.panY -= io.MouseDelta.y / h.xf.scaleY;
-        heatview::clampPan(h.xf, w, ht);
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+        dragged = false;
+        press = onMini ? Press::Mini : io.KeyShift && !selected ? Press::Range : Press::Map;
+        anchor = under;
     }
-    uint16_t hoverAddr = 0;
-    const bool hovered = hoveredItem &&
-        heatview::hit(h.xf.toCanvasX(mouse.x), h.xf.toCanvasY(mouse.y), Heatmap::kBottomUp, hoverAddr);
-    if (hovered && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !h.dragged) {
-        h.selected = !(h.selected && h.selAddr == hoverAddr);      // a second click lets go
-        h.selAddr = hoverAddr;
+    const bool held = io.MouseDown[ImGuiMouseButton_Left];
+    const bool moving = held && ImGui::IsMouseDragging(ImGuiMouseButton_Left);
+    if (press == Press::Mini && held) {                  // click or drag in the minimap: go there
+        heatview::miniPan(mini, xf, w, ht, mouse.x, mouse.y);
+        atFit = false;
+    } else if (press == Press::Map && io.KeyShift && moving && !dragged) {
+        press = Press::Range;                            // shift-drag from a selected byte is a range too
     }
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-        h.selAddr = hoverAddr; h.selected = true;
-        if (host.reveal) host.reveal(true, hoverAddr);
+    if (press == Press::Range && moving) {
+        dragged = true;
+        range = heatview::rangeOf(anchor, under);
+        ranged = true;
+        selected = false;
+    } else if (press == Press::Map && moving) {
+        dragged = true;
+        xf.panX -= io.MouseDelta.x / xf.scaleX;
+        xf.panY -= io.MouseDelta.y / xf.scaleY;
+        heatview::clampPan(xf, w, ht);
     }
-    if (hovered && ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-        h.menuAddr = hoverAddr;
-        ImGui::OpenPopup("##heatmenu");
+    if (press != Press::None && !held) {                 // released
+        if (press != Press::Mini && !dragged && hovered) click(hoverAddr);
+        press = Press::None;
     }
+    if (hovered) more(hoverAddr);
 
-    // Paint: pooled when a byte is smaller than a pixel.
+    // The pages: a byte there is the same byte, selected and asked the same way.
+    if (mag.shown) {
+        const float side = 16.0f * mag.cell;
+        for (std::size_t i = 0; i < 3; ++i) {
+            ImGui::SetCursorScreenPos(ImVec2(area.x + mag.x[i], area.y + mag.y[i]));
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::InvisibleButton("##heatpage", ImVec2(side, side),
+                                   ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+            ImGui::PopID();
+            int grid = 0;
+            uint16_t address = 0;
+            if (!ImGui::IsItemHovered() ||
+                !heatview::magHit(mag, io.MousePos.x - area.x, io.MousePos.y - area.y, grid, address))
+                continue;
+            hovered = true;
+            hoverAddr = address;
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                click(address);
+            more(address);
+        }
+    }
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Home, false))
+        atFit = true;
+}
+
+// ── The textures: pooled when a byte is smaller than a pixel ────────────────
+
+void DebuggerPanels_ImGui::Heatmap::paint(const Host& host)
+{
     const auto pool = [](float s) { return s >= 1.0f ? 256 : std::max(1, static_cast<int>(256.0f * s)); };
-    const int pooledW = pool(h.xf.scaleX), pooledH = pool(h.xf.scaleY), pooled = pooledW * 1000 + pooledH;
+    const int pooledW = pool(xf.scaleX), pooledH = pool(xf.scaleY), pooled = pooledW * 1000 + pooledH;
+    const int side = mini.shown ? std::min(256, static_cast<int>(mini.x1 - mini.x0)) : 0;
     PomRenderer* renderer = pom1::renderer();
-    if (renderer && (h.repaint || pooled != h.pooledTo || !h.texture)) {
-        h.repaint = false;
-        h.pooledTo = pooled;
-        heatview::cells(h.data, host.snapshot ? host.snapshot->memory.data() : nullptr, h.style, h.cells);
-        heatview::maxPool(h.cells, pooledW, pooledH);
-        heatview::paint(h.cells, h.style.cumulative, Heatmap::kBottomUp, h.pixels);
-        if (!h.texture) h.texture = renderer->createTexture(256, 256, PomRenderer::Filter::Nearest);
-        renderer->updateTexture(h.texture, h.pixels.data());
-    }
+    if (!renderer || !(repaint || pooled != pooledTo || side != miniSide || !texture)) return;
+    repaint = false;
+    pooledTo = pooled;
+    miniSide = side;
+    heatview::cells(data, host.snapshot ? host.snapshot->memory.data() : nullptr, opt.style, cells);
+    work = cells;
+    heatview::maxPool(work, pooledW, pooledH);
+    heatview::paint(work, opt.style.cumulative, kBottomUp, pixels);
+    if (!texture) texture = renderer->createTexture(256, 256, PomRenderer::Filter::Nearest);
+    renderer->updateTexture(texture, pixels.data());
+    if (!side) return;
+    work = cells;
+    heatview::maxPool(work, side, side);
+    heatview::paint(work, opt.style.cumulative, kBottomUp, pixels);
+    if (!miniTexture) miniTexture = renderer->createTexture(256, 256, PomRenderer::Filter::Nearest);
+    renderer->updateTexture(miniTexture, pixels.data());
+}
 
+// ── The map ─────────────────────────────────────────────────────────────────
+
+void DebuggerPanels_ImGui::Heatmap::drawMap(const Host& host)
+{
+    PomRenderer* renderer = pom1::renderer();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 end(origin.x + w, origin.y + ht);
     dl->AddRectFilled(origin, end, IM_COL32(6, 7, 9, 255));
     dl->PushClipRect(origin, end, true);
-    const auto sx = [&](float cx) { return origin.x + h.xf.toScreenX(cx); };
-    const auto sy = [&](float cy) { return origin.y + h.xf.toScreenY(cy); };
-    if (renderer && h.texture)
-        dl->AddImage(renderer->asImTextureID(h.texture), ImVec2(sx(0.0f), sy(0.0f)),
+    if (renderer && texture)
+        dl->AddImage(renderer->asImTextureID(texture), ImVec2(sx(0.0f), sy(0.0f)),
                      ImVec2(sx(heatview::kCanvas), sy(heatview::kCanvas)));
     else
         dl->AddText(ImVec2(origin.x + em(0.5f), origin.y + em(0.5f)), IM_COL32(160, 160, 160, 255),
                     "No renderer: the heat map needs a window.");
 
+    // The bytes in view.
+    const float cellW = xf.scaleX, cellH = xf.scaleY;
+    const int x0 = std::max(0, static_cast<int>(xf.toCanvasX(0.0f)));
+    const int x1 = std::min(255, static_cast<int>(xf.toCanvasX(w)));
+    const int r0 = std::max(0, static_cast<int>(xf.toCanvasY(0.0f)));
+    const int r1 = std::min(255, static_cast<int>(xf.toCanvasY(ht)));
+    const auto pageOf = [](int row) { return kBottomUp ? 255 - row : row; };
+    const auto fx = [](int v) { return static_cast<float>(v); };
+
     // Zoomed in to the byte: its value in its cell, and a grid.
-    const float scale = h.xf.scale, cellW = h.xf.scaleX, cellH = h.xf.scaleY;
     const ImVec2 hexSize = ImGui::CalcTextSize("FF");
-    if (host.snapshot && cellW >= hexSize.x + 4.0f && cellH >= hexSize.y) {
-        const int x0 = std::max(0, static_cast<int>(h.xf.toCanvasX(0.0f)));
-        const int x1 = std::min(255, static_cast<int>(h.xf.toCanvasX(w)));
-        const int r0 = std::max(0, static_cast<int>(h.xf.toCanvasY(0.0f)));
-        const int r1 = std::min(255, static_cast<int>(h.xf.toCanvasY(ht)));
+    if (host.snapshot && cells.size() >= AccessHeat::kBytes && cellW >= hexSize.x + 4.0f && cellH >= hexSize.y) {
         for (int row = r0; row <= r1; ++row) {
-            const int page = Heatmap::kBottomUp ? 255 - row : row;
             for (int x = x0; x <= x1; ++x) {
-                const auto address = static_cast<std::size_t>((page << 8) | x);
+                const auto address = static_cast<std::size_t>((pageOf(row) << 8) | x);
                 char hex[4];
                 std::snprintf(hex, sizeof hex, "%02X", host.snapshot->memory[address]);
-                const ImVec2 at(sx(static_cast<float>(x) + 0.5f) - hexSize.x * 0.5f,
-                                sy(static_cast<float>(row) + 0.5f) - hexSize.y * 0.5f);
+                const ImVec2 at(sx(fx(x) + 0.5f) - hexSize.x * 0.5f, sy(fx(row) + 0.5f) - hexSize.y * 0.5f);
                 // A value cut by the edge reads as another value: whole, or not at all.
                 if (at.x < origin.x || at.x + hexSize.x > end.x) continue;
-                dl->AddText(at, IM_COL32(235, 235, 235, 220), hex);
+                dl->AddText(at, inkOn(heatview::compose(cells[address], opt.style.cumulative)), hex);
             }
         }
         for (int x = x0; x <= x1 + 1; ++x)
-            dl->AddLine(ImVec2(sx(static_cast<float>(x)), origin.y), ImVec2(sx(static_cast<float>(x)), end.y),
+            dl->AddLine(ImVec2(sx(fx(x)), origin.y), ImVec2(sx(fx(x)), end.y),
                         (x & 0x0F) ? IM_COL32(0, 0, 0, 90) : IM_COL32(255, 255, 255, 60));
         for (int row = r0; row <= r1 + 1; ++row)
-            dl->AddLine(ImVec2(origin.x, sy(static_cast<float>(row))), ImVec2(end.x, sy(static_cast<float>(row))),
-                        IM_COL32(0, 0, 0, 90));
+            dl->AddLine(ImVec2(origin.x, sy(fx(row))), ImVec2(end.x, sy(fx(row))), IM_COL32(0, 0, 0, 90));
+    }
+
+    // The range: its bytes in address order, a row at a time.
+    if (ranged) {
+        for (int row = r0; row <= r1; ++row) {
+            int c0 = 0, c1 = 0;
+            if (!heatview::rangeRow(range, pageOf(row), c0, c1)) continue;
+            const ImVec2 a(sx(fx(c0)), sy(fx(row))), b(sx(fx(c1 + 1)), std::max(sy(fx(row + 1)), sy(fx(row)) + 1.0f));
+            dl->AddRectFilled(a, b, IM_COL32(80, 230, 255, 56));
+            if (cellH >= 4.0f) dl->AddRect(a, b, IM_COL32(80, 230, 255, 200));
+        }
+        if (cellH < 4.0f) {                              // rows too thin to outline one by one
+            const int top = pageOf(range.hi >> 8), bottom = pageOf(range.lo >> 8);
+            dl->AddRect(ImVec2(sx(0.0f) - 1.0f, sy(fx(std::min(top, bottom))) - 1.0f),
+                        ImVec2(sx(heatview::kCanvas) + 1.0f, sy(fx(std::max(top, bottom) + 1)) + 1.0f),
+                        IM_COL32(80, 230, 255, 200));
+        }
+    }
+
+    // The symbols: a marker in the corner, the name above the value when there
+    // is room, the whole name on a flag for the byte in hand.
+    const heatview::LabelDraw labels =
+        opt.labels && host.symbols ? heatview::labelDraw(cellW, cellH, ImGui::GetFontSize()) : heatview::LabelDraw::None;
+    if (labels != heatview::LabelDraw::None) {
+        const float font = ImGui::GetFontSize(), small = font * 0.7f, margin = (cellH - font) * 0.5f;
+        const float tri = std::min(em(0.5f), std::min(cellW, cellH) * 0.35f);
+        for (int row = r0; row <= r1; ++row) {
+            for (int x = x0; x <= x1; ++x) {
+                const auto address = static_cast<uint16_t>((pageOf(row) << 8) | x);
+                const std::string* name = host.symbols->find(address);
+                if (!name) continue;
+                const ImVec2 a(sx(fx(x)), sy(fx(row))), b(sx(fx(x + 1)), sy(fx(row + 1)));
+                dl->AddTriangleFilled(ImVec2(a.x + 1.0f, a.y + 1.0f), ImVec2(a.x + 1.0f + tri, a.y + 1.0f),
+                                      ImVec2(a.x + 1.0f, a.y + 1.0f + tri), IM_COL32(120, 190, 255, 235));
+                const bool inHand = (hovered && hoverAddr == address) || (selected && selAddr == address);
+                if (inHand) {
+                    const ImVec2 size = ImGui::GetFont()->CalcTextSizeA(small, FLT_MAX, 0.0f, name->c_str());
+                    const float y = a.y - size.y - 4.0f >= origin.y ? a.y - size.y - 4.0f : b.y + 1.0f;   // above, else below
+                    const float left = std::max(origin.x, std::min(a.x, end.x - size.x - 8.0f));
+                    dl->AddRectFilled(ImVec2(left, y), ImVec2(left + size.x + 8.0f, y + size.y + 3.0f),
+                                      IM_COL32(16, 22, 36, 240), 3.0f);
+                    dl->AddRect(ImVec2(left, y), ImVec2(left + size.x + 8.0f, y + size.y + 3.0f),
+                                IM_COL32(120, 190, 255, 160), 3.0f);
+                    dl->AddText(ImGui::GetFont(), small, ImVec2(left + 4.0f, y + 1.5f), IM_COL32(170, 215, 255, 255),
+                                name->c_str());
+                } else if (labels == heatview::LabelDraw::Name) {
+                    dl->PushClipRect(ImVec2(a.x + tri + 2.0f, a.y), ImVec2(b.x - 1.0f, a.y + margin), true);
+                    dl->AddText(ImGui::GetFont(), small, ImVec2(a.x + tri + 3.0f, a.y + (margin - small) * 0.5f),
+                                IM_COL32(150, 205, 255, 230), name->c_str());
+                    dl->PopClipRect();
+                }
+            }
+        }
     }
 
     // Markers: the program counter, the stack pointer, the selection, the pointer.
     const auto outline = [&](uint16_t address, ImU32 colour) {
         float cx = 0, cy = 0;
-        heatview::cellOrigin(address, Heatmap::kBottomUp, cx, cy);
+        heatview::cellOrigin(address, kBottomUp, cx, cy);
         const float padX = std::max(0.0f, (em(0.35f) - cellW) * 0.5f);    // never smaller than a dot
         const float padY = std::max(0.0f, (em(0.35f) - cellH) * 0.5f);
         dl->AddRect(ImVec2(sx(cx) - padX - 1.0f, sy(cy) - padY - 1.0f),
@@ -1073,60 +1266,203 @@ void DebuggerPanels_ImGui::renderHeatmapWindow(bool* open, const Host& host)
         outline(host.snapshot->programCounter, IM_COL32(255, 255, 255, 255));
         outline(static_cast<uint16_t>(0x0100 | host.snapshot->stackPointer), IM_COL32(255, 220, 60, 255));
     }
-    if (h.selected) outline(h.selAddr, IM_COL32(80, 230, 255, 255));
+    if (selected) outline(selAddr, IM_COL32(80, 230, 255, 255));
     if (hovered) outline(hoverAddr, IM_COL32(255, 255, 255, 140));
+
+    // The minimap: the whole map, and a rectangle on what the view holds.
+    if (mini.shown) {
+        const ImVec2 a(origin.x + mini.x0, origin.y + mini.y0), b(origin.x + mini.x1, origin.y + mini.y1);
+        const float pad = std::floor(em(0.3f));
+        const ImVec2 pa(a.x - pad, a.y - pad), pb(b.x + pad, b.y + pad);
+        dl->AddRectFilled(pa, pb, IM_COL32(30, 33, 42, 222), em(0.35f));
+        if (renderer && miniTexture)
+            dl->AddImage(renderer->asImTextureID(miniTexture), a, b, ImVec2(0, 0), ImVec2(1, 1),
+                         IM_COL32(255, 255, 255, 238));
+        dl->AddRect(pa, pb, IM_COL32(255, 255, 255, 110), em(0.35f), 0, 1.2f);
+        float vx0 = 0, vy0 = 0, vx1 = 0, vy1 = 0;
+        heatview::miniView(mini, xf, w, ht, vx0, vy0, vx1, vy1);
+        vx1 = std::max(vx1, vx0 + 3.0f); vy1 = std::max(vy1, vy0 + 3.0f);       // never thinner than it can be seen
+        const ImVec2 va(origin.x + vx0, origin.y + vy0), vb(origin.x + vx1, origin.y + vy1);
+        dl->AddRectFilled(va, vb, IM_COL32(255, 214, 90, 46));
+        dl->AddRect(ImVec2(va.x - 2, va.y - 2), ImVec2(vb.x + 2, vb.y + 2), IM_COL32(0, 0, 0, 200), 2.0f, 0, 1.5f);
+        dl->AddRect(ImVec2(va.x - 1, va.y - 1), ImVec2(vb.x + 1, vb.y + 1), IM_COL32(255, 222, 100, 255), 2.0f, 0, 2.0f);
+        if (selected) {
+            float cx = 0, cy = 0;
+            heatview::cellOrigin(selAddr, kBottomUp, cx, cy);
+            const float k = (mini.x1 - mini.x0) / heatview::kCanvas;
+            dl->AddCircleFilled(ImVec2(a.x + (cx + 0.5f) * k, a.y + (cy + 0.5f) * k), em(0.18f),
+                                IM_COL32(80, 230, 255, 255));
+        }
+    }
     dl->PopClipRect();
 
     // The gutter: the page of each row, as often as the lines fit.
-    {
-        const float line = ImGui::GetTextLineHeight();
-        int step = 1;
-        while (step < 256 && static_cast<float>(step) * cellH < line * 1.3f) step *= 2;
-        dl->PushClipRect(corner, ImVec2(origin.x, end.y), true);
-        for (int page = 0; page < 256; page += step) {
-            float y = sy(static_cast<float>(Heatmap::kBottomUp ? 255 - page : page) + 0.5f) - line * 0.5f;
-            if (y < origin.y - line || y > end.y) continue;
-            if (page == 0 || page == 255) y = std::clamp(y, origin.y, end.y - line);   // the map's two ends stay readable
-            char label[8];
-            std::snprintf(label, sizeof label, "$%02X", page);
-            dl->AddText(ImVec2(corner.x, y), IM_COL32(150, 155, 165, 255), label);
-        }
-        dl->PopClipRect();
+    const float line = ImGui::GetTextLineHeight();
+    const float left = origin.x - ImGui::CalcTextSize("$FF ").x;
+    int step = 1;
+    while (step < 256 && fx(step) * cellH < line * 1.3f) step *= 2;
+    dl->PushClipRect(ImVec2(left, origin.y), ImVec2(origin.x, end.y), true);
+    for (int page = 0; page < 256; page += step) {
+        float y = sy(fx(pageOf(page)) + 0.5f) - line * 0.5f;
+        if (y < origin.y - line || y > end.y) continue;
+        if (page == 0 || page == 255) y = std::clamp(y, origin.y, end.y - line);   // the map's two ends stay readable
+        char label[8];
+        std::snprintf(label, sizeof label, "$%02X", page);
+        dl->AddText(ImVec2(left, y), IM_COL32(150, 155, 165, 255), label);
     }
+    dl->PopClipRect();
+}
 
-    // ── Right click ─────────────────────────────────────────────────────────
-    if (ImGui::BeginPopup("##heatmenu")) {
-        const uint16_t a = h.menuAddr;
-        const std::string* name = host.symbols ? host.symbols->find(a) : nullptr;
-        ImGui::TextDisabled("$%04X %s", a, name ? name->c_str() : "");
-        ImGui::Separator();
-        if (ImGui::MenuItem("Breakpoint here")) emulation.debugCommand(debug::breakAt(a));
-        if (ImGui::MenuItem("Run to here") && host.go) host.go(Verb::RunTo, a);
-        if (ImGui::MenuItem("Stop when written")) emulation.setCpuWatchpoint(a, false, true);
-        if (ImGui::MenuItem("Stop when read")) emulation.setCpuWatchpoint(a, true, false);
-        if (ImGui::MenuItem("Add to Watch") && watch_.add(a, WatchEntry::Format::Byte)) watchDirty_ = true;
-        ImGui::Separator();
-        if (ImGui::MenuItem("Show in Disassembly") && host.reveal) host.reveal(true, a);
-        if (ImGui::MenuItem("Show in Memory Viewer") && host.reveal) host.reveal(false, a);
-        for (int rw = 0; rw < 2; ++rw) {                     // who touched it last
-            const auto k = static_cast<std::size_t>(rw);
-            if (!h.data.stamp[k][a]) continue;
-            char item[48];
-            std::snprintf(item, sizeof item, "Go to its last %s: $%04X", rw ? "writer" : "reader",
-                          h.data.who[k][a]);
-            if (ImGui::MenuItem(item)) {
-                h.selAddr = h.data.who[k][a]; h.selected = true;
-                heatview::centreOn(h.xf, w, ht, h.selAddr, Heatmap::kBottomUp, std::max(scale, em(1.4f)));
-                h.atFit = false;
+// ── Zero page, stack, I/O: sixteen bytes a row ──────────────────────────────
+
+void DebuggerPanels_ImGui::Heatmap::drawPages(const Host& host)
+{
+    if (!mag.shown || cells.size() < AccessHeat::kBytes) return;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float cell = mag.cell, line = ImGui::GetTextLineHeight();
+    const float seam = cell >= 6.0f ? 1.0f : 0.0f;
+    const ImVec2 hexSize = ImGui::CalcTextSize("FF");
+    const bool values = host.snapshot && cell >= hexSize.x + 2.0f && cell >= hexSize.y;
+    const bool marks = opt.labels && host.symbols && cell >= em(0.7f);
+    const int tickEvery = cell >= line ? 1 : cell * 4.0f >= line ? 4 : 16;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const heatview::MagPage& page = heatview::magPages()[i];
+        const ImVec2 at(area.x + mag.x[i], area.y + mag.y[i]);
+        dl->AddText(ImVec2(at.x, at.y - metrics.caption), IM_COL32(170, 176, 190, 255), page.title);
+        for (int row = 0; row < 16; row += tickEvery) {
+            char tick[8];
+            std::snprintf(tick, sizeof tick, "$%X0", row);
+            dl->AddText(ImVec2(at.x - metrics.gutter, at.y + static_cast<float>(row) * cell + (cell - line) * 0.5f +
+                                                          (tickEvery > 1 ? (line - cell) * 0.5f : 0.0f)),
+                        IM_COL32(150, 155, 165, 255), tick);
+        }
+        for (int b = 0; b < 256; ++b) {
+            const auto address = static_cast<uint16_t>(page.base + b);
+            const ImVec2 a(at.x + static_cast<float>(b & 15) * cell, at.y + static_cast<float>(b >> 4) * cell);
+            const ImVec2 c(a.x + cell - seam, a.y + cell - seam);
+            dl->AddRectFilled(a, c, heatview::compose(cells[address], opt.style.cumulative));
+            if (values) {
+                char hex[4];
+                std::snprintf(hex, sizeof hex, "%02X", host.snapshot->memory[address]);
+                dl->AddText(ImVec2(a.x + (cell - seam - hexSize.x) * 0.5f, a.y + (cell - seam - hexSize.y) * 0.5f),
+                            inkOn(heatview::compose(cells[address], opt.style.cumulative)), hex);
+            }
+            if (marks && host.symbols->find(address)) {
+                const float tri = cell * 0.35f;
+                dl->AddTriangleFilled(a, ImVec2(a.x + tri, a.y), ImVec2(a.x, a.y + tri), IM_COL32(120, 190, 255, 235));
             }
         }
-        ImGui::EndPopup();
+        const auto outline = [&](uint16_t address, ImU32 colour) {
+            if ((address & 0xFF00) != page.base) return;
+            const ImVec2 a(at.x + static_cast<float>(address & 15) * cell, at.y + static_cast<float>((address >> 4) & 15) * cell);
+            dl->AddRect(ImVec2(a.x - 1.0f, a.y - 1.0f), ImVec2(a.x + cell - seam + 1.0f, a.y + cell - seam + 1.0f), colour);
+        };
+        if (host.snapshot) {
+            outline(host.snapshot->programCounter, IM_COL32(255, 255, 255, 255));
+            outline(static_cast<uint16_t>(0x0100 | host.snapshot->stackPointer), IM_COL32(255, 220, 60, 255));
+        }
+        if (selected) outline(selAddr, IM_COL32(80, 230, 255, 255));
+        if (hovered) outline(hoverAddr, IM_COL32(255, 255, 255, 170));
     }
+}
 
-    // ── Status: the byte under the pointer, else the selected one ───────────
-    ImGui::SetCursorScreenPos(ImVec2(corner.x, end.y + ui.ItemSpacing.y));
-    if (hovered || h.selected) {
-        const uint16_t a = hovered ? hoverAddr : h.selAddr;
+// ── Right click: a byte, or the range it lies in ────────────────────────────
+
+void DebuggerPanels_ImGui::Heatmap::menu(DebuggerPanels_ImGui& panels, const Host& host)
+{
+    if (!ImGui::BeginPopup("##heatmenu")) return;
+    EmulationController& emulation = *host.emulation;
+    const float closeUp = std::max(xf.scale, em(1.4f));
+    if (menuRange) {
+        const heatview::Range r = range;
+        const bool few = r.size() <= 256;                // a watchpoint a byte, each under the machine's lock
+        ImGui::TextDisabled("$%04X-$%04X  %zu bytes", r.lo, r.hi, r.size());
+        ImGui::Separator();
+        const auto each = [&](bool onRead, bool onWrite) {
+            for (std::size_t a = r.lo; a <= r.hi; ++a) {
+                if (onRead || onWrite) emulation.setCpuWatchpoint(static_cast<uint16_t>(a), onRead, onWrite);
+                else emulation.clearCpuWatchpoint(static_cast<uint16_t>(a));
+            }
+        };
+        if (ImGui::MenuItem("Stop when written", nullptr, false, few)) each(false, true);
+        if (ImGui::MenuItem("Stop when read", nullptr, false, few)) each(true, false);
+        if (ImGui::MenuItem("Clear its watchpoints", nullptr, false, few)) each(false, false);
+        if (!few) ImGui::TextDisabled("watchpoints: 256 bytes at most");
+        ImGui::Separator();
+        if (ImGui::MenuItem("Zoom on the range")) {
+            heatview::frameRange(xf, w, ht, r, kBottomUp, em(4.0f));
+            atFit = false;
+        }
+        char dump[32];
+        std::snprintf(dump, sizeof dump, "%04X.%04X", r.lo, r.hi);
+        char item[48];
+        std::snprintf(item, sizeof item, "Copy %s", dump);       // what the Monitor takes to dump it
+        if (ImGui::MenuItem(item)) ImGui::SetClipboardText(dump);
+        if (ImGui::MenuItem("Show in Memory Viewer") && host.reveal) host.reveal(false, r.lo);
+        if (ImGui::MenuItem("Forget the range")) ranged = false;
+        ImGui::EndPopup();
+        return;
+    }
+    const uint16_t a = menuAddr;
+    const std::string* name = host.symbols ? host.symbols->find(a) : nullptr;
+    ImGui::TextDisabled("$%04X %s", a, name ? name->c_str() : "");
+    ImGui::Separator();
+    if (ImGui::MenuItem("Breakpoint here")) emulation.debugCommand(debug::breakAt(a));
+    if (ImGui::MenuItem("Run to here") && host.go) host.go(Verb::RunTo, a);
+    if (ImGui::MenuItem("Stop when written")) emulation.setCpuWatchpoint(a, false, true);
+    if (ImGui::MenuItem("Stop when read")) emulation.setCpuWatchpoint(a, true, false);
+    if (ImGui::MenuItem("Add to Watch") && panels.watch_.add(a, WatchEntry::Format::Byte)) panels.watchDirty_ = true;
+    ImGui::Separator();
+    if (ImGui::MenuItem("Show in Disassembly") && host.reveal) host.reveal(true, a);
+    if (ImGui::MenuItem("Show in Memory Viewer") && host.reveal) host.reveal(false, a);
+    if (ImGui::MenuItem("Show on the map")) {
+        select(a);
+        heatview::centreOn(xf, w, ht, a, kBottomUp, closeUp);
+        atFit = false;
+    }
+    for (int rw = 0; rw < 2; ++rw) {                     // who touched it last
+        const auto k = static_cast<std::size_t>(rw);
+        if (!data.stamp[k][a]) continue;
+        char item[48];
+        std::snprintf(item, sizeof item, "Go to its last %s: $%04X", rw ? "writer" : "reader", data.who[k][a]);
+        if (ImGui::MenuItem(item)) {
+            select(data.who[k][a]);
+            heatview::centreOn(xf, w, ht, selAddr, kBottomUp, closeUp);
+            atFit = false;
+        }
+    }
+    ImGui::EndPopup();
+}
+
+// ── Status: the byte under the pointer, else the range, else the selection ──
+
+void DebuggerPanels_ImGui::Heatmap::status(const Host& host)
+{
+    const auto colourOf = [](int kind) {
+        const heatview::Rgb c = heatview::kindColour(kind);
+        return ImVec4(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, 1.0f);
+    };
+    const bool noted = !note.empty() && ImGui::GetTime() < noteUntil;
+    if (!hovered && ranged) {
+        const heatview::RangeTotals t = heatview::totals(data, range);
+        ImGui::Text("$%04X-$%04X", range.lo, range.hi);
+        ImGui::SameLine();
+        ImGui::TextDisabled("%zu bytes", range.size());
+        if (frozen) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1.0f), "FROZEN"); }
+        if (noted) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        bool first = true;
+        for (int kind : kOrder) {
+            const auto k = static_cast<std::size_t>(kind);
+            if (!first) ImGui::SameLine(0.0f, em(1.2f));
+            first = false;
+            if (!t.bytes[k]) { ImGui::TextDisabled("never %s", heatview::kindName(kind)); continue; }
+            ImGui::TextColored(colourOf(kind), "%s: %u bytes, %llux", heatview::kindName(kind), t.bytes[k],
+                               static_cast<unsigned long long>(t.count[k]));
+        }
+        return;
+    }
+    if (hovered || selected) {
+        const uint16_t a = hovered ? hoverAddr : selAddr;
         const std::string* name = host.symbols ? host.symbols->find(a) : nullptr;
         const heatview::Region* region = heatview::regionAt(a);
         ImGui::Text("$%04X", a);
@@ -1137,32 +1473,147 @@ void DebuggerPanels_ImGui::renderHeatmapWindow(bool* open, const Host& host)
             ImGui::SameLine();
             ImGui::Text("= $%02X (%u)", v, v);
         }
-        if (h.frozen) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1.0f), "FROZEN"); }
-        const uint32_t now = h.data.now();
+        if (frozen) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1.0f), "FROZEN"); }
+        if (noted) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        const uint32_t now = data.now();
         bool first = true;
         for (int kind : kOrder) {
             const auto k = static_cast<std::size_t>(kind);
             if (!first) ImGui::SameLine(0.0f, em(1.2f));
             first = false;
-            const uint32_t stamp = h.data.stamp[k][a];
+            const uint32_t stamp = data.stamp[k][a];
             if (!stamp) { ImGui::TextDisabled("never %s", heatview::kindName(kind)); continue; }
             char age[24];
             ageText(heatview::secondsBetween(stamp, now), age, sizeof age);
-            const heatview::Rgb c = heatview::kindColour(kind);
-            const ImVec4 colour(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, 1.0f);
             if (kind == AccessHeat::Exec)
-                ImGui::TextColored(colour, "%s %s, %ux", heatview::kindName(kind), age, h.data.count[k][a]);
+                ImGui::TextColored(colourOf(kind), "%s %s, %ux", heatview::kindName(kind), age, data.count[k][a]);
             else
-                ImGui::TextColored(colour, "%s %s by $%04X, %ux", heatview::kindName(kind), age,
-                                   h.data.who[k][a], h.data.count[k][a]);
+                ImGui::TextColored(colourOf(kind), "%s %s by $%04X, %ux", heatview::kindName(kind), age,
+                                   data.who[k][a], data.count[k][a]);
         }
-    } else {
-        ImGui::TextDisabled("Wheel: zoom   Drag: pan   Click: select   Double-click: listing   Right click: more");
-        ImGui::TextDisabled(h.frozen ? "FROZEN - the recording carries on underneath"
-                                     : "$0000 at the bottom, one row a page. White: PC. Yellow: SP.");
+        return;
     }
-    ImGui::End();
+    ImGui::TextDisabled("Wheel: zoom   Drag: pan   Shift-drag: range   Click: select   Double-click: listing   Right click: more");
+    if (noted) ImGui::TextDisabled("%s", note.c_str());
+    else ImGui::TextDisabled(frozen ? "FROZEN - the recording carries on underneath"
+                                    : "$0000 at the bottom, one row a page. White: PC. Yellow: SP.");
 }
 
+// ── PNG: the map and the three pages, to screenshots/ ───────────────────────
+
+void DebuggerPanels_ImGui::Heatmap::exportPng(const Host& host)
+{
+    const auto say = [&](const std::string& text) {
+        note = text;
+        noteUntil = ImGui::GetTime() + 6.0;
+        if (host.status) host.status(text);
+    };
+    if (cells.size() < AccessHeat::kBytes) { say("PNG: nothing drawn yet"); return; }
+    const heatview::Picture picture = heatview::exportPicture(cells, opt.style.cumulative, kBottomUp);
+    // Encoded in memory, then written like every file the user owns: whole or
+    // not at all, and through a UTF-8 path (stb's own fopen is narrow).
+    std::vector<unsigned char> png;
+    const auto sink = [](void* context, void* bytes, int size) {
+        auto& out = *static_cast<std::vector<unsigned char>*>(context);
+        const auto* from = static_cast<const unsigned char*>(bytes);
+        out.insert(out.end(), from, from + size);
+    };
+    if (!stbi_write_png_to_func(sink, &png, picture.width, picture.height, 4, picture.rgba.data(),
+                                picture.width * 4) || png.empty()) {
+        say("PNG: could not encode the picture");
+        return;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(pom1::fsPath("screenshots"), ec);
+    char path[64] = "";
+    for (int n = 1; n < 10000; ++n) {
+        std::snprintf(path, sizeof path, "screenshots/heatmap_%03d.png", n);
+        if (!std::filesystem::exists(pom1::fsPath(path), ec)) break;
+    }
+    std::string error;
+    if (pom1::writeFileAtomic(std::string(path), png.data(), png.size(), error)) say(std::string("Saved ") + path);
+    else say("PNG: " + error);
+}
+
+// ── The window ──────────────────────────────────────────────────────────────
+
+void DebuggerPanels_ImGui::renderHeatmapWindow(bool* open, const Host& host)
+{
+    const bool drawn = ImGui::Begin("Memory Heatmap", open,
+                                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (!drawn || (open && !*open)) {    // not drawn: heatmapFrame() stops the recording
+        ImGui::End();
+        return;
+    }
+    if (!heatmap_) heatmap_ = std::make_unique<Heatmap>();      // 1.8 MB, on first use
+    Heatmap& h = *heatmap_;
+    h.drawnFrame = ImGui::GetFrameCount();
+    if (!h.recording) {
+        send(host, Verb::Heat, 0, 0, true);
+        send(host, Verb::ClearHeat);
+        h.recording = true;
+        h.refreshedAt = -1.0;
+    }
+    const ImGuiStyle& ui = ImGui::GetStyle();
+    const bool centre = h.toolbar(host);
+
+    // Refresh: a 1.8 MB copy under the machine's lock, thirty times a second.
+    const double nowTime = ImGui::GetTime();
+    if (!h.frozen && (h.refreshedAt < 0.0 || nowTime - h.refreshedAt > 1.0 / 30.0)) {
+        h.refreshedAt = nowTime;
+        debug::Report report;
+        report.heat = &h.data;
+        host.emulation->debugReport(report);
+        h.repaint = true;
+    }
+
+    // Where things go: the pages beside or under the map, the status under all.
+    const float statusH = ImGui::GetTextLineHeightWithSpacing() * 2.0f + ui.ItemSpacing.y;
+    const float gutter = ImGui::CalcTextSize("$FF ").x;
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    const float areaW = std::max(avail.x, em(6.0f)), areaH = std::max(avail.y - statusH, em(4.0f));
+    h.area = ImGui::GetCursorScreenPos();
+    h.metrics.caption = ImGui::GetTextLineHeightWithSpacing();
+    h.metrics.gutter = gutter;
+    h.metrics.gap = em(0.8f);
+    h.metrics.minCell = std::floor(em(0.42f));
+    h.metrics.maxCell = std::floor(em(1.9f));
+    h.mag = heatview::MagLayout{};
+    h.mag.mapW = areaW; h.mag.mapH = areaH;
+    if (h.opt.pages) h.mag = heatview::layoutMag(areaW, areaH, h.metrics);
+    h.w = std::max(h.mag.mapW - gutter, em(4.0f));
+    h.ht = std::max(h.mag.mapH, em(4.0f));
+    h.origin = ImVec2(h.area.x + gutter, h.area.y);
+    h.end = ImVec2(h.origin.x + h.w, h.origin.y + h.ht);
+    if (h.atFit) h.xf = heatview::fit(h.w, h.ht);
+    else {
+        h.xf.scale = std::max(h.xf.scale, heatview::fit(h.w, h.ht).scale);
+        heatview::clampPan(h.xf, h.w, h.ht);
+    }
+    if (centre) {
+        heatview::centreOn(h.xf, h.w, h.ht, h.selAddr, Heatmap::kBottomUp, std::max(h.xf.scale, em(1.4f)));
+        h.atFit = false;
+    }
+    // The minimap keeps out of the selected byte's way — but not while it is
+    // being dragged in: it would jump from under the pointer.
+    float avoidX = -1.0f, avoidY = -1.0f;
+    if (h.selected && h.press != Heatmap::Press::Mini) {
+        float cx = 0, cy = 0;
+        heatview::cellOrigin(h.selAddr, Heatmap::kBottomUp, cx, cy);
+        avoidX = h.xf.toScreenX(cx + 0.5f); avoidY = h.xf.toScreenY(cy + 0.5f);
+    }
+    h.mini = h.opt.minimap ? heatview::miniMap(h.xf, h.w, h.ht, ImGui::GetFontSize(), avoidX, avoidY)
+                           : heatview::MiniMap{};
+
+    h.pointer(host);
+    h.paint(host);
+    h.drawMap(host);
+    h.drawPages(host);
+    h.menu(*this, host);
+    ImGui::SetCursorScreenPos(ImVec2(h.area.x, h.area.y + areaH + ui.ItemSpacing.y));
+    h.status(host);
+    if (h.optDirty && !ImGui::IsAnyMouseDown()) h.saveOptions();   // once the slider is let go
+    ImGui::End();
+}
 
 } // namespace pom1

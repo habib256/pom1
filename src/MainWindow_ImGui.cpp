@@ -521,6 +521,7 @@ bool MainWindow_ImGui::wantsContinuousRender() const
     // frames show the screen window at its windowed size.
     if (fullscreenExpand_.pending()) return true;
     if (statusTimer > 0.0f) return true;          // status-bar message fading
+    if (debugPanels.heatmapLive()) return true;   // the Memory Heatmap fades with emulated time
     if (screen && screen->hasPendingOutput()) return true;   // Apple-1 printing / boot
     // Card framebuffers: real change detection (GEN2 render() diff, TMS/GT
     // upload dirty-gate) stamps lastCardFbChangeTime. Full rate holds for a
@@ -584,7 +585,6 @@ bool MainWindow_ImGui::osWindowIsFullscreen() const
 // dockable Begin() — is unaffected: it runs at the top of render().
 void MainWindow_ImGui::renderRegisteredWindows()
 {
-    if (!showMemoryHeatmap) debugPanels.heatmapHidden(*emulation);   // its recording runs only while drawn
     for (const auto& d : windowRegistry()) {
         if (!d.render) continue;                       // bespoke block below
 #if POM1_IS_WASM
@@ -768,6 +768,7 @@ void MainWindow_ImGui::render()
     if (cliForcedFullscreen_ && !osWindowIsFullscreen())
         setOsFullscreen(true);
 
+    debugPanels.heatmapFrame(*emulation);   // its recording runs only while drawn: before any early return
     if (showProfileChooser) {
         renderProfileChooser();
         return;

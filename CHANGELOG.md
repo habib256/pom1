@@ -40,17 +40,72 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
   ne touche plus qu'au profil.
 - Les décisions du dessin sont dans `src/HeatmapView.h`, pur, testé par
   `heatmap_view` ; le CPU qui alimente l'enregistrement par
-  `debugger_steps_smoke` 5b. La fenêtre a été essayée par `--ui-event`
-  (molette, clic, clic droit) et relue sur captures.
+  `debugger_steps_smoke` 5b.
 - **Plafond relevé : `mainwindow_lines` 17265 → 17273.** Ce que ça achète : la
   fenêtre dans le registre (une ligne), son drapeau, son rendu, l'arrêt de
   l'enregistrement quand elle est fermée, l'entrée de menu, et le renvoi vers
   Disassembly / Memory Viewer. Le dessin lui-même (370 lignes) est dans
   `DebuggerPanels_ImGui.cpp`, hors de `MainWindow_*` : `sources_outside_test_devices`
   et le fan-out d'`EmulationController.h` ne bougent pas.
-- Non fait par rapport à POM2 : le minimap, la sélection d'une plage, l'export
-  PNG, les labels dessinés sur la carte, les grilles agrandies (page zéro,
-  pile, E/S) et la mémorisation des options entre deux sessions.
+- **Ce qui manquait par rapport à POM2 est fait** (décisions dans
+  `HeatmapView.h`, testées par `heatmap_view` §8-13) :
+  - **Minimap** : zoomé, toute la carte dans un coin avec le rectangle de ce
+    que la vue montre ; un clic ou un glisser dedans déplace la vue. Il passe
+    en bas à gauche quand l'octet sélectionné serait dessous.
+  - **Plage** : Maj-glisser (ou Maj-clic depuis l'octet sélectionné) prend les
+    octets d'une adresse à l'autre, dans l'ordre des ADRESSES. La ligne d'état
+    donne ses totaux par type ; clic droit : arrêt sur écriture / lecture de
+    chaque octet (256 au plus : un point d'arrêt par octet, chacun sous le
+    verrou de la machine), zoom sur la plage, copie de `0300.03FF` (ce que le
+    Monitor attend), Memory Viewer.
+  - **Labels** sur la carte, zoomé : un repère dans le coin de l'octet, le
+    nom au-dessus de la valeur quand il y a la place, le nom entier sur une
+    étiquette pour l'octet survolé ou sélectionné. Aucune valeur n'est cachée.
+  - **Page zéro, pile et E/S `$D0xx`** redessinées seize octets par ligne, à
+    droite de la carte (empilées, ou côte à côte si la fenêtre est large) ou
+    dessous si elle est étroite. Ce sont les mêmes octets : survol, clic,
+    double-clic et clic droit y répondent pareil. POM2 les loge dans la case
+    vide de sa colonne ROM ; l'Apple-1 n'a qu'un plan de 64 Ko, d'où cette
+    disposition.
+  - **PNG** : la carte à deux pixels par octet et les trois pages, dans
+    `screenshots/heatmap_NNN.png` (encodé en mémoire, écrit par
+    `writeFileAtomic`).
+  - **Options mémorisées** d'une session à l'autre (`ini/heatmap.settings`,
+    une ligne `clé=valeur` ; un mot inconnu est ignoré).
+  - Popup **View** (minimap, labels, pages, traînée), **Home** = Fit, valeurs
+    en encre sombre sur une case qui flashe.
+- **Corrigé : la carte ne se rafraîchissait qu'à 5 images/s** dès que la
+  souris ne bougeait plus (le plancher d'inactivité de l'interface), avec un
+  fondu d'une demi-seconde. Une carte vivante demande maintenant ses images
+  (`heatmapLive()` dans `wantsContinuousRender()`) : ~58 images/s mesurées,
+  BASIC en boucle.
+- **Corrigé : l'enregistrement continuait quand aucune fenêtre n'était
+  dessinée** (le sélecteur de profil). `heatmapFrame()` est appelée en tête de
+  CHAQUE image et arrête l'enregistrement dès qu'une image s'est passée sans
+  la fenêtre — fermée, repliée, onglet caché ou image qui ne dessine rien.
+  Vérifié à l'écran : repliée puis rouverte, les compteurs repartent de zéro.
+- **Plafond relevé : `mainwindow_lines` 17273 → 17274.** Ce que ça achète : la
+  ligne de `wantsContinuousRender()` ci-dessus. Tout le reste (≈ 480 lignes de
+  fenêtre) est dans `DebuggerPanels_ImGui.cpp` et `HeatmapView.h`.
+- **Canal de test `--ui-event`** : `F:drag:x:y:x2:y2` et `F:sdrag:…` (glisser,
+  avec Maj), `F:shot:NAME` (capture de l'image F dans `screenshots/NAME.png`)
+  et `F:deaf` (ImGui n'entend plus que les événements du script : la vraie
+  souris qui traverse la fenêtre faussait les essais). Tout ce qui précède a
+  été piloté avec : zoom, plage et son menu, clic dans une page, minimap,
+  glisser, Freeze, Hottest, Go to, double-clic, PNG, View — captures relues.
+- Non fait : les plans multiples de POM2 (MAIN / AUX / ROM, RamWorks), ses
+  rails de banque, sa loupe et son inspecteur — sans objet sur un Apple-1.
+
+### Movies — les deux chemins sans test
+
+- `input_movie_smoke` §6d2 : les quatre entrées qui mettent un FICHIER dans la
+  machine pendant un enregistrement (`loadBinary`, `loadHexDump`,
+  `loadBinaryToRam`, `loadSnapshot`) — le movie porte la machine, le rejeu a
+  les octets du fichier sans le fichier, et sans l'événement il diverge.
+- §6d3 : le movie plein. Après 268 changements séparés (30 Mo), la
+  modification suivante CLÔT l'enregistrement avant de s'appliquer : il reste
+  collectable, `parse()` l'accepte, la note dit pourquoi et par quoi, le rejeu
+  est fidèle, et un nouvel enregistrement repart proprement.
 
 ### Repris de POM2 — lot D : movies et snapshots
 

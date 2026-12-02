@@ -59,11 +59,15 @@ public:
     void renderWatchWindow(bool* open, const Host& host);
     void renderListingWindow(bool* open, const Host& host);
     void renderProfilerWindow(bool* open, const Host& host);
-    /// Windows > Tools > Memory Heatmap. The
-    /// recording runs only while the window is DRAWN: call heatmapHidden() on
-    /// every frame it is not (closed), or the CPU keeps paying for it.
+    /// Windows > Tools > Memory Heatmap. The recording runs only while the
+    /// window is DRAWN: call heatmapFrame() at the top of EVERY frame, whatever
+    /// that frame goes on to draw — it stops the recording once a frame went by
+    /// without the window, so the CPU never pays for a map nobody sees.
     void renderHeatmapWindow(bool* open, const Host& host);
-    void heatmapHidden(EmulationController& emulation);
+    void heatmapFrame(EmulationController& emulation);
+    /// The map is on screen and not frozen: it fades with EMULATED time, so
+    /// it needs frames even when nobody touches the mouse.
+    bool heatmapLive() const;
 
     /// The watch list's settings form (ini/ui.settings, key `debug_watch`).
     std::string watchText() const { return watch_.text(); }

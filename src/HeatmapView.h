@@ -3,7 +3,8 @@
 //
 // HeatmapView — how the Memory Heatmap is drawn, without ImGui or GL: the
 // colour of a byte, the fade, max-pooling, the named regions, the hottest
-// bytes and the zoom / pan transform. The window (DebuggerPanels_ImGui.cpp)
+// bytes, the zoom / pan transform, a range of bytes, the minimap, the three
+// magnified pages, where a label is drawn, the PNG and the saved options. The window (DebuggerPanels_ImGui.cpp)
 // paints with it, and `heatmap_view` pins it.
 //
 // The look is POM2's (MemoryHeatmapView.h), which keeps AppleWin FT's
@@ -24,6 +25,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace pom1::heatview {
@@ -190,6 +195,13 @@ inline uint32_t compose(const Cell& c, bool cumulative)
         b += ((255u - b) * f + 128u) >> 8;
     }
     return 0xFF000000u | (b << 16) | (g << 8) | r;
+}
+
+/// How bright a composed colour (0xAABBGGRR) is, 0-255 — the window writes a
+/// byte's value in dark ink on a cell that flashes, light ink otherwise.
+inline unsigned luma(uint32_t abgr)
+{
+    return ((abgr & 0xFF) * 77u + ((abgr >> 8) & 0xFF) * 150u + ((abgr >> 16) & 0xFF) * 29u) >> 8;
 }
 
 /// Max-pool the 256 x 256 cells for a view of outW x outH pixels (each at most
@@ -369,6 +381,326 @@ inline bool hit(float cx, float cy, bool bottomUp, uint16_t& address)
     const int page = bottomUp ? 255 - row : row;
     address = static_cast<uint16_t>((page << 8) | x);
     return true;
+}
+
+// ── A range of bytes ───────────────────────────────────────────────────────
+//
+// Shift-drag selects every byte from one address to another, in ADDRESS order
+// (as a Monitor dump `0300.03FF` names them), not a rectangle of the picture.
+
+struct Range {
+    uint16_t lo = 0, hi = 0;
+    std::size_t size() const { return static_cast<std::size_t>(hi - lo) + 1u; }
+    bool holds(uint16_t a) const { return a >= lo && a <= hi; }
+};
+inline Range rangeOf(uint16_t a, uint16_t b) { return {std::min(a, b), std::max(a, b)}; }
+
+/// The columns of `page` a range covers (false: none of that page).
+inline bool rangeRow(Range r, int page, int& x0, int& x1)
+{
+    if (page < (r.lo >> 8) || page > (r.hi >> 8)) return false;
+    x0 = page == (r.lo >> 8) ? (r.lo & 0xFF) : 0;
+    x1 = page == (r.hi >> 8) ? (r.hi & 0xFF) : 255;
+    return true;
+}
+
+/// What a range saw since Clear, per kind: how many of its bytes were touched
+/// and how many accesses that made.
+struct RangeTotals {
+    std::array<uint32_t, AccessHeat::kKinds> bytes{};
+    std::array<uint64_t, AccessHeat::kKinds> count{};
+};
+inline RangeTotals totals(const AccessHeat& heat, Range r)
+{
+    RangeTotals t;
+    for (std::size_t k = 0; k < AccessHeat::kKinds; ++k)
+        for (std::size_t a = r.lo; a <= r.hi; ++a)
+            if (const uint32_t n = heat.count[k][a]) { ++t.bytes[k]; t.count[k] += n; }
+    return t;
+}
+
+/// Zoom on a range: its pages fill the view (its columns too when it lies in
+/// one page), with a margin, never past `maxScale`.
+inline void frameRange(Transform& t, float w, float h, Range r, bool bottomUp, float maxScale)
+{
+    const int p0 = r.lo >> 8, p1 = r.hi >> 8;
+    const int c0 = p0 == p1 ? (r.lo & 0xFF) : 0, c1 = p0 == p1 ? (r.hi & 0xFF) : 255;
+    const float rows = static_cast<float>(p1 - p0 + 1), cols = static_cast<float>(c1 - c0 + 1);
+    const float least = fit(w, h).scale;
+    t.scale = std::clamp(0.85f * std::min(w / cols, h / rows), least, std::max(least, maxScale));
+    applyAspect(t, w, h);
+    const float top = static_cast<float>(bottomUp ? 255 - p1 : p0);
+    t.panX = static_cast<float>(c0) + cols * 0.5f - w * 0.5f / t.scaleX;
+    t.panY = top + rows * 0.5f - h * 0.5f / t.scaleY;
+    clampPan(t, w, h);
+}
+
+// ── Minimap ────────────────────────────────────────────────────────────────
+//
+// Zoomed in, an inset shows the whole map and a rectangle on what the view
+// holds; a click or a drag in it moves the view. It sits top right, and moves
+// bottom left when the selected byte would be under it.
+
+struct MiniMap {
+    bool shown = false;
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;   // in the view, pixels from its top-left corner
+    bool holds(float x, float y) const { return shown && x >= x0 && x < x1 && y >= y0 && y < y1; }
+};
+
+/// `em`: the UI font size. (avoidX, avoidY): a point of the view the inset
+/// must not cover (negative: none).
+inline MiniMap miniMap(const Transform& t, float w, float h, float em, float avoidX = -1.0f,
+                       float avoidY = -1.0f)
+{
+    MiniMap m;
+    const bool zoomed = kCanvas - w / t.scaleX > 0.5f || kCanvas - h / t.scaleY > 0.5f;
+    const float side = std::floor(std::clamp(std::min(w, h) * 0.30f, em * 6.0f, em * 12.0f));
+    const float margin = std::floor(em * 0.6f);
+    if (!zoomed || w < side * 2.2f || h < side * 1.6f) return m;      // it would hide the map it sums up
+    m.shown = true;
+    m.x1 = w - margin; m.x0 = m.x1 - side; m.y0 = margin; m.y1 = m.y0 + side;
+    if (avoidX >= m.x0 - margin && avoidX < m.x1 + margin && avoidY >= m.y0 - margin && avoidY < m.y1 + margin) {
+        m.x0 = margin; m.x1 = m.x0 + side; m.y1 = h - margin; m.y0 = m.y1 - side;
+    }
+    return m;
+}
+
+/// The rectangle of the minimap the view shows.
+inline void miniView(const MiniMap& m, const Transform& t, float w, float h,
+                     float& x0, float& y0, float& x1, float& y1)
+{
+    const float sx = (m.x1 - m.x0) / kCanvas, sy = (m.y1 - m.y0) / kCanvas;
+    x0 = m.x0 + std::clamp(t.toCanvasX(0.0f), 0.0f, kCanvas) * sx;
+    x1 = m.x0 + std::clamp(t.toCanvasX(w), 0.0f, kCanvas) * sx;
+    y0 = m.y0 + std::clamp(t.toCanvasY(0.0f), 0.0f, kCanvas) * sy;
+    y1 = m.y0 + std::clamp(t.toCanvasY(h), 0.0f, kCanvas) * sy;
+}
+
+/// Centre the view on the point of the map under (x, y) of the minimap.
+inline void miniPan(const MiniMap& m, Transform& t, float w, float h, float x, float y)
+{
+    const float cx = (x - m.x0) / (m.x1 - m.x0) * kCanvas, cy = (y - m.y0) / (m.y1 - m.y0) * kCanvas;
+    applyAspect(t, w, h);
+    t.panX = cx - w * 0.5f / t.scaleX;
+    t.panY = cy - h * 0.5f / t.scaleY;
+    clampPan(t, w, h);
+}
+
+// ── Magnified pages ────────────────────────────────────────────────────────
+//
+// A pixel a byte cannot show the three pages a 6502 program lives in: each is
+// drawn again as 16 x 16 cells, one a byte, in a hex dump's order ($x00 top
+// left, +0..F across, $x0 down). POM2 puts them in the empty box of its ROM
+// column; an Apple-1 has one flat 64 KB and no empty box, so they sit BESIDE
+// the map or UNDER it (layoutMag) — a docked window is as often wide as tall.
+
+struct MagPage { uint16_t base; const char* title; };
+// [B] Apple-1 Operation Manual (1976): the PIA answers the whole $D0xx page
+// (incomplete decoding) — the grid shows which alias a program uses.
+inline const std::array<MagPage, 3>& magPages()
+{
+    static const std::array<MagPage, 3> k = {{
+        {0x0000, "ZERO PAGE"}, {0x0100, "STACK"}, {0xD000, "I/O $D0xx"},
+    }};
+    return k;
+}
+
+/// The sizes the pages are laid out with, in pixels (multiples of the font).
+struct MagMetrics {
+    float caption = 0;   // the title line over a grid
+    float gutter = 0;    // the "$F0" ticks on its left
+    float gap = 0;       // between two grids, and between them and the map
+    float minCell = 0;   // under this a cell says nothing: no pages at all
+    float maxCell = 0;
+};
+
+struct MagLayout {
+    bool shown = false;
+    bool beside = true;                  // right of the map; else under it
+    bool across = false;                 // the three side by side; else stacked
+    float cell = 0;                      // a cell's side, whole pixels
+    float mapW = 0, mapH = 0;            // what is left to the map, from the area's top-left
+    std::array<float, 3> x{}, y{};       // each grid's first cell, from the area's top-left
+};
+
+/// The map and the pages in an area of w x h. Three arrangements: stacked on
+/// the map's right (a tall window), side by side on its right (a wide, short
+/// one), side by side under it. The pages never take more than 42 % of the
+/// side they are taken from. The largest cell wins, but the map's HEIGHT is
+/// what shows its 256 pages: going under it must buy a cell 1.4 times larger.
+inline MagLayout layoutMag(float w, float h, const MagMetrics& m)
+{
+    MagLayout l;
+    l.mapW = w; l.mapH = h;
+    const auto cap = [&](float c) { return std::min(std::floor(c), m.maxCell); };
+    const float across = 3.0f * m.gutter + 2.0f * m.gap;       // what three grids side by side add to 48 cells
+    const float stacked = cap(std::min((h - 3.0f * m.caption - 2.0f * m.gap) / 48.0f,
+                                       (w * 0.42f - m.gutter - m.gap) / 16.0f));
+    const float right = cap(std::min((h - m.caption) / 16.0f, (w * 0.42f - across - m.gap) / 48.0f));
+    const float under = cap(std::min((w - across) / 48.0f, (h * 0.42f - m.caption - m.gap) / 16.0f));
+    const float besideCell = std::max(stacked, right);
+    l.beside = besideCell >= m.minCell && under < besideCell * 1.4f;
+    l.across = !l.beside || right > stacked;
+    l.cell = l.beside ? besideCell : under;
+    if (l.cell < m.minCell) { l = MagLayout{}; l.mapW = w; l.mapH = h; return l; }
+    l.shown = true;
+    const float side = 16.0f * l.cell;
+    const float left = l.beside ? w - 3.0f * side - across : 0.0f;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const float n = static_cast<float>(i);
+        if (l.across) {
+            l.x[i] = left + m.gutter + n * (m.gutter + side + m.gap);
+            l.y[i] = l.beside ? m.caption : h - side;
+        } else {
+            l.x[i] = w - side;
+            l.y[i] = n * (m.caption + side + m.gap) + m.caption;
+        }
+    }
+    if (!l.beside)     l.mapH = h - side - m.caption - m.gap;
+    else if (l.across) l.mapW = left - m.gap;
+    else               l.mapW = w - side - m.gutter - m.gap;
+    return l;
+}
+
+/// The byte of grid `grid` under a point of the area (false: none).
+inline bool magHit(const MagLayout& l, float x, float y, int& grid, uint16_t& address)
+{
+    if (!l.shown) return false;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const float cx = (x - l.x[i]) / l.cell, cy = (y - l.y[i]) / l.cell;
+        if (cx < 0.0f || cy < 0.0f || cx >= 16.0f || cy >= 16.0f) continue;
+        grid = static_cast<int>(i);
+        address = static_cast<uint16_t>(magPages()[i].base + static_cast<int>(cy) * 16 + static_cast<int>(cx));
+        return true;
+    }
+    return false;
+}
+
+/// The grid that holds an address, and its cell's top-left corner (false: none).
+inline bool magCell(const MagLayout& l, uint16_t address, int& grid, float& x, float& y)
+{
+    if (!l.shown) return false;
+    for (std::size_t i = 0; i < 3; ++i) {
+        if ((address & 0xFF00) != magPages()[i].base) continue;
+        grid = static_cast<int>(i);
+        x = l.x[i] + static_cast<float>(address & 0x0F) * l.cell;
+        y = l.y[i] + static_cast<float>((address >> 4) & 0x0F) * l.cell;
+        return true;
+    }
+    return false;
+}
+
+// ── Labels on the map ──────────────────────────────────────────────────────
+
+/// What a labelled byte's cell can carry at this zoom: nothing (the cell is
+/// too small to read), a marker in its corner, or the marker and the name in
+/// the margin above the value. No value is ever hidden by a name.
+enum class LabelDraw { None, Marker, Name };
+inline LabelDraw labelDraw(float cellW, float cellH, float fontPx)
+{
+    if (cellW < fontPx * 0.9f || cellH < fontPx * 0.9f) return LabelDraw::None;
+    const float margin = (cellH - fontPx) * 0.5f;       // above the value
+    return margin >= fontPx * 0.7f + 2.0f ? LabelDraw::Name : LabelDraw::Marker;
+}
+
+// ── PNG ────────────────────────────────────────────────────────────────────
+
+/// The picture the PNG button saves: the map at two pixels a byte and, on its
+/// right, the three magnified pages at ten pixels a cell (3 x 160 + 2 gaps of
+/// 16 = the map's 512). Pixels are 0xAABBGGRR, row 0 at the top. `cells` are
+/// the UNPOOLED cells, address order.
+struct Picture {
+    int width = 0, height = 0;
+    std::vector<uint32_t> rgba;
+};
+inline constexpr int kPicturePx = 2, kPictureMargin = 16, kPictureCell = 10;
+inline Picture exportPicture(const std::vector<Cell>& cells, bool cumulative, bool bottomUp)
+{
+    Picture p;
+    const int map = 256 * kPicturePx, side = 16 * kPictureCell;
+    p.width = kPictureMargin + map + kPictureMargin + side + kPictureMargin;
+    p.height = kPictureMargin + map + kPictureMargin;
+    p.rgba.assign(static_cast<std::size_t>(p.width) * static_cast<std::size_t>(p.height), 0xFF110E0Du);
+    if (cells.size() < AccessHeat::kBytes) return p;
+    const auto fill = [&](int x0, int y0, int w, int h, uint32_t colour) {
+        for (int y = y0; y < y0 + h; ++y)
+            for (int x = x0; x < x0 + w; ++x)
+                p.rgba[static_cast<std::size_t>(y) * static_cast<std::size_t>(p.width) + static_cast<std::size_t>(x)] = colour;
+    };
+    for (int row = 0; row < 256; ++row) {
+        const int page = bottomUp ? 255 - row : row;
+        for (int x = 0; x < 256; ++x)
+            fill(kPictureMargin + x * kPicturePx, kPictureMargin + row * kPicturePx, kPicturePx, kPicturePx,
+                 compose(cells[static_cast<std::size_t>(page * 256 + x)], cumulative));
+    }
+    const int gx = kPictureMargin + map + kPictureMargin;
+    for (int g = 0; g < 3; ++g) {
+        const int gy = kPictureMargin + g * (side + kPictureMargin);
+        for (int i = 0; i < 256; ++i)                    // a dark seam between two cells
+            fill(gx + (i & 15) * kPictureCell, gy + (i >> 4) * kPictureCell, kPictureCell - 1, kPictureCell - 1,
+                 compose(cells[static_cast<std::size_t>(magPages()[static_cast<std::size_t>(g)].base + i)], cumulative));
+    }
+    return p;
+}
+
+// ── Options ────────────────────────────────────────────────────────────────
+
+/// Everything the window lets the user choose, kept between sessions as one
+/// line of "key=value" words (ini/heatmap.settings). An unknown word is
+/// skipped and a missing one keeps its default, so the format can grow. The
+/// fade is in whole milliseconds: a decimal point would be the host locale's.
+struct Options {
+    Style style;
+    bool minimap = true;   // the overview inset while zoomed in
+    bool labels = true;    // the symbols on the map, zoomed in
+    bool pages = true;     // the magnified zero page, stack and I/O page
+};
+inline constexpr float kFadeMin = 0.05f, kFadeMax = 10.0f;
+
+inline std::string optionsText(const Options& o)
+{
+    char text[192];
+    std::snprintf(text, sizeof text,
+                  "mode=%s fade_ms=%d write=%d read=%d exec=%d trail=%d minimap=%d labels=%d pages=%d",
+                  o.style.cumulative ? "count" : "recent",
+                  static_cast<int>(o.style.fadeSeconds * 1000.0f + 0.5f),
+                  o.style.show[AccessHeat::Write] ? 1 : 0, o.style.show[AccessHeat::Read] ? 1 : 0,
+                  o.style.show[AccessHeat::Exec] ? 1 : 0, o.style.trail ? 1 : 0,
+                  o.minimap ? 1 : 0, o.labels ? 1 : 0, o.pages ? 1 : 0);
+    return text;
+}
+
+inline Options parseOptions(std::string_view text)
+{
+    Options o;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        const std::size_t stop = std::min(text.find_first_of(" \t\r\n", at), text.size());
+        const std::string_view word = text.substr(at, stop - at);
+        at = stop + 1;
+        const std::size_t eq = word.find('=');
+        if (eq == std::string_view::npos) continue;
+        const std::string_view key = word.substr(0, eq), value = word.substr(eq + 1);
+        const bool on = value == "1";
+        if (key == "mode") o.style.cumulative = value == "count";
+        else if (key == "fade_ms") {
+            int ms = 0;
+            for (char c : value) {
+                if (c < '0' || c > '9' || ms > 100000) { ms = -1; break; }
+                ms = ms * 10 + (c - '0');
+            }
+            if (ms >= 0 && !value.empty())
+                o.style.fadeSeconds = std::clamp(static_cast<float>(ms) / 1000.0f, kFadeMin, kFadeMax);
+        }
+        else if (key == "write") o.style.show[AccessHeat::Write] = on;
+        else if (key == "read") o.style.show[AccessHeat::Read] = on;
+        else if (key == "exec") o.style.show[AccessHeat::Exec] = on;
+        else if (key == "trail") o.style.trail = on;
+        else if (key == "minimap") o.minimap = on;
+        else if (key == "labels") o.labels = on;
+        else if (key == "pages") o.pages = on;
+    }
+    return o;
 }
 
 } // namespace pom1::heatview
