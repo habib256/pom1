@@ -7,7 +7,9 @@
 //      refuses what is not a layout; a size nobody could have had is dropped;
 //   3. the store: saved, listed by name, replaced under the same name,
 //      forgotten — and nothing else in the folder is touched or listed;
-//   4. "Previous layout" flips between two arrangements and is never listed.
+//   4. "Previous layout" flips between two arrangements and is never listed;
+//   5. pinning: only a personal layout that exists, never a path, and a pin
+//      on a layout that was forgotten is no pin.
 
 #include "UserLayouts.h"
 
@@ -124,6 +126,30 @@ int main()
         assert(ul::load(dir, ul::kPrevious, got, error) && got.ini == b.ini && got.w == 0);
         assert(ul::keepPrevious(dir, a, error) && ul::load(dir, ul::kPrevious, got, error) && got.ini == a.ini);
         std::printf("[4] previous: kept, flipped, never listed\n");
+    }
+    // ---- 5: pinned --------------------------------------------------------------------
+    {
+        std::string error, slug;
+        assert(ul::pinned(dir).empty() && "nothing pinned to begin with");
+        assert(!ul::setPinned(dir, "no-such-layout", error) && !error.empty() && ul::pinned(dir).empty());
+        assert(!ul::setPinned(dir, "../layouts/zebra", error) && !ul::setPinned(dir, "_previous", error) &&
+               !ul::setPinned(dir, "Zebra", error) && "a slug of a personal layout, nothing else");
+        assert(ul::setPinned(dir, "zebra", error) && ul::pinned(dir) == "zebra");
+        assert(ul::list(dir).size() == 2 && "the pin is not a layout");
+        // Another one takes the pin; unpinning lets go.
+        assert(ul::save(dir, {"Second", 0, 0, ini}, slug, error) && ul::setPinned(dir, "second", error));
+        assert(ul::pinned(dir) == "second");
+        assert(ul::setPinned(dir, "", error) && ul::pinned(dir).empty());
+        // Forget the pinned layout: the pin dies with it.
+        assert(ul::setPinned(dir, "second", error) && ul::remove(dir, "second") && ul::pinned(dir).empty());
+        // A pin file someone damaged, or that names a path, pins nothing.
+        for (const char* damaged : {"", "\n", "../zebra\n", "Zebra\n", "zebra/..\n", "_previous\n"}) {
+            std::ofstream(root / "layouts" / "_pinned") << damaged;
+            assert(ul::pinned(dir).empty());
+        }
+        std::ofstream(root / "layouts" / "_pinned") << "zebra\r\n";
+        assert(ul::pinned(dir) == "zebra" && "a line end of either kind");
+        std::printf("[5] pinned: a personal layout that exists, never a path, gone with its layout\n");
     }
     std::error_code ec;
     fs::remove_all(root, ec);

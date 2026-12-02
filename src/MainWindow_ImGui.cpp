@@ -673,7 +673,7 @@ void MainWindow_ImGui::render()
     // load can raise window flags (showLoadDialog, showCassetteDeck, a card
     // panel) that this same frame must honour.
     processDroppedFiles();
-    // Drain a layout reset (Settings → Reset window layout). applyPendingLayout
+    // Drain a layout reset (Settings ▸ Layouts ▸ factory layout). applyPendingLayout
     // forces the factory geometry with ImGuiCond_Always while this is >0; once
     // it hits 0 the (kept) entries are dropped so normal FirstUseEver resumes.
     if (layoutResetForceFrames > 0) {

@@ -225,55 +225,7 @@ void MainWindow_ImGui::renderMenuBar()
                     "phosphor persistence + gamma, shadow mask, barrel, vignette\n"
                     "and brightness/contrast/saturation/hue. On by default;\n"
                     "all settings are remembered across sessions.");
-            if (ImGui::MenuItem("Save UI Windows Layout")) {
-                savePresetLayout(activePresetIndex);
-                setStatusMessage("UI windows layout saved for this preset", 2.5f);
-            }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip(
-                    "Snapshot the current desktop for THIS preset: every window's\n"
-                    "position + size AND which windows are open (tools, peripheral\n"
-                    "panels, tutorials, info/photo windows). The whole arrangement\n"
-                    "reappears when you return to this preset. Writes\n"
-                    "ini/imgui_preset_%02d.ini (geometry + open windows) + preset_%02d.size;\n"
-                    "copy those into ini_defaults/ to ship them as the default baseline.",
-                    activePresetIndex, activePresetIndex);
             drawLayoutsMenu();
-            if (ImGui::BeginMenu("Reset Windows Layout")) {
-                if (ImGui::MenuItem("This preset")) {
-                    resetActivePresetLayout();
-                }
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip(
-                        "Restore every window's size + position AND the main OS window\n"
-                        "to this preset's factory layout. Deletes the saved\n"
-                        "ini/imgui_preset_%02d.ini + preset_%02d.size for the active preset.",
-                        activePresetIndex, activePresetIndex);
-                if (ImGui::MenuItem("All presets")) {
-                    resetAllPresetLayouts();
-                }
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip(
-                        "Wipe every preset's saved layout (all ini/imgui_preset_NN.ini\n"
-                        "+ preset_NN.size), re-seed the factory defaults, and reset the\n"
-                        "active preset's windows now. Other presets revert on next load.");
-                ImGui::Separator();
-                if (ImGui::MenuItem("Docking only")) {
-                    wantDockLayoutRebuild = true;
-                    setStatusMessage("Dock layout reset to factory arrangement", 2.5f);
-                }
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip(
-                        "Rebuild ONLY the docked workspace, from the built-in arrangement\n"
-                        "(Apple 1 raster centre, card framebuffers + editors right,\n"
-                        "inspectors far right, consoles bottom). Floating windows, the\n"
-                        "open/closed set and the OS window size are left untouched —\n"
-                        "unlike the two entries above.\n"
-                        "NOTE: this is the CODE default, not this preset's shipped\n"
-                        "arrangement. To get that one back, use \"This preset\" above —\n"
-                        "it re-seeds the curated ini_defaults/ layout.");
-                ImGui::EndMenu();
-            }
             ImGui::Separator();
             ImGui::Text("Terminal Speed (chars/sec):");
             static int termSpeed = 60;

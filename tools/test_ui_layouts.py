@@ -2,8 +2,10 @@
 """ui_layouts -- Settings > Layouts, driven in the real window.
 
 Saves the arrangement on screen under a name, closes a window, applies the
-saved layout (the window comes back), then flips with "Previous layout" twice;
-finally a Reset can be taken back. Asserts on what the windows publish
+saved layout (the window comes back), flips with "Previous layout" twice;
+applies ANOTHER machine's arrangement on this one; changes machine through
+the command palette and takes its windows back with Previous layout; pins a
+layout, which then survives a machine change and a restart on another machine. Asserts on what the windows publish
 (src/UiProbe.h) and on the files in ini/layouts. See tools/pom1_ui.py.
 
 Exit codes: 0 pass, 1 fail, 77 skip (no display / no binary).
@@ -16,6 +18,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pom1_ui import Checks, NoDisplay, Ui, UiError  # noqa: E402
+
+GLFW_KEY_F9 = 298
 
 
 def open_layouts(ui):
@@ -73,8 +77,59 @@ def run(pom1, work):
         s = ui.press("layouts.Previous", settle=20)
         c.ok(heatmap_shown(s), "Previous layout again: back to the one with it")
 
-        # ── Forget ──────────────────────────────────────────────────────
+        # ── The machines' own arrangements are layouts too ──────────────
+        # A machine's arrangement says where ITS windows go and how large the
+        # main window is; a tool window it never mentions (the heat map) stays
+        # as it is — exactly as when the machine itself is changed. So the
+        # observable here is the main window's size.
+        s = open_layouts(ui)
+        c.eq(s["layouts.machines"], "13", "the thirteen machines are listed under yours")
+        here = int(s["ui.preset"])
+        ours = s["ui.display"]
+        other = 3 if here != 3 else 4
+        s = ui.press("layouts.machine.%d" % other, settle=30)
+        c.ok(s["ui.display"] != ours, "another machine's arrangement, applied here: its main window (%s -> %s)" % (ours, s["ui.display"]))
+        c.eq(s["ui.preset"], str(here), "and the MACHINE has not changed")
         open_layouts(ui)
+        s = ui.press("layouts.Previous", settle=30)
+        c.eq(s["ui.display"], ours, "Previous layout takes it back")
+
+        # ── A machine change brings that machine's windows ──────────────
+        def change_machine(query):
+            time.sleep(0.4)
+            ui.key(GLFW_KEY_F9)                # the command palette
+            ui.run(["0:text:" + query], settle=8)
+            return ui.run(["0:enter"], settle=40)
+
+        s = change_machine("Bare Apple-1")
+        c.eq(s["ui.preset"], "3", "the palette changed the machine")
+        c.ok(s["ui.display"] != ours, "the bare Apple-1 comes with its own main window (%s)" % s["ui.display"])
+        open_layouts(ui)
+        s = ui.press("layouts.Previous", settle=30)
+        c.eq(s["ui.display"], ours, "Previous layout: the arrangement of before the machine change")
+        c.eq(s["ui.preset"], "3", "on the new machine, which stays")
+
+        # ── Pinned: the same windows whatever the machine ───────────────
+        s = open_layouts(ui)
+        s = ui.press("layouts.pin.work-bench", settle=10)
+        c.eq(s["layouts.pinned"], "work-bench", "pin")
+        ui.click(600.0, 700.0)
+        s = change_machine("Briel 2003")
+        c.eq(s["ui.preset"], "6", "another machine")
+        c.eq(s["ui.display"], ours, "pinned: the layout came along instead of that machine's own")
+        c.ok(heatmap_shown(s), "with its windows")
+
+    pinned_display = ours
+    # ── A second launch, on yet another machine: still pinned ───────────
+    with Ui(pom1, work, ["--preset", "4"], fresh=False) as ui:
+        s = ui.state(settle=60)
+        c.eq(s["ui.preset"], "4", "started on the machine asked for")
+        c.ok(heatmap_shown(s), "the pinned layout is applied at start, with no --show")
+        c.eq(s["ui.display"], pinned_display, "at the size it was saved at")
+        s = open_layouts(ui)
+        s = ui.press("layouts.pin.work-bench", settle=10)
+        c.eq(s["layouts.pinned"], "none", "unpin")
+        # ── Forget ──────────────────────────────────────────────────────
         ui.press("layouts.forget.work-bench", settle=10)
         c.ok(not os.path.exists(os.path.join(layouts, "work-bench.pom1layout")), "forget removes the file")
         c.ok(os.path.exists(os.path.join(layouts, "_previous.pom1layout")), "and leaves the previous one")

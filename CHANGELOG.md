@@ -10,6 +10,42 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 
 ## [Unreleased]
 
+### Presets et layouts : un seul menu, un seul chemin
+
+- **Un preset est une machine ; l'arrangement de ses fenêtres est un layout
+  comme les autres.** Settings ▸ Layouts liste maintenant, sous les vôtres,
+  l'arrangement de chacune des treize machines. On peut appliquer celui d'une
+  machine sur une autre : une fenêtre dont la carte n'est pas branchée reste
+  simplement absente, et la MACHINE ne change pas.
+- **Changer de machine apporte toujours ses fenêtres** (comme avant) — sauf si
+  un layout personnel est **épinglé** (bouton « pin ») : il est alors appliqué
+  au démarrage et à chaque changement de machine, à la place de celui de la
+  machine, qui reste tel quel tant que l'épingle tient.
+- **Previous layout** défait aussi un changement de machine : les fenêtres
+  d'avant reviennent, sur la nouvelle machine.
+- **« Save UI Windows Layout » et le sous-menu « Reset Windows Layout »
+  disparaissent du menu Settings.** L'arrangement d'une machine est toujours
+  enregistré quand on la quitte et à la sortie ; « Save current » nomme un
+  layout personnel ; les retours d'usine sont dans Layouts (cette machine,
+  toutes les machines, re-docker seulement).
+- **Aucun fichier n'est converti.** L'arrangement d'une machine reste dans
+  `ini/imgui_preset_NN.ini` et `preset_NN.size`, là où toutes les versions
+  précédentes l'ont écrit : rien ne peut se perdre dans une migration, et
+  `ini_defaults/` et les paquets ne bougent pas. Ce qui est unifié, c'est le
+  menu et le chemin d'application (`UserLayoutsMenu_ImGui.h`).
+- Comportement conservé, à connaître : l'arrangement d'une machine ne dit rien
+  des fenêtres d'OUTILS (Memory Viewer, débogueur, heatmap…), qui restent
+  comme elles sont quand on change de machine ou qu'on applique son layout.
+  Un layout personnel, lui, les enregistre toutes.
+- Limite : tant qu'un layout est épinglé, la position de la fenêtre
+  principale n'est pas mémorisée d'un lancement à l'autre (sa taille l'est,
+  par le layout).
+- `ui_layouts` passe à 27 assertions : layout d'une autre machine appliqué
+  ici, changement de machine par la palette puis Previous layout, épinglage à
+  travers un changement de machine et un redémarrage sur une autre machine.
+  `user_layouts` §5 pour l'épingle. `mainwindow_lines` BAISSE de 17349 à 17326
+  (les deux entrées de menu retirées).
+
 ### Repris de POM2 — lot E : débogueur, layouts, movies
 
 - **Run Back** (CPU Debug Console). Reculer jusqu'à la dernière instruction
