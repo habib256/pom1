@@ -311,6 +311,7 @@ constexpr CliFlagHelp kCliFlagHelp[] = {
     {'A', "--save-tape <path>",                 "Dump the deck on clean shutdown."},
     {'A', "--record-wav <path>",                "Record what the machine plays to a WAV, written on exit."},
     {'A', "--ui-event <frame:kind:...>",        "Test channel: inject a click, drag, wheel, text or Enter into the GUI at a frame."},
+    {'A', "--ui-script <file>",                 "Test channel: a file of --ui-event lines (frames relative) the test rewrites; read when it appears."},
     {'A', "--show <window>",                    "Open a window at start, by name (Debugger, Watch, Disassembly, Profiler...). Repeatable."},
     {'A', "--trace <path>",                     "Headless: write every instruction executed, with its registers."},
     {'A', "--symbols <path>",                   "Load a label file for the disassembler and the debugger (GUI)."},
@@ -380,6 +381,63 @@ void printCliUsage()
 }
 
 }  // namespace
+
+bool parseUiEvent(const std::string& spec, CliUiEvent& e)
+{
+    e = CliUiEvent{};
+    // F:click:x:y | F:rclick:x:y | F:wheel:x:y:lines | F:text:STRING | F:enter | F:key:K:MODS
+    // | F:drag:x:y:x2:y2 | F:sdrag:x:y:x2:y2 | F:deaf | F:shot:NAME | F:dump:NAME | F:quit | F:home
+    std::vector<std::string> f;
+    for (std::size_t at = 0; f.size() < 4;) {
+        const std::size_t colon = spec.find(':', at);
+        f.push_back(spec.substr(at, colon == std::string::npos ? colon : colon - at));
+        if (colon == std::string::npos) break;
+        at = colon + 1;
+        if (f.size() == 2 && (f[1] == "text" || f[1] == "shot" || f[1] == "dump")) { f.push_back(spec.substr(at)); break; }
+        if (f.size() == 4) { f.push_back(spec.substr(at)); break; }
+    }
+    using K = CliUiEvent::Kind;
+    const std::string kind = f.size() > 1 ? f[1] : "";
+    const bool drag = kind == "drag" || kind == "sdrag";
+    const bool pointer = kind == "click" || kind == "rclick" || kind == "wheel" || kind == "key" || drag;
+    if (kind == "click") e.kind = K::Click;
+    else if (kind == "rclick") e.kind = K::RightClick;
+    else if (kind == "wheel") e.kind = K::Wheel;
+    else if (kind == "text") e.kind = K::Text;
+    else if (kind == "enter") e.kind = K::Enter;
+    else if (kind == "key") e.kind = K::Key;
+    else if (kind == "drag") e.kind = K::Drag;
+    else if (kind == "sdrag") e.kind = K::ShiftDrag;
+    else if (kind == "deaf") e.kind = K::Deaf;
+    else if (kind == "shot") e.kind = K::Shot;
+    else if (kind == "dump") e.kind = K::Dump;
+    else if (kind == "quit") e.kind = K::Quit;
+    else if (kind == "home") e.kind = K::Home;
+    else {
+        pom1::log().error("CLI", "--ui-event: unknown kind in '" + spec + "'");
+        return false;
+    }
+    const bool named = e.kind == K::Shot || e.kind == K::Dump;
+    const std::size_t colon2 = drag && f.size() > 4 ? f[4].find(':') : std::string::npos;
+    if (f[0].empty() || (pointer && f.size() < 4) || (e.kind == K::Wheel && f.size() < 5) ||
+        (e.kind == K::Text && f.size() < 3) || (drag && colon2 == std::string::npos) ||
+        // A file's name is a NAME: it lands in screenshots/, nowhere else.
+        (named && (f.size() < 3 || f[2].empty() ||
+                               f[2].find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                                                      "0123456789_-") != std::string::npos))) {
+        pom1::log().error("CLI", "--ui-event: malformed '" + spec + "'");
+        return false;
+    }
+    e.frame = std::atoi(f[0].c_str());
+    if (pointer) { e.x = static_cast<float>(std::atof(f[2].c_str())); e.y = static_cast<float>(std::atof(f[3].c_str())); }
+    if (e.kind == K::Wheel) e.wheel = static_cast<float>(std::atof(f[4].c_str()));
+    if (drag) {
+        e.x2 = static_cast<float>(std::atof(f[4].substr(0, colon2).c_str()));
+        e.y2 = static_cast<float>(std::atof(f[4].substr(colon2 + 1).c_str()));
+    }
+    if (e.kind == K::Text || named) e.text = f[2];
+    return true;
+}
 
 std::optional<CliPlan> parseCli(int argc, char* argv[], bool& cleanExitOut)
 {
@@ -462,56 +520,14 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& cleanExitOut)
         }
         if (arg == "--ui-event") {
             if (!needArg(i, "--ui-event")) return std::nullopt;
-            // F:click:x:y | F:rclick:x:y | F:wheel:x:y:lines | F:text:STRING | F:enter | F:key:K:MODS
-            // | F:drag:x:y:x2:y2 | F:sdrag:x:y:x2:y2 | F:deaf | F:shot:NAME
-            const std::string spec = argv[++i];
-            std::vector<std::string> f;
-            for (std::size_t at = 0; f.size() < 4;) {
-                const std::size_t colon = spec.find(':', at);
-                f.push_back(spec.substr(at, colon == std::string::npos ? colon : colon - at));
-                if (colon == std::string::npos) break;
-                at = colon + 1;
-                if (f.size() == 2 && (f[1] == "text" || f[1] == "shot")) { f.push_back(spec.substr(at)); break; }
-                if (f.size() == 4) { f.push_back(spec.substr(at)); break; }
-            }
             CliUiEvent e;
-            using K = CliUiEvent::Kind;
-            const std::string kind = f.size() > 1 ? f[1] : "";
-            const bool drag = kind == "drag" || kind == "sdrag";
-            const bool pointer = kind == "click" || kind == "rclick" || kind == "wheel" || kind == "key" || drag;
-            if (kind == "click") e.kind = K::Click;
-            else if (kind == "rclick") e.kind = K::RightClick;
-            else if (kind == "wheel") e.kind = K::Wheel;
-            else if (kind == "text") e.kind = K::Text;
-            else if (kind == "enter") e.kind = K::Enter;
-            else if (kind == "key") e.kind = K::Key;
-            else if (kind == "drag") e.kind = K::Drag;
-            else if (kind == "sdrag") e.kind = K::ShiftDrag;
-            else if (kind == "deaf") e.kind = K::Deaf;
-            else if (kind == "shot") e.kind = K::Shot;
-            else {
-                pom1::log().error("CLI", "--ui-event: unknown kind in '" + spec + "'");
-                return std::nullopt;
-            }
-            const std::size_t colon2 = drag && f.size() > 4 ? f[4].find(':') : std::string::npos;
-            if (f[0].empty() || (pointer && f.size() < 4) || (e.kind == K::Wheel && f.size() < 5) ||
-                (e.kind == K::Text && f.size() < 3) || (drag && colon2 == std::string::npos) ||
-                // A picture's name is a NAME: it lands in screenshots/, nowhere else.
-                (e.kind == K::Shot && (f.size() < 3 || f[2].empty() ||
-                                       f[2].find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-                                                              "0123456789_-") != std::string::npos))) {
-                pom1::log().error("CLI", "--ui-event: malformed '" + spec + "'");
-                return std::nullopt;
-            }
-            e.frame = std::atoi(f[0].c_str());
-            if (pointer) { e.x = static_cast<float>(std::atof(f[2].c_str())); e.y = static_cast<float>(std::atof(f[3].c_str())); }
-            if (e.kind == K::Wheel) e.wheel = static_cast<float>(std::atof(f[4].c_str()));
-            if (drag) {
-                e.x2 = static_cast<float>(std::atof(f[4].substr(0, colon2).c_str()));
-                e.y2 = static_cast<float>(std::atof(f[4].substr(colon2 + 1).c_str()));
-            }
-            if (e.kind == K::Text || e.kind == K::Shot) e.text = f[2];
+            if (!parseUiEvent(argv[++i], e)) return std::nullopt;
             plan.uiEvents.push_back(std::move(e));
+            continue;
+        }
+        if (arg == "--ui-script") {
+            if (!needArg(i, "--ui-script")) return std::nullopt;
+            plan.uiScriptPath = argv[++i];
             continue;
         }
         if (arg == "--show") {

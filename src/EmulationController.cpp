@@ -504,26 +504,22 @@ bool EmulationController::hasPendingInjectedInput()
     return keyboard.hasQueuedKeys() || memory->hasBufferedInput();
 }
 
-void EmulationController::writeMemory(uint16_t address, uint8_t value)
-{
-    std::lock_guard<PriorityMutex> lock(stateMutex);
-    movieMachineChanged("a memory edit");
-    // A UI memory edit must be invisible to watchpoints — restore the prior
-    // trip state so a write-watch on `address` doesn't raise a false banner.
-    const bool wasTripped = memory->isWatchpointTripped();
-    memory->memWrite(address, value);
-    if (!wasTripped) memory->clearWatchTrip();
-    if (address >= 0x2000 && address < 0x6000)
-        memory->gen2ReseedLatchFromRam();   // make the edit visible while paused
-    publisher.publish(*memory, *cpu, runRequested.load());
-}
+void EmulationController::writeMemory(uint16_t address, uint8_t value) { writeMemoryBatch({{address, value}}); }
 
 void EmulationController::writeMemoryBatch(const std::vector<std::pair<uint16_t, uint8_t>>& writes)
 {
     if (writes.empty()) return;
     std::lock_guard<PriorityMutex> lock(stateMutex);
-    movieMachineChanged("a memory edit");
-    const bool wasTripped = memory->isWatchpointTripped();   // UI edits don't trip watchpoints
+    movies_->memoryEdited(writes);           // a recording carries the bytes, not the machine
+    applyMemoryEdits(writes);
+    publisher.publish(*memory, *cpu, runRequested.load());   // one publish for the whole batch
+}
+
+void EmulationController::applyMemoryEdits(const std::vector<std::pair<uint16_t, uint8_t>>& writes)
+{
+    // A UI memory edit must be invisible to watchpoints — restore the prior
+    // trip state so a write-watch on the address doesn't raise a false banner.
+    const bool wasTripped = memory->isWatchpointTripped();
     bool touchedHgr = false;
     for (const auto& w : writes) {
         memory->memWrite(w.first, w.second);
@@ -531,7 +527,6 @@ void EmulationController::writeMemoryBatch(const std::vector<std::pair<uint16_t,
     }
     if (!wasTripped) memory->clearWatchTrip();
     if (touchedHgr) memory->gen2ReseedLatchFromRam();        // make edits visible while paused
-    publisher.publish(*memory, *cpu, runRequested.load());   // one publish for the whole batch
 }
 
 void EmulationController::writeTms9918VramBatch(const std::vector<std::pair<uint16_t, uint8_t>>& writes)

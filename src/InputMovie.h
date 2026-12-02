@@ -40,7 +40,7 @@
 //
 // File layout, little-endian:
 //     "POM1MOV1"            magic
-//     u32 version           1, 2 or 3 (kVersion is what is written)
+//     u32 version           1 to 4 (kVersion is what is written)
 //     u64 clock             v2 only: the A1-IO RTC's wall-clock reading at the
 //                           start (A1IO_RTC::wallClockReading), 0 = no RTC
 //     u32 n, n bytes        the start snapshot (a POM1SNAP blob)
@@ -51,6 +51,8 @@
 //                           keys = how many of the movie's keys came before it;
 //                           p = 0 the RESET key, else a machine change and
 //                           the POM1SNAP blob of the machine right after it
+//                           v4: or "EDIT" + n x {u16 address, u8 value} —
+//                           memory edits, replayed as deposits on the bus
 //     u64 end cycle
 //     u64 end-state hash    stateHash() at the end cycle
 
@@ -63,7 +65,7 @@
 namespace pom1::movie {
 
 inline constexpr char kMagic[8] = {'P', 'O', 'M', '1', 'M', 'O', 'V', '1'};
-inline constexpr uint32_t kVersion = 3;
+inline constexpr uint32_t kVersion = 4;
 /// Emulated cycles between two checkpoints: about one second. [F] A judgement:
 /// a hash of the 64 KB costs ~60 us, so even a tenth of this would be free; a
 /// second is simply fine enough to find a divergence and keeps the file small
@@ -89,9 +91,10 @@ struct Checkpoint {
 struct ResetEvent {
     uint64_t cycle = 0;    // emulated cycles since the start snapshot
     uint16_t vector = 0;   // where a RESET key press goes from here on
-    /// Empty: the RESET key. Otherwise a machine change (hard reset, load,
-    /// edit, card change), and this is the machine right after it — a POM1SNAP
-    /// blob the replay restores.
+    /// Empty: the RESET key. Otherwise a machine change: either the machine
+    /// right after it (hard reset, load, card change, jump) — a POM1SNAP blob
+    /// the replay restores — or memory edits (isEdits), a few bytes the replay
+    /// deposits again. A snapshot costs ~115 KB, an edit three bytes.
     std::vector<uint8_t> machine;
     /// How many of the movie's keys the machine had received before it. A key
     /// and a change can share a cycle (nothing ran in between), and the cycle
@@ -148,6 +151,41 @@ inline uint64_t get(const uint8_t* p, int bytes)
     return v;
 }
 } // namespace detail
+
+// ── Memory edits carried by a machine change (v4) ──────────────────────────
+//
+// Painting in an editor while recording is hundreds of edits, each separated
+// from the next by CPU cycles. Carried as snapshots they filled a movie in
+// ~270 strokes; carried as what they are — address, value — a stroke is a few
+// bytes, and the replay deposits them on the bus exactly as the edit did.
+
+using Edit = std::pair<uint16_t, uint8_t>;
+inline constexpr char kEditTag[4] = {'E', 'D', 'I', 'T'};
+
+inline bool isEdits(const std::vector<uint8_t>& machine)
+{
+    return machine.size() >= 4 && machine[0] == 'E' && machine[1] == 'D' && machine[2] == 'I' && machine[3] == 'T';
+}
+inline std::vector<uint8_t> packEdits(const std::vector<Edit>& edits)
+{
+    std::vector<uint8_t> o(kEditTag, kEditTag + 4);
+    o.reserve(4 + edits.size() * 3);
+    for (const Edit& e : edits) {
+        o.push_back(static_cast<uint8_t>(e.first));
+        o.push_back(static_cast<uint8_t>(e.first >> 8));
+        o.push_back(e.second);
+    }
+    return o;
+}
+/// False when the blob is not a whole number of edits (or holds none).
+inline bool unpackEdits(const std::vector<uint8_t>& machine, std::vector<Edit>& edits)
+{
+    edits.clear();
+    if (!isEdits(machine) || machine.size() == 4 || (machine.size() - 4) % 3 != 0) return false;
+    for (std::size_t at = 4; at < machine.size(); at += 3)
+        edits.emplace_back(static_cast<uint16_t>(machine[at] | (machine[at + 1] << 8)), machine[at + 2]);
+    return true;
+}
 
 inline std::vector<uint8_t> serialize(const Movie& m)
 {
@@ -247,6 +285,9 @@ inline bool parse(const uint8_t* data, std::size_t size, Movie& out, std::string
                 if (machine > size - at) return fail("machine-change snapshot out of bounds");
                 r.machine.assign(data + at, data + at + machine);
                 at += static_cast<std::size_t>(machine);
+                std::vector<Edit> edits;
+                if (isEdits(r.machine) && (version < 4 || !unpackEdits(r.machine, edits)))
+                    return fail("a machine change holds damaged memory edits");
             }
             if (!m.resets.empty() && r.cycle < m.resets.back().cycle)
                 return fail("reset cycles go backwards");

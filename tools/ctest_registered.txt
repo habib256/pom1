@@ -190,3 +190,6 @@ apple1_terminal_smoke
 text_frame_dump
 headless_trace
 quick_slots_smoke
+heatmap_view
+screen_export
+ui_heatmap

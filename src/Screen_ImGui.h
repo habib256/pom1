@@ -29,6 +29,14 @@ public:
     };
 
     Screen_ImGui();
+
+    /// File > Copy Screen Text: what the screen reads, on the clipboard
+    /// (ScreenText.h). Returns the sentence for the status bar.
+    std::string copyTextToClipboard() const;
+    /// File > Save Screenshot: the EMULATED picture — no CRT effect, no cursor
+    /// caught mid-blink, three pixels a dot — as the next numbered PNG of
+    /// screenshots/ (ScreenshotExport.h). Returns the status-bar sentence.
+    std::string saveScreenshot() const;
     ~Screen_ImGui() override;
 
     void render();

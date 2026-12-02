@@ -728,6 +728,7 @@ private:
     // For the other TUs, where the coordinator is an incomplete type.
     void movieFollowRewind(const std::vector<uint8_t>& frame);
     void movieMachineChanged(const char* why);   // stateMutex held, BEFORE the change
+    void applyMemoryEdits(const std::vector<std::pair<uint16_t, uint8_t>>& writes);   // stateMutex held; a movie replays them
     friend class pom1::MovieCoordinator;   // carries the movie machinery out (MovieCoordinator.h)
     // The CPU runs through here (stateMutex held): counts the cycles, and while
     // a movie plays, delivers its keys and stops exactly at the next one.

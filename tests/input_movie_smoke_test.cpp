@@ -564,13 +564,13 @@ int main(int argc, char** argv)
         // takes the machine as it stands, and the replay restores it there.
         // `inHash`: the end hash covers the 64 KB and the registers, so taking the
         // change out of the movie shows there. An idle card plugged in does not.
-        struct Change { const char* name; bool inHash; void (*apply)(EmulationController&); };
+        struct Change { const char* name; bool inHash; bool light; void (*apply)(EmulationController&); };
         const Change changes[] = {
-            {"memory edit", true, [](EmulationController& e) { e.writeMemory(0x0300, 0xEA); }},
-            {"card change", false, [](EmulationController& e) { e.setCardEnabled(pom1::CardId::Sid, true); }},
-            {"jump",        true, [](EmulationController& e) { e.jumpTo(0x0280); }},
+            {"memory edit", true, true, [](EmulationController& e) { e.writeMemory(0x0300, 0xEA); }},
+            {"card change", false, false, [](EmulationController& e) { e.setCardEnabled(pom1::CardId::Sid, true); }},
+            {"jump",        true, false, [](EmulationController& e) { e.jumpTo(0x0280); }},
             // Several changes with no cycle between them are ONE machine to carry.
-            {"edits + jump", true, [](EmulationController& e) {
+            {"edits + jump", true, false, [](EmulationController& e) {
                  e.writeMemory(0x0300, 0xEA);
                  e.writeMemoryBatch({{uint16_t{0x0301}, uint8_t{0x60}}, {uint16_t{0x0013}, uint8_t{0}}});
                  e.jumpTo(0x0280);
@@ -598,6 +598,9 @@ int main(int argc, char** argv)
             mv::Movie m;
             assert(mv::parse(bytes.data(), bytes.size(), m, err) && m.keys.size() == 2);
             assert(m.resets.size() == 1 && !m.resets[0].machine.empty());
+            // An edit is carried as its bytes; anything else as the machine it left.
+            assert(mv::isEdits(m.resets[0].machine) == change.light);
+            assert(change.light ? m.resets[0].machine.size() == 4 + 3 : m.resets[0].machine.size() > 50000);
             const auto replay = [&status](const std::vector<uint8_t>& movie, uint64_t cycles) {
                 auto e = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
                 std::string why;
@@ -854,7 +857,8 @@ int main(int argc, char** argv)
     }
 
     // ---- 6d3: a movie with no room left ------------------------------------------------
-    // Every separated change costs a machine snapshot. Past the file format's
+    // Every separated change that is not a memory edit costs a machine snapshot
+    // (here: a card plugged or pulled, with an edit beside it). Past the file format's
     // limit the recording is CLOSED before the change that does not fit — kept,
     // replayable, and the note says why — instead of growing into a file
     // parse() would refuse.
@@ -877,6 +881,7 @@ int main(int argc, char** argv)
         bool closed = false;
         for (; carried < 2000 && !closed; ++carried) {
             emu.writeMemory(0x0500, static_cast<uint8_t>(carried));
+            emu.setCardEnabled(pom1::CardId::Sid, (carried & 1) == 0);   // a change only a snapshot carries
             const auto st = status(emu);
             closed = st->movieState != 1 || st->movieCutPending;
             if (!closed) emu.runCyclesSync(500);
@@ -886,6 +891,7 @@ int main(int argc, char** argv)
         assert(closed && st->movieCutPending && st->movieState == 0 && "closed by the machine, waiting to be collected");
         assert(st->movieNote.find("the movie is full") != std::string::npos);
         assert(st->movieNote.find("a memory edit") != std::string::npos && "the note says what found it full");
+        assert(status(emu)->memory[0x0500] == static_cast<uint8_t>(carried));
         assert(st->memory[0x0500] == static_cast<uint8_t>(carried) && "the edit itself still happened");
         std::vector<uint8_t> bytes;
         assert(emu.stopInputMovie(&bytes) && "the closed recording is collected like any other");
@@ -906,6 +912,109 @@ int main(int argc, char** argv)
                     static_cast<double>(bytes.size()) / (1024.0 * 1024.0), end->movieVerdict);
         assert(end->movieVerdict == 1 && end->memory[0x0500] == static_cast<uint8_t>(carried - 1) &&
                "the replay ends where the recording was closed: before the edit that did not fit");
+    }
+
+    // ---- 6d4: memory edits are carried as bytes (format v4) ----------------------------
+    {
+        // Pure: the blob.
+        const std::vector<mv::Edit> list = {{uint16_t{0x0300}, uint8_t{0xEA}}, {uint16_t{0xFFFF}, uint8_t{0x00}}};
+        const std::vector<uint8_t> blob = mv::packEdits(list);
+        std::vector<mv::Edit> back;
+        assert(blob.size() == 4 + 6 && mv::isEdits(blob) && mv::unpackEdits(blob, back) && back == list);
+        assert(!mv::isEdits({}) && !mv::isEdits({'P', 'O', 'M', '1', 'S', 'N', 'A', 'P'}));
+        std::vector<uint8_t> odd = blob;
+        odd.pop_back();
+        assert(!mv::unpackEdits(odd, back) && "not a whole number of edits");
+        assert(!mv::unpackEdits({'E', 'D', 'I', 'T'}, back) && "an edit event with no edit");
+        {
+            mv::Movie m;
+            m.snapshot = {1, 2, 3};
+            m.resets = {{10, 0xFF00, blob, 0}};
+            m.endCycle = 50;
+            std::vector<uint8_t> file = mv::serialize(m);
+            mv::Movie r;
+            std::string e;
+            assert(mv::parse(file.data(), file.size(), r, e) && r.resets == m.resets);
+            m.resets[0].machine = odd;
+            file = mv::serialize(m);
+            assert(!mv::parse(file.data(), file.size(), r, e) && e.find("damaged memory edits") != std::string::npos);
+            // A v3 reader never knew them: a v3 file that holds one is refused.
+            m.resets[0].machine = blob;
+            file = mv::serialize(m);
+            file[8] = 3;
+            assert(!mv::parse(file.data(), file.size(), r, e));
+        }
+
+        const auto status = [](EmulationController& emu) {
+            auto st = std::make_unique<EmulationSnapshot>();
+            emu.copySnapshot(*st);
+            return st;
+        };
+        const auto replay = [&status](const std::vector<uint8_t>& movie, uint64_t cycles) {
+            auto e = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+            std::string why;
+            assert(e->playInputMovie(movie, why));
+            e->runCyclesSync(cycles);
+            return status(*e);
+        };
+        // A painting session: three thousand strokes, each separated from the next
+        // by CPU cycles. As snapshots this closed the movie after ~270.
+        {
+            auto emuOwned = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+            EmulationController& emu = *emuOwned;
+            startProgram(emu);
+            std::string err;
+            assert(emu.startInputMovieRecording(err));
+            for (int stroke = 0; stroke < 3000; ++stroke) {
+                emu.writeMemoryBatch({{static_cast<uint16_t>(0x2000 + stroke), static_cast<uint8_t>(stroke * 7)},
+                                      {static_cast<uint16_t>(0x3000 + stroke), static_cast<uint8_t>(stroke)}});
+                emu.runCyclesSync(300);
+                if (stroke == 1500) { emu.queueKey('P'); emu.deliverQueuedKeys(); }
+            }
+            assert(status(emu)->movieState == 1 && !status(emu)->movieCutPending && "still recording");
+            std::vector<uint8_t> bytes;
+            assert(emu.stopInputMovie(&bytes));
+            mv::Movie m;
+            assert(mv::parse(bytes.data(), bytes.size(), m, err) && m.resets.size() == 3000 && m.keys.size() == 1);
+            for (const mv::ResetEvent& r : m.resets) assert(mv::isEdits(r.machine) && r.machine.size() == 10);
+            const auto end = replay(bytes, m.endCycle + 5000);
+            std::printf("[6d4] 3000 strokes: %zu KB (was 268 strokes for 30 MB); replay verdict %u\n",
+                        bytes.size() / 1024, end->movieVerdict);
+            assert(bytes.size() < 400 * 1024 && end->movieVerdict == 1);
+            assert(end->memory[0x2000 + 2999] == static_cast<uint8_t>(2999 * 7) && end->memory[0x3000 + 77] == 77);
+            // One stroke's value changed in the file: the replay says so.
+            mv::Movie tampered = m;
+            tampered.resets[10].machine[6] ^= 0x55;
+            assert(replay(mv::serialize(tampered), m.endCycle + 5000)->movieVerdict == 2);
+            // And one stroke dropped.
+            mv::Movie fewer = m;
+            fewer.resets.erase(fewer.resets.begin() + 20);
+            assert(replay(mv::serialize(fewer), m.endCycle + 5000)->movieVerdict == 2);
+        }
+        // Edits on a cycle where the machine also changed otherwise, or where a
+        // key came between them and the CPU: a snapshot, which can say the order.
+        {
+            auto emu = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+            startProgram(*emu);
+            std::string err;
+            assert(emu->startInputMovieRecording(err));
+            emu->runCyclesSync(20000);
+            emu->writeMemory(0x0500, 0x11);
+            emu->queueKey('Q');
+            emu->deliverQueuedKeys();                 // between the edit and the next cycle
+            emu->runCyclesSync(20000);
+            emu->writeMemory(0x0501, 0x22);           // an edit alone
+            emu->runCyclesSync(20000);
+            std::vector<uint8_t> bytes;
+            assert(emu->stopInputMovie(&bytes));
+            mv::Movie m;
+            assert(mv::parse(bytes.data(), bytes.size(), m, err) && m.resets.size() == 2);
+            assert(!mv::isEdits(m.resets[0].machine) && mv::isEdits(m.resets[1].machine));
+            const auto end = replay(bytes, m.endCycle + 5000);
+            assert(end->movieVerdict == 1 && end->memory[0x0500] == 0x11 && end->memory[0x0501] == 0x22);
+            std::printf("[6d4] an edit with a key on its heels is a snapshot; alone, %zu bytes\n",
+                        m.resets[1].machine.size());
+        }
     }
 
     // ---- 6e: a machine with a clock ----------------------------------------------------

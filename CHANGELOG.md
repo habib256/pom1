@@ -10,6 +10,69 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 
 ## [Unreleased]
 
+### Un banc de test pour l'interface
+
+- **`--ui-script <fichier>`** : un test réécrit ce fichier avec ses prochains
+  gestes (les lignes de `--ui-event`, images comptées depuis MAINTENANT) ; POM1
+  le lit dès qu'il apparaît et le supprime. Avec `F:dump:NAME`, le test lit
+  l'état APRÈS ses gestes et décide du suivant : un seul lancement, aucune
+  attente à l'horloge.
+- **Sondes (`src/UiProbe.h`)** : une fenêtre qui veut être testable publie où
+  sont ses contrôles (en points, ce que `--ui-event` attend) et ce qu'elle
+  contient. Rien n'est comparé en pixels, et un clic ne dépend ni de la
+  police, ni du zoom d'interface, ni de la disposition. Éteint hors test.
+- **`tools/pom1_ui.py`** (le client) et **`ui_heatmap`** (ctest, 80
+  assertions, ~5 s) : toute la Memory Heatmap pilotée comme par un
+  utilisateur — barre d'outils, sélection, molette, glisser, plage et son
+  menu, menu d'un octet, double-clic, pages agrandies, minimap, Home, PNG,
+  options conservées entre deux lancements, arrêt de l'enregistrement fenêtre
+  repliée — et File ▸ Save Screenshot. Sans affichage le test est SAUTÉ (77) ;
+  la CI Linux le fait tourner sous Xvfb.
+- Nouveaux événements : `dump`, `quit`, `home`. `parseUiEvent()` est une
+  fonction, testée (`cli_dispatcher_smoke`), commune à la ligne de commande et
+  au script.
+- **Défaut trouvé par ce test** : dans la liste Hottest, l'identifiant d'une
+  ligne dépendait de son compteur, qui change à chaque rafraîchissement — un
+  clic de durée normale y était souvent perdu. L'identifiant est l'adresse.
+- Limite connue : sur un bundle macOS lancé par son propre chemin, GLFW
+  déplace le dossier courant dans `Contents/Resources` ; le client passe par
+  le lien `build/POM1`.
+
+### File ▸ Copy Screen Text et Save Screenshot
+
+- **Copy Screen Text (F8)** : l'écran de l'Apple-1 dans le presse-papiers,
+  tel qu'on le LIT — sans espaces de fin de ligne ni lignes vides sous le
+  texte (`src/ScreenText.h`, pur). Bureau seulement pour l'instant.
+- **Save Screenshot (F12)** : l'image ÉMULÉE (280×192, trois pixels par
+  point, sans effet CRT ni curseur pris en plein clignotement) dans
+  `screenshots/pom1_screen_NNN.png` — numérotée après la plus haute
+  existante, jamais dans un trou, écrite en entier ou pas du tout
+  (`src/ScreenshotExport.h`).
+- Les deux sont dans le menu File, la palette (F9) et l'aide des raccourcis ;
+  testés par `screen_export`, et F12 de bout en bout par `ui_heatmap`.
+  L'info-bulle du bouton Debug disait F12 : c'est F3.
+- **Plafond relevé : `mainwindow_lines` 17274 → 17279.** Ce que ça achète :
+  deux entrées de menu, deux cas de raccourci, un `static_assert` de touche.
+  Le travail est dans `Screen_ImGui` et les deux seams.
+
+### Movies — une édition mémoire pèse trois octets (format v4)
+
+- Une édition mémoire faite pendant un enregistrement (Memory Viewer, pinceau
+  d'un éditeur) était portée par un snapshot de la machine, ~115 Ko : une
+  séance de dessin fermait le movie en ~270 gestes. Elle est maintenant portée
+  par ce qu'elle est — adresse, valeur — et le rejeu refait le même dépôt sur
+  le bus, au même cycle. **3000 coups de pinceau : 196 Ko** (c'était 268 coups
+  pour 30 Mo), rejeu vérifié.
+- Elle retombe sur un snapshot quand un autre changement tombe sur le même
+  cycle (il les contient), quand une touche arrive entre l'édition et le
+  prochain cycle (les octets ne disent pas l'ordre, le snapshot si), ou au-delà
+  de 30 000 éditions d'un coup.
+- Format v4 ; v1 à v3 se lisent toujours ; un bloc d'éditions abîmé est refusé.
+  `input_movie_smoke` §6d4 ; le test du movie plein (§6d3) branche et
+  débranche une carte, ce que seul un snapshot porte.
+- `writeMemory` appelle `writeMemoryBatch` : **`controller_lines` baisse de
+  3261 à 3257.**
+
 ### Memory Heatmap — la fenêtre de POM2, pour l'Apple-1
 
 - **Windows ▸ Tools ▸ Memory Heatmap** (aussi Settings ▸ Memory Heatmap et

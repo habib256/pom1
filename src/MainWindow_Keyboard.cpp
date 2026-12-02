@@ -36,6 +36,7 @@ static_assert(pom1::shortcuts::kKeyF3  == GLFW_KEY_F3,  "GLFW key drift");
 static_assert(pom1::shortcuts::kKeyF5  == GLFW_KEY_F5,  "GLFW key drift");
 static_assert(pom1::shortcuts::kKeyF6  == GLFW_KEY_F6,  "GLFW key drift");
 static_assert(pom1::shortcuts::kKeyF7  == GLFW_KEY_F7,  "GLFW key drift");
+static_assert(pom1::shortcuts::kKeyF8  == GLFW_KEY_F8 && pom1::shortcuts::kKeyF12 == GLFW_KEY_F12, "GLFW key drift");
 static_assert(pom1::shortcuts::kKeyF9  == GLFW_KEY_F9,  "GLFW key drift");
 static_assert(pom1::shortcuts::kKeyF10 == GLFW_KEY_F10, "GLFW key drift");
 static_assert(pom1::shortcuts::kKeyA   == GLFW_KEY_A,   "GLFW key drift");
@@ -75,6 +76,8 @@ void MainWindow_ImGui::runShortcutCommand(pom1::shortcuts::Command c)
     case Command::ToggleDebugger:       showDebugger      = !showDebugger; break;
     case Command::ToggleUiNav:          setUiNavMode(!uiNavMode_); break;
     case Command::ToggleCommandPalette: openCommandPalette(); break;
+    case Command::CopyScreenText:       setStatusMessage(screen->copyTextToClipboard()); break;
+    case Command::SaveScreenshot:       setStatusMessage(screen->saveScreenshot()); break;
     case Command::None:                 break;
     }
 }

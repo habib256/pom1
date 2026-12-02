@@ -15,6 +15,7 @@
 #include "HeatmapView.h"
 #include "PomRenderer.h"
 #include "Symbols.h"
+#include "UiProbe.h"
 #include "Utf8Path.h"
 
 #include "Logger.h"
@@ -810,6 +811,15 @@ ImU32 kindU32(int kind, float alpha = 1.0f)
 constexpr int kOrder[AccessHeat::kKinds] = {AccessHeat::Write, AccessHeat::Read, AccessHeat::Exec};
 constexpr const char* kChip[AccessHeat::kKinds] = {"Read", "Write", "Exec"};   // by Kind
 
+// For a test that drives the window (UiProbe.h): where the item just drawn
+// is, in window points — what --ui-event takes.
+void probeItem(const char* key)
+{
+    if (!uiprobe::enabled()) return;
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    uiprobe::setf(key, "%.1f,%.1f,%.1f,%.1f", a.x, a.y, b.x, b.y);
+}
+
 // A value is read on its cell: light ink, dark on a cell that flashes.
 ImU32 inkOn(uint32_t cell)
 {
@@ -858,7 +868,7 @@ struct DebuggerPanels_ImGui::Heatmap {
     double noteUntil = 0.0;
 
     // This frame: where things are, and the byte under the pointer.
-    ImVec2 area, origin, end;
+    ImVec2 area, origin, end, windowPos;
     float w = 0, ht = 0;
     heatview::MagMetrics metrics;
     heatview::MagLayout mag;
@@ -879,6 +889,7 @@ struct DebuggerPanels_ImGui::Heatmap {
     void menu(DebuggerPanels_ImGui& panels, const Host& host);
     void status(const Host& host);
     void exportPng(const Host& host);
+    void probe(const DebuggerPanels_ImGui& panels, const Host& host) const;
     float sx(float cx) const { return origin.x + xf.toScreenX(cx); }
     float sy(float cy) const { return origin.y + xf.toScreenY(cy); }
 };
@@ -917,7 +928,9 @@ void DebuggerPanels_ImGui::heatmapFrame(EmulationController& emulation)
     // Called at the top of every frame: the window was not drawn on the last
     // one — closed, collapsed, a hidden tab, or nothing drawn at all (the
     // profile chooser) — so the CPU stops paying for a map nobody sees.
-    if (!heatmap_ || !heatmap_->recording || heatmap_->drawnFrame >= ImGui::GetFrameCount() - 1) return;
+    const bool drawn = heatmap_ && heatmap_->drawnFrame >= ImGui::GetFrameCount() - 1;
+    uiprobe::set("heatmap.recording", heatmap_ && heatmap_->recording && drawn ? "1" : "0");
+    if (!heatmap_ || !heatmap_->recording || drawn) return;
     Command off;
     off.verb = Verb::Heat;
     emulation.debugCommand(off);
@@ -944,9 +957,11 @@ bool DebuggerPanels_ImGui::Heatmap::toolbar(const Host& host)
         return ImGui::CalcTextSize(label).x + ui.FramePadding.x * 2.0f;
     };
     if (ImGui::RadioButton("Recent", !style.cumulative)) { style.cumulative = false; changed(); }
+    probeItem("heatmap.btn.Recent");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("How recently each byte was touched: it fades with age");
     next(buttonW("Count") + em(1.5f));
     if (ImGui::RadioButton("Count", style.cumulative)) { style.cumulative = true; changed(); }
+    probeItem("heatmap.btn.Count");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("How many times each byte was touched since Clear");
     for (int kind : kOrder) {                       // the chips are the legend
         const auto k = static_cast<std::size_t>(kind);
@@ -957,6 +972,7 @@ bool DebuggerPanels_ImGui::Heatmap::toolbar(const Host& host)
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, kindU32(kind, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_Text, on ? IM_COL32(0, 0, 0, 255) : IM_COL32(200, 200, 200, 255));
         if (ImGui::Button(kChip[kind])) { style.show[k] = !on; changed(); }
+        probeItem(kind == AccessHeat::Write ? "heatmap.btn.Write" : kind == AccessHeat::Read ? "heatmap.btn.Read" : "heatmap.btn.Exec");
         ImGui::PopStyleColor(4);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show the bytes %s", heatview::kindName(kind));
     }
@@ -966,32 +982,41 @@ bool DebuggerPanels_ImGui::Heatmap::toolbar(const Host& host)
     if (ImGui::SliderFloat("##fade", &style.fadeSeconds, heatview::kFadeMin, heatview::kFadeMax, "fade %.2f s",
                            ImGuiSliderFlags_Logarithmic))
         changed();
+    probeItem("heatmap.btn.fade");
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("An access is at full colour when it happens and gone after this\n"
                           "much EMULATED time; what was touched since Clear keeps a dim tint");
     next(buttonW("Clear"));
     if (ImGui::Button("Clear")) { send(host, Verb::ClearHeat); refreshedAt = -1.0; }
+    probeItem("heatmap.btn.Clear");
     next(buttonW("Freeze") + em(1.5f));
     ImGui::Checkbox("Freeze", &frozen);
+    probeItem("heatmap.btn.Freeze");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keep this picture; the recording carries on underneath");
     next(buttonW("Fit"));
     if (ImGui::Button("Fit")) atFit = true;
+    probeItem("heatmap.btn.Fit");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("The whole map (Home)");
     next(buttonW("PNG"));
     if (ImGui::Button("PNG")) exportPng(host);
+    probeItem("heatmap.btn.PNG");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Save the map and the three pages to screenshots/");
     next(buttonW("View"));
     if (ImGui::Button("View")) ImGui::OpenPopup("##heatview");
+    probeItem("heatmap.btn.View");
     next(buttonW("Hottest"));
     if (ImGui::Button("Hottest")) ImGui::OpenPopup("##heathot");
+    probeItem("heatmap.btn.Hottest");
     next(em(4.0f) + buttonW("Go to"));
     ImGui::SetNextItemWidth(em(4.0f));
     bool go = ImGui::InputTextWithHint("##goto", "addr", gotoText, sizeof gotoText,
                                        ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase |
                                        ImGuiInputTextFlags_EnterReturnsTrue);
+    probeItem("heatmap.btn.addr");
     ImGui::SameLine(0.0f, ui.ItemInnerSpacing.x);
     go |= ImGui::Button("Go to");
+    probeItem("heatmap.btn.GoTo");
     bool centre = false;
     if (go && gotoText[0]) {
         select(static_cast<uint16_t>(std::strtoul(gotoText, nullptr, 16)));
@@ -1000,12 +1025,16 @@ bool DebuggerPanels_ImGui::Heatmap::toolbar(const Host& host)
 
     if (ImGui::BeginPopup("##heatview")) {
         if (ImGui::MenuItem("Minimap", nullptr, &opt.minimap)) changed();
+        probeItem("heatmap.view.Minimap");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Zoomed in: the whole map in a corner, click it to move");
         if (ImGui::MenuItem("Labels", nullptr, &opt.labels)) changed();
+        probeItem("heatmap.view.Labels");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Zoomed in: the symbols, where they fall");
         if (ImGui::MenuItem("Zero page, stack and I/O", nullptr, &opt.pages)) changed();
+        probeItem("heatmap.view.Pages");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("The three pages again, sixteen bytes a row");
         if (ImGui::MenuItem("Trail", nullptr, &style.trail)) changed();
+        probeItem("heatmap.view.Trail");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("A byte touched since Clear keeps a dim tint");
         ImGui::EndPopup();
     }
@@ -1016,11 +1045,18 @@ bool DebuggerPanels_ImGui::Heatmap::toolbar(const Host& host)
         ImGui::TextDisabled("most, since Clear");
         hot = heatview::hottest(data, hotKind, 16);
         if (hot.empty()) ImGui::TextDisabled("nothing yet");
+        uiprobe::setf("heatmap.hot.count", "%zu", hot.size());
         for (const heatview::Hot& one : hot) {
             const std::string* name = host.symbols ? host.symbols->find(one.address) : nullptr;
             char label[96];
             std::snprintf(label, sizeof label, "$%04X  %-16s %u", one.address, name ? name->c_str() : "", one.count);
-            if (ImGui::Selectable(label)) { select(one.address); centre = true; }
+            // The row is the ADDRESS: its count changes at every refresh, and an
+            // id made of the label would change between the press and the release.
+            ImGui::PushID(static_cast<int>(one.address));
+            const bool chosen = ImGui::Selectable(label);
+            ImGui::PopID();
+            if (chosen) { select(one.address); centre = true; }
+            if (&one == &hot.front()) probeItem("heatmap.hot.first");
         }
         ImGui::EndPopup();
     }
@@ -1370,7 +1406,19 @@ void DebuggerPanels_ImGui::Heatmap::drawPages(const Host& host)
 
 void DebuggerPanels_ImGui::Heatmap::menu(DebuggerPanels_ImGui& panels, const Host& host)
 {
-    if (!ImGui::BeginPopup("##heatmenu")) return;
+    if (!ImGui::BeginPopup("##heatmenu")) {
+        uiprobe::forget("heatmap.menu");          // a closed menu has no item to click
+        uiprobe::set("heatmap.menu", "none");
+        return;
+    }
+    uiprobe::set("heatmap.menu", menuRange ? "range" : "byte");
+    // Every entry says where it is (UiProbe.h), under a key that does not
+    // depend on the address in its label.
+    const auto item = [](const char* label, const char* key, bool enabled = true) {
+        const bool chosen = ImGui::MenuItem(label, nullptr, false, enabled);
+        probeItem(key);
+        return chosen;
+    };
     EmulationController& emulation = *host.emulation;
     const float closeUp = std::max(xf.scale, em(1.4f));
     if (menuRange) {
@@ -1384,22 +1432,22 @@ void DebuggerPanels_ImGui::Heatmap::menu(DebuggerPanels_ImGui& panels, const Hos
                 else emulation.clearCpuWatchpoint(static_cast<uint16_t>(a));
             }
         };
-        if (ImGui::MenuItem("Stop when written", nullptr, false, few)) each(false, true);
-        if (ImGui::MenuItem("Stop when read", nullptr, false, few)) each(true, false);
-        if (ImGui::MenuItem("Clear its watchpoints", nullptr, false, few)) each(false, false);
+        if (item("Stop when written", "heatmap.menu.StopWritten", few)) each(false, true);
+        if (item("Stop when read", "heatmap.menu.StopRead", few)) each(true, false);
+        if (item("Clear its watchpoints", "heatmap.menu.ClearWatch", few)) each(false, false);
         if (!few) ImGui::TextDisabled("watchpoints: 256 bytes at most");
         ImGui::Separator();
-        if (ImGui::MenuItem("Zoom on the range")) {
+        if (item("Zoom on the range", "heatmap.menu.Zoom")) {
             heatview::frameRange(xf, w, ht, r, kBottomUp, em(4.0f));
             atFit = false;
         }
         char dump[32];
         std::snprintf(dump, sizeof dump, "%04X.%04X", r.lo, r.hi);
-        char item[48];
-        std::snprintf(item, sizeof item, "Copy %s", dump);       // what the Monitor takes to dump it
-        if (ImGui::MenuItem(item)) ImGui::SetClipboardText(dump);
-        if (ImGui::MenuItem("Show in Memory Viewer") && host.reveal) host.reveal(false, r.lo);
-        if (ImGui::MenuItem("Forget the range")) ranged = false;
+        char copy[48];
+        std::snprintf(copy, sizeof copy, "Copy %s", dump);       // what the Monitor takes to dump it
+        if (item(copy, "heatmap.menu.Copy")) ImGui::SetClipboardText(dump);
+        if (item("Show in Memory Viewer", "heatmap.menu.MemoryViewer") && host.reveal) host.reveal(false, r.lo);
+        if (item("Forget the range", "heatmap.menu.Forget")) ranged = false;
         ImGui::EndPopup();
         return;
     }
@@ -1407,15 +1455,15 @@ void DebuggerPanels_ImGui::Heatmap::menu(DebuggerPanels_ImGui& panels, const Hos
     const std::string* name = host.symbols ? host.symbols->find(a) : nullptr;
     ImGui::TextDisabled("$%04X %s", a, name ? name->c_str() : "");
     ImGui::Separator();
-    if (ImGui::MenuItem("Breakpoint here")) emulation.debugCommand(debug::breakAt(a));
-    if (ImGui::MenuItem("Run to here") && host.go) host.go(Verb::RunTo, a);
-    if (ImGui::MenuItem("Stop when written")) emulation.setCpuWatchpoint(a, false, true);
-    if (ImGui::MenuItem("Stop when read")) emulation.setCpuWatchpoint(a, true, false);
-    if (ImGui::MenuItem("Add to Watch") && panels.watch_.add(a, WatchEntry::Format::Byte)) panels.watchDirty_ = true;
+    if (item("Breakpoint here", "heatmap.menu.Breakpoint")) emulation.debugCommand(debug::breakAt(a));
+    if (item("Run to here", "heatmap.menu.RunTo") && host.go) host.go(Verb::RunTo, a);
+    if (item("Stop when written", "heatmap.menu.StopWritten")) emulation.setCpuWatchpoint(a, false, true);
+    if (item("Stop when read", "heatmap.menu.StopRead")) emulation.setCpuWatchpoint(a, true, false);
+    if (item("Add to Watch", "heatmap.menu.Watch") && panels.watch_.add(a, WatchEntry::Format::Byte)) panels.watchDirty_ = true;
     ImGui::Separator();
-    if (ImGui::MenuItem("Show in Disassembly") && host.reveal) host.reveal(true, a);
-    if (ImGui::MenuItem("Show in Memory Viewer") && host.reveal) host.reveal(false, a);
-    if (ImGui::MenuItem("Show on the map")) {
+    if (item("Show in Disassembly", "heatmap.menu.Disassembly") && host.reveal) host.reveal(true, a);
+    if (item("Show in Memory Viewer", "heatmap.menu.MemoryViewer") && host.reveal) host.reveal(false, a);
+    if (item("Show on the map", "heatmap.menu.ShowOnMap")) {
         select(a);
         heatview::centreOn(xf, w, ht, a, kBottomUp, closeUp);
         atFit = false;
@@ -1423,9 +1471,9 @@ void DebuggerPanels_ImGui::Heatmap::menu(DebuggerPanels_ImGui& panels, const Hos
     for (int rw = 0; rw < 2; ++rw) {                     // who touched it last
         const auto k = static_cast<std::size_t>(rw);
         if (!data.stamp[k][a]) continue;
-        char item[48];
-        std::snprintf(item, sizeof item, "Go to its last %s: $%04X", rw ? "writer" : "reader", data.who[k][a]);
-        if (ImGui::MenuItem(item)) {
+        char label[48];
+        std::snprintf(label, sizeof label, "Go to its last %s: $%04X", rw ? "writer" : "reader", data.who[k][a]);
+        if (item(label, rw ? "heatmap.menu.LastWriter" : "heatmap.menu.LastReader")) {
             select(data.who[k][a]);
             heatview::centreOn(xf, w, ht, selAddr, kBottomUp, closeUp);
             atFit = false;
@@ -1535,6 +1583,58 @@ void DebuggerPanels_ImGui::Heatmap::exportPng(const Host& host)
     else say("PNG: " + error);
 }
 
+// ── What the window says about itself, for a test (UiProbe.h) ───────────────
+
+void DebuggerPanels_ImGui::Heatmap::probe(const DebuggerPanels_ImGui& panels, const Host& host) const
+{
+    using uiprobe::set;
+    using uiprobe::setf;
+    const auto address = [](bool have, uint16_t a) {
+        char text[8] = "none";
+        if (have) std::snprintf(text, sizeof text, "%04X", a);
+        return std::string(text);
+    };
+    setf("heatmap.drawn", "%d", ImGui::GetFrameCount());
+    setf("heatmap.window", "%.1f,%.1f", windowPos.x, windowPos.y);
+    setf("heatmap.map", "%.3f,%.3f,%.3f,%.3f", origin.x, origin.y, end.x, end.y);
+    setf("heatmap.view", "%.6f,%.6f,%.6f,%.4f,%.4f", xf.scale, xf.scaleX, xf.scaleY, xf.panX, xf.panY);
+    set("heatmap.atFit", atFit ? "1" : "0");
+    set("heatmap.frozen", frozen ? "1" : "0");
+    set("heatmap.selected", address(selected, selAddr));
+    set("heatmap.hover", address(hovered, hoverAddr));
+    if (ranged) setf("heatmap.range", "%04X-%04X", range.lo, range.hi);
+    else set("heatmap.range", "none");
+    set("heatmap.options", heatview::optionsText(opt));
+    set("heatmap.note", ImGui::GetTime() < noteUntil ? note : std::string());
+    if (mini.shown)
+        setf("heatmap.mini", "%.1f,%.1f,%.1f,%.1f", origin.x + mini.x0, origin.y + mini.y0, origin.x + mini.x1,
+             origin.y + mini.y1);
+    else set("heatmap.mini", "none");
+    if (mag.shown) setf("heatmap.pages", "%s,%s,%.0f", mag.beside ? "beside" : "under", mag.across ? "across" : "stacked", mag.cell);
+    else set("heatmap.pages", "none");
+    for (std::size_t i = 0; i < 3; ++i) {
+        const std::string key = "heatmap.page." + std::to_string(i);
+        if (mag.shown) setf(key, "%.1f,%.1f,%.1f,%.1f", area.x + mag.x[i], area.y + mag.y[i],
+                            area.x + mag.x[i] + 16.0f * mag.cell, area.y + mag.y[i] + 16.0f * mag.cell);
+        else set(key, "none");
+    }
+    // The recording: how many bytes carry each kind, and the selected byte's counts.
+    std::size_t touched[AccessHeat::kKinds] = {};
+    for (std::size_t k = 0; k < AccessHeat::kKinds; ++k)
+        for (uint32_t stamp : data.stamp[k]) touched[k] += stamp != 0;
+    setf("heatmap.touched", "write:%zu read:%zu exec:%zu", touched[AccessHeat::Write], touched[AccessHeat::Read],
+         touched[AccessHeat::Exec]);
+    if (selected) setf("heatmap.selected.counts", "write:%u read:%u exec:%u", data.count[AccessHeat::Write][selAddr],
+                       data.count[AccessHeat::Read][selAddr], data.count[AccessHeat::Exec][selAddr]);
+    else set("heatmap.selected.counts", "none");
+    // What its menus did elsewhere.
+    setf("debug.watchpoints", "%d", host.emulation->cpuWatchpointCount());
+    setf("debug.breakpoints", "%d", host.emulation->debugState().count);
+    setf("watch.count", "%zu", panels.watch_.entries().size());
+    setf("listing.anchor", "%04X", panels.listingAnchor_);
+    set("listing.followPc", panels.listingFollowPc_ ? "1" : "0");
+}
+
 // ── The window ──────────────────────────────────────────────────────────────
 
 void DebuggerPanels_ImGui::renderHeatmapWindow(bool* open, const Host& host)
@@ -1548,6 +1648,7 @@ void DebuggerPanels_ImGui::renderHeatmapWindow(bool* open, const Host& host)
     if (!heatmap_) heatmap_ = std::make_unique<Heatmap>();      // 1.8 MB, on first use
     Heatmap& h = *heatmap_;
     h.drawnFrame = ImGui::GetFrameCount();
+    h.windowPos = ImGui::GetWindowPos();
     if (!h.recording) {
         send(host, Verb::Heat, 0, 0, true);
         send(host, Verb::ClearHeat);
@@ -1613,6 +1714,7 @@ void DebuggerPanels_ImGui::renderHeatmapWindow(bool* open, const Host& host)
     ImGui::SetCursorScreenPos(ImVec2(h.area.x, h.area.y + areaH + ui.ItemSpacing.y));
     h.status(host);
     if (h.optDirty && !ImGui::IsAnyMouseDown()) h.saveOptions();   // once the slider is let go
+    if (uiprobe::enabled()) h.probe(*this, host);
     ImGui::End();
 }
 

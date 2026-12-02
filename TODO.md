@@ -85,19 +85,19 @@ Livré (`CHANGELOG.md`). Reste ce qu'aucun test ne peut faire :
 Livré (`CHANGELOG.md`), fenêtres essayées par clics injectés (`--ui-event`). Reste :
 
 - [ ] **Step Back à travers un échange avec l'hôte** `[L · nice]` — une carte hôte branchée mais inactive ne gêne plus ; un tronçon où elle a servi est refusé (`src/StepBack.h`), tout comme la cassette en mouvement, un movie et la télémétrie. Le lever demande d'enregistrer les échanges pour les resservir au rejeu, comme le fait POM2.
-- [ ] **Une suite de tests d'interface** `[M · solid]` — `--ui-event` et `--show` permettent de piloter la GUI sans souris ; les essais du lot C ont été faits à la main avec, capture à l'appui. En faire des tests ctest demande un oracle (hash de capture, ou un verbe qui lit l'état d'un widget) et un affichage en CI (Xvfb).
+- [ ] **Étendre la suite de tests d'interface** `[M · solid]` — le banc existe : `--ui-script`, les sondes `src/UiProbe.h`, le client `tools/pom1_ui.py`, et un premier test, `ui_heatmap` (80 assertions, sous Xvfb en CI Linux). Restent sans test piloté : le débogueur (Watch, Disassembly, Profiler, points d'arrêt), le Memory Viewer, les menus de la barre et la palette, les dialogues de fichier. Une fenêtre devient testable en publiant ses contrôles (`probeItem`) et son état (`uiprobe::set`).
 
 ### Lot D — movies et snapshots
 
 Livré (`CHANGELOG.md`). Reste :
 
-- [ ] **Changements de machine dans un movie : alléger** `[S · nice]` — reset matériel, chargement, édition mémoire, changement de carte et saut traversent l'enregistrement, chacun portant le snapshot de la machine qu'il laisse (~115 Ko ; un movie est plafonné à 32 Mo, puis clos proprement). Une rafale d'éditions séparées par des cycles (HGR Paint pendant un enregistrement) remplit donc un movie en ~270 gestes : un événement « écritures » (adresse, octets) serait plus léger pour ce cas-là. Un rejeu touché par un changement s'arrête toujours sans verdict.
+- [ ] **Un rejeu touché par un changement de machine s'arrête sans verdict** `[S · nice]` — reset matériel, chargement, changement de carte et saut traversent un ENREGISTREMENT (snapshot, ~115 Ko, movie plafonné à 32 Mo puis clos proprement) ; les éditions mémoire y sont portées en octets (format v4). Pendant un REJEU, tout changement l'arrête encore.
 
 ### Lot E — interface
 
-- [ ] **File ▸ Copy screen text** `[S · solid]` — le pendant de Paste sur une machine purement texte. Seam pur `ScreenText.h` (grille 40×24 → texte), réutilisable par le verbe `screen` du canal de contrôle. Menu et palette seulement : pas de Ctrl+C.
+- [ ] **Copy screen text dans le navigateur** `[S · nice]` — File ▸ Copy Screen Text (F8) est livré sur bureau ; sous WASM `ImGui::SetClipboardText` n'atteint que le presse-papiers interne de GLFW. Il faut `navigator.clipboard.writeText` côté `shell.html`, le pendant du listener `paste`. Le verbe `screen` du canal de contrôle pourrait reprendre `ScreenText.h`.
 - [ ] **Mute dans la barre d'outils** `[S · nice]` — le mute et le volume maîtres sont livrés (Settings ▸ Mute Sound / Volume, `AudioMix.h`). L'icône haut-parleur de la barre d'outils branche toujours la carte SID : lui donner une autre icône et faire du haut-parleur le mute.
-- [ ] **Capture d'écran utilisateur** `[S · nice]` — numérotée, écriture atomique, image émulée avant CRT. F9 est pris par la palette. Modèle : `ScreenshotExport`.
+- [ ] **Capture d'écran des cartes graphiques** `[S · nice]` — File ▸ Save Screenshot (F12) enregistre l'écran texte de l'Apple-1 (280×192 ×3, avant CRT, numéroté, écriture atomique : `ScreenshotExport.h`). Les fenêtres GEN2 HGR, TMS9918 et GT-6144 n'ont pas encore la leur.
 - [ ] **View ▸ Layout : « Previous layout » et layouts personnels** `[M · solid]` — Reset supprime aujourd'hui les fichiers sans retour, et un arrangement de travail se refait pour chacun des 13 presets. Porter `UserLayouts.h` (pur). Ne jamais capturer un mode plein écran ; charger entre deux trames (lot A).
 - [ ] **Menu View et raccourci plein écran** `[M · nice]` — le plein écran ne passe que par une case de Settings ou `--fullscreen`, et Settings est un fourre-tout. `Command::ToggleFullscreen` dans `ShortcutTable.h` ; F9 et F10 sont pris.
 - [ ] **Éditeurs du DevBench : largeurs en dur, zoom d'interface ignoré** `[M · nice]` — rapporté : `leftBarW = 66.0f`, liste SFX à 240 px, `SetNextItemWidth` bruts, et aucun `FontScaleMain` dans les cinq éditeurs. Les copies ont divergé de POM2 : c'est une fusion à trois, pas une copie.
