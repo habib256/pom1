@@ -34,6 +34,10 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 - **Défaut trouvé par ce test** : dans la liste Hottest, l'identifiant d'une
   ligne dépendait de son compteur, qui change à chaque rafraîchissement — un
   clic de durée normale y était souvent perdu. L'identifiant est l'adresse.
+  Et la liste changeait d'ordre entre l'appui et le relâchement dès que deux
+  octets avaient des compteurs voisins (vu sous Xvfb, où les images sont
+  lentes) : elle est maintenant relevée deux fois par seconde, jamais bouton
+  enfoncé.
 - Limite connue : sur un bundle macOS lancé par son propre chemin, GLFW
   déplace le dossier courant dans `Contents/Resources` ; le client passe par
   le lien `build/POM1`.

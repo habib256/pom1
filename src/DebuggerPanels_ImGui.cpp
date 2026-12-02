@@ -864,6 +864,7 @@ struct DebuggerPanels_ImGui::Heatmap {
     char gotoText[8] = "";
     int hotKind = AccessHeat::Write;
     std::vector<heatview::Hot> hot;
+    double hotAt = -1.0;                 // when the list was last taken
     std::string note;                    // "Saved …", for a few seconds
     double noteUntil = 0.0;
 
@@ -1006,7 +1007,7 @@ bool DebuggerPanels_ImGui::Heatmap::toolbar(const Host& host)
     if (ImGui::Button("View")) ImGui::OpenPopup("##heatview");
     probeItem("heatmap.btn.View");
     next(buttonW("Hottest"));
-    if (ImGui::Button("Hottest")) ImGui::OpenPopup("##heathot");
+    if (ImGui::Button("Hottest")) { ImGui::OpenPopup("##heathot"); hot.clear(); }
     probeItem("heatmap.btn.Hottest");
     next(em(4.0f) + buttonW("Go to"));
     ImGui::SetNextItemWidth(em(4.0f));
@@ -1040,10 +1041,17 @@ bool DebuggerPanels_ImGui::Heatmap::toolbar(const Host& host)
     }
     if (ImGui::BeginPopup("##heathot")) {
         ImGui::SetNextItemWidth(em(7.0f));
-        ImGui::Combo("##hotkind", &hotKind, "read\0written\0executed\0");
+        const bool kindChanged = ImGui::Combo("##hotkind", &hotKind, "read\0written\0executed\0");
         ImGui::SameLine();
         ImGui::TextDisabled("most, since Clear");
-        hot = heatview::hottest(data, hotKind, 16);
+        // The list is taken twice a second and NEVER while a button is down:
+        // two bytes with near-equal counts swap rows at every refresh, and a
+        // row that moves between the press and the release is a click lost.
+        const double clock = ImGui::GetTime();
+        if (kindChanged || hot.empty() || (!ImGui::IsAnyMouseDown() && clock - hotAt > 0.5)) {
+            hot = heatview::hottest(data, hotKind, 16);
+            hotAt = clock;
+        }
         if (hot.empty()) ImGui::TextDisabled("nothing yet");
         uiprobe::setf("heatmap.hot.count", "%zu", hot.size());
         for (const heatview::Hot& one : hot) {
