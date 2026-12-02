@@ -940,6 +940,13 @@ private:
     void applyMachineConfig(int presetIndex);
     void loadIncomingLayout(int presetIndex);   // the ImGui half; never inside a frame
     int deferredLayoutPreset_ = -1;             // set by applyMachineConfig when a frame is open
+    // Settings > Layouts (UserLayouts.h): "Previous layout" and the personal ones.
+    std::string deferredUserLayout_;            // a layout file to load between two frames ("" = none)
+    char layoutName_[48] = "";
+    void keepPreviousLayout();                  // what is on screen becomes "Previous layout"
+    void applyUserLayout(const std::string& slug);
+    void loadDeferredUserLayout();              // never inside a frame
+    void drawLayoutsMenu();
     std::vector<std::string> showAtStart_;
     // ── Command palette (F9) ──────────────────────────────────────────────
     // Derived, never declared: its entries are built each frame from

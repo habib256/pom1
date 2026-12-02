@@ -2350,6 +2350,18 @@ if(Python3_FOUND)
     set_tests_properties(ui_heatmap PROPERTIES
                          TIMEOUT 240 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 
+    # ── ui_layouts — Settings > Layouts in the real window ──────────────────
+    # Save the arrangement, close a window, apply it back, flip with Previous
+    # layout, forget. Same harness and same skip rule as ui_heatmap.
+    add_test(NAME ui_layouts
+             COMMAND ${Python3_EXECUTABLE}
+                     "${CMAKE_SOURCE_DIR}/tools/test_ui_layouts.py"
+                     "$<TARGET_FILE:pom1_imgui>"
+                     "${CMAKE_BINARY_DIR}/ui_test_work/layouts"
+             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(ui_layouts PROPERTIES
+                         TIMEOUT 240 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+
     # ── bbs_autodial — software/NET auto-dial against a local fake BBS ───────
     # Offline end to end: the shipped WOZMON dumps still load at $0280 and still
     # carry a NUL-terminated ATDT string, then the same program — with only its
@@ -2763,6 +2775,13 @@ add_test(NAME file_browser_decisions_smoke
          COMMAND test_file_browser_decisions
          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 set_tests_properties(file_browser_decisions_smoke PROPERTIES TIMEOUT 10)
+
+# user_layouts -- UserLayouts.h, "Previous layout" and the personal layouts of
+# Settings > Layouts: names, the file format, the store, the flip. No ImGui.
+add_executable(test_user_layouts user_layouts_test.cpp)
+target_include_directories(test_user_layouts PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME user_layouts COMMAND test_user_layouts WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_tests_properties(user_layouts PROPERTIES TIMEOUT 20)
 
 # bug_report -- BugReport.h, the block Help > Report a Bug copies: the facts a
 # maintainer asks for first, and no path, user or host name. Links nothing.

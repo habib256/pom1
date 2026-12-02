@@ -952,7 +952,7 @@ struct DebuggerPanels_ImGui::Heatmap {
     double noteUntil = 0.0;
 
     // This frame: where things are, and the byte under the pointer.
-    ImVec2 area, origin, end, windowPos;
+    ImVec2 area, origin, end, windowPos, windowSize;
     float w = 0, ht = 0;
     heatview::MagMetrics metrics;
     heatview::MagLayout mag;
@@ -1687,6 +1687,7 @@ void DebuggerPanels_ImGui::Heatmap::probe(const DebuggerPanels_ImGui& panels, co
     };
     setf("heatmap.drawn", "%d", ImGui::GetFrameCount());
     setf("heatmap.window", "%.1f,%.1f", windowPos.x, windowPos.y);
+    setf("heatmap.windowSize", "%.1f,%.1f", windowSize.x, windowSize.y);
     setf("heatmap.map", "%.3f,%.3f,%.3f,%.3f", origin.x, origin.y, end.x, end.y);
     setf("heatmap.view", "%.6f,%.6f,%.6f,%.4f,%.4f", xf.scale, xf.scaleX, xf.scaleY, xf.panX, xf.panY);
     set("heatmap.atFit", atFit ? "1" : "0");
@@ -1742,6 +1743,7 @@ void DebuggerPanels_ImGui::renderHeatmapWindow(bool* open, const Host& host)
     Heatmap& h = *heatmap_;
     h.drawnFrame = ImGui::GetFrameCount();
     h.windowPos = ImGui::GetWindowPos();
+    h.windowSize = ImGui::GetWindowSize();
     if (!h.recording) {
         send(host, Verb::Heat, 0, 0, true);
         send(host, Verb::ClearHeat);

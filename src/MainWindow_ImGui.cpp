@@ -1148,6 +1148,7 @@ void MainWindow_ImGui::debugGo(pom1::debug::Verb verb, uint16_t address)
 void MainWindow_ImGui::beforeFrame()
 {
     if (const int p = deferredLayoutPreset_; p >= 0) { deferredLayoutPreset_ = -1; loadIncomingLayout(p); }
+    loadDeferredUserLayout();
     if (showAtStart_.empty() || ImGui::GetFrameCount() <= 30) return;   // --show: once the layout settled
     for (const WindowDescriptor& w : windowRegistry())
         for (const std::string& wanted : showAtStart_)

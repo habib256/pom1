@@ -238,6 +238,7 @@ void MainWindow_ImGui::renderMenuBar()
                     "ini/imgui_preset_%02d.ini (geometry + open windows) + preset_%02d.size;\n"
                     "copy those into ini_defaults/ to ship them as the default baseline.",
                     activePresetIndex, activePresetIndex);
+            drawLayoutsMenu();
             if (ImGui::BeginMenu("Reset Windows Layout")) {
                 if (ImGui::MenuItem("This preset")) {
                     resetActivePresetLayout();
