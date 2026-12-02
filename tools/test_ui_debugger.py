@@ -40,7 +40,7 @@ def run(pom1, work):
     with open(base + "_demo.rep", "w") as f:
         f.write(REPORT)
     args = ["--load", "0300:" + base + "_demo.txt", "--run", "0300", "--source-map", base + "_demo.rep",
-            "--show", "Debugger", "--show", "MemoryHeatmap"]
+            "--show", "Debugger"]      # and nothing else: a floating window would lie over the console
 
     def console(state):
         return state["debugger.state"], int(state["debugger.pc"], 16), int(state["debugger.cycles"])
@@ -66,7 +66,7 @@ def run(pom1, work):
         if x1 > width or y1 > height:
             raise NoDisplay("the console's command row is off this %dx%d display" % (width, height))
         c.eq(s["debugger.state"], "RUNNING", "the program runs")
-        c.eq(s.get("listing.sourceLines"), "4", "--source-map: the ACME report's four assembled lines")
+        c.eq(s.get("debugger.sourceLines"), "4", "--source-map: the ACME report's four assembled lines")
 
         # ── Stop: the same button, the state in its slot ────────────────
         before = ui.rect("debugger.btn.RunStop", s)
