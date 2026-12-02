@@ -24,11 +24,12 @@
 // a monitor it is not on — the caller passes 0 x 0 then.
 //
 // ── And the machines' own ──────────────────────────────────────────────────
-// Each machine preset keeps an arrangement too (ini/imgui_preset_NN.ini, saved
-// when the machine is left and at exit). They are layouts like any other —
-// the menu lists them, and one machine's arrangement can be applied on
-// another — but their files stay where every earlier POM1 wrote them: nothing
-// is converted, so nothing can be lost in a conversion.
+// Each machine preset keeps an arrangement too, saved when the machine is left
+// and at exit. It is a layout like any other, in the same folder and the same
+// format (`_machine-NN.pom1layout`): the menu lists them, and one machine's
+// arrangement can be applied on another. Versions before 1.9.9 kept it in two
+// files, `ini/imgui_preset_NN.ini` and `ini/preset_NN.size`; those are read
+// once, written here, and removed (fromLegacy).
 //
 // ── Where ──────────────────────────────────────────────────────────────────
 // One file a layout, `<slug>.pom1layout`, in a directory the caller names
@@ -62,8 +63,27 @@ inline constexpr std::size_t kMaxBytes = 4u << 20;
 struct Snapshot {
     std::string name;        // what the user called it
     int w = 0, h = 0;        // the main window, windowed; 0 x 0 = not recorded
+    /// A MACHINE's layout also says where the main window was and whether it
+    /// was maximized — the line WindowGeometry.h reads and writes ("W H X Y M
+    /// FS"). This file carries it and does not interpret it. "" = none.
+    std::string os;
     std::string ini;         // ImGui's settings text
 };
+
+/// `os` as it may be stored: one line of digits, spaces and minus signs, or "".
+inline std::string cleanOs(std::string_view line)
+{
+    std::string out;
+    for (char c : line) {
+        if ((c >= '0' && c <= '9') || c == '-' || c == ' ') out += c;
+        else if (c == '\n' || c == '\r' || c == '\t') out += ' ';
+        else return {};                      // anything else: not that line
+    }
+    const std::size_t first = out.find_first_not_of(' ');
+    if (first == std::string::npos) return {};
+    out = out.substr(first, out.find_last_not_of(' ') - first + 1);
+    return out.size() <= 96 ? out : std::string();
+}
 
 /// The name with what a menu cannot show taken out: control characters gone,
 /// spaces at both ends gone, cut at kMaxName. "" = not a name.
@@ -101,6 +121,7 @@ inline std::string encode(const Snapshot& s)
     std::string out(kMagic);
     out += "\nname=" + cleanName(s.name) + "\n";
     if (s.w > 0 && s.h > 0) out += "size=" + std::to_string(s.w) + "," + std::to_string(s.h) + "\n";
+    if (const std::string os = cleanOs(s.os); !os.empty()) out += "os=" + os + "\n";
     out += "\n";                      // a blank line: the rest is ImGui's, verbatim
     out += s.ini;
     return out;
@@ -133,6 +154,8 @@ inline bool decode(std::string_view text, Snapshot& out, std::string& error)
             if (std::sscanf(value.c_str(), "%d,%d", &w, &h) == 2 && w >= 320 && h >= 200 && w <= 16384 && h <= 16384) {
                 out.w = w; out.h = h;
             }
+        } else if (line.substr(0, 3) == "os=") {
+            out.os = cleanOs(line.substr(3));
         }                             // an unknown header line: a later version's, skipped
     }
     if (first) return fail("not a POM1 layout file");
@@ -224,6 +247,54 @@ inline bool remove(const std::string& dir, std::string_view layoutSlug)
     if (layoutSlug.empty() || slug(layoutSlug) != layoutSlug) return false;
     std::error_code ec;
     return std::filesystem::remove(pom1::fsPath(pathOf(dir, layoutSlug)), ec) && !ec;   // a pin on it dies with it (pinned())
+}
+
+// ── The machines' own ──────────────────────────────────────────────────────
+//
+// A machine's arrangement lives in the same folder, under a name no personal
+// layout can take (it starts with '_'): `_machine-NN.pom1layout`, NN the
+// preset's index — which a shipped preset keeps for ever (MachinePresets.h).
+// list() does not show them; the menu lists the machines itself, by name.
+
+inline std::string machineStem(int index)
+{
+    char stem[24];
+    std::snprintf(stem, sizeof stem, "_machine-%02d", index < 0 ? 0 : index > 999 ? 999 : index);
+    return stem;
+}
+inline bool loadMachine(const std::string& dir, int index, Snapshot& out, std::string& error)
+{
+    return load(dir, machineStem(index), out, error);
+}
+inline bool saveMachine(const std::string& dir, int index, const Snapshot& s, std::string& error)
+{
+    std::error_code ec;
+    std::filesystem::create_directories(pom1::fsPath(dir), ec);
+    const std::string text = encode(s);
+    return pom1::writeFileAtomic(pathOf(dir, machineStem(index)), text.data(), text.size(), error);
+}
+inline bool removeMachine(const std::string& dir, int index)
+{
+    std::error_code ec;
+    return std::filesystem::remove(pom1::fsPath(pathOf(dir, machineStem(index))), ec) && !ec;
+}
+
+/// A machine's arrangement as EARLIER versions kept it — two files beside the
+/// layouts folder's parent, `imgui_preset_NN.ini` and `preset_NN.size` — made
+/// into one Snapshot. `sizeLine` may be empty (no size file). False when the
+/// ini text holds no window: there is nothing to carry over.
+inline bool fromLegacy(std::string_view iniText, std::string_view sizeLine, std::string_view name, Snapshot& out)
+{
+    out = Snapshot{};
+    if (iniText.find('[') == std::string_view::npos) return false;
+    out.name = cleanName(name);
+    out.ini = std::string(iniText);
+    out.os = cleanOs(sizeLine);
+    int w = 0, h = 0;
+    if (!out.os.empty() && std::sscanf(out.os.c_str(), "%d %d", &w, &h) == 2 && w >= 320 && h >= 200 && w <= 16384 && h <= 16384) {
+        out.w = w; out.h = h;
+    }
+    return true;
 }
 
 // ── Pinned ─────────────────────────────────────────────────────────────────

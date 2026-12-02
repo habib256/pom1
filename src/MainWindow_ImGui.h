@@ -162,9 +162,10 @@ public:
     void handleGlfwChar(unsigned int codepoint);
     void handleGlfwKey(int key, int scancode, int action, int mods);
 
-    // Per-preset window-layout persistence. Each preset has its own ImGui
-    // ini file + GLFW OS-window size file under ini/. savePresetLayout()
-    // writes the current ImGui state and window size for the given preset
+    // A machine's window arrangement. Each preset keeps ONE layout file in
+    // ini/layouts/ (UserLayouts.h, `_machine-NN.pom1layout`: ImGui's settings
+    // text, the open windows, the main window's line). savePresetLayout()
+    // writes the current ImGui state and window geometry for the given preset
     // index; loadPresetLayout() reads them back (ImGui's own load parses
     // window positions/sizes). Called from applyMachineConfig() on every
     // preset switch, and from the main loop on clean shutdown so the
@@ -173,11 +174,11 @@ public:
     // ImGui::DestroyContext().
     //
     // Window *presence* (which windows are open) is no longer a separate
-    // ini/preset_NN.windows sidecar: it is folded into the same preset .ini
+    // ini/preset_NN.windows sidecar: it is folded into the machine's layout
     // via a custom ImGuiSettingsHandler that writes a [POM1Windows][Open]
     // section, driven by the window registry below — so geometry AND presence
     // round-trip through one file, in lockstep. loadPresetLayout still reads a
-    // legacy .windows sidecar as a one-time migration when the .ini carries no
+    // legacy .windows sidecar as a one-time migration when the layout carries no
     // presence section (then savePresetLayout removes the stale sidecar).
     void savePresetLayout(int presetIndex);
     bool loadPresetLayout(int presetIndex);  // returns true if a file was found

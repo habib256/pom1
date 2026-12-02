@@ -28,11 +28,19 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
   enregistré quand on la quitte et à la sortie ; « Save current » nomme un
   layout personnel ; les retours d'usine sont dans Layouts (cette machine,
   toutes les machines, re-docker seulement).
-- **Aucun fichier n'est converti.** L'arrangement d'une machine reste dans
-  `ini/imgui_preset_NN.ini` et `preset_NN.size`, là où toutes les versions
-  précédentes l'ont écrit : rien ne peut se perdre dans une migration, et
-  `ini_defaults/` et les paquets ne bougent pas. Ce qui est unifié, c'est le
-  menu et le chemin d'application (`UserLayoutsMenu_ImGui.h`).
+- **Un seul dossier, un seul format : `ini/layouts/`.** L'arrangement d'une
+  machine y est un fichier comme les vôtres, `_machine-NN.pom1layout` (un nom
+  qu'aucun layout personnel ne peut prendre) : le texte d'ImGui, les fenêtres
+  ouvertes, et la ligne de la fenêtre principale (taille, position,
+  maximisée). Les deux fichiers des versions précédentes,
+  `ini/imgui_preset_NN.ini` et `ini/preset_NN.size`, sont lus UNE fois,
+  réécrits là, puis supprimés — seulement si la réécriture a réussi, et jamais
+  par-dessus un layout déjà présent. Vérifié sur un vrai dossier : 26 fichiers
+  deviennent 13 layouts, l'arrangement identique à l'octet près pour les douze
+  machines non actives, la ligne de fenêtre conservée.
+  `ini_defaults/` (les arrangements d'usine livrés) garde sa forme en deux
+  fichiers : les paquets ne changent pas, et ils sont lus par le même
+  convertisseur.
 - Comportement conservé, à connaître : l'arrangement d'une machine ne dit rien
   des fenêtres d'OUTILS (Memory Viewer, débogueur, heatmap…), qui restent
   comme elles sont quand on change de machine ou qu'on applique son layout.
@@ -40,11 +48,13 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 - Limite : tant qu'un layout est épinglé, la position de la fenêtre
   principale n'est pas mémorisée d'un lancement à l'autre (sa taille l'est,
   par le layout).
-- `ui_layouts` passe à 26 assertions : layout d'une autre machine appliqué
+- `ui_layouts` passe à 30 assertions : layout d'une autre machine appliqué
   ici, changement de machine par la palette puis Previous layout, épinglage à
-  travers un changement de machine et un redémarrage sur une autre machine.
-  `user_layouts` §5 pour l'épingle. `mainwindow_lines` BAISSE de 17349 à 17328
-  (les deux entrées de menu retirées).
+  travers un changement de machine et un redémarrage sur une autre machine,
+  conversion des deux anciens fichiers. `user_layouts` §5 (l'épingle) et §6
+  (les machines, la conversion). `mainwindow_lines` BAISSE de 17349 à 17272
+  (les deux entrées de menu retirées, et la gestion des fichiers de layout
+  sortie dans `MachineLayoutFiles.h`) : sous les 17273 d'avant la heatmap.
 
 ### Repris de POM2 — lot E : débogueur, layouts, movies
 

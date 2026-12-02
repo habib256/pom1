@@ -9,7 +9,10 @@
 //      forgotten — and nothing else in the folder is touched or listed;
 //   4. "Previous layout" flips between two arrangements and is never listed;
 //   5. pinning: only a personal layout that exists, never a path, and a pin
-//      on a layout that was forgotten is no pin.
+//      on a layout that was forgotten is no pin;
+//   6. a machine's own arrangement: in the same folder under a name no personal
+//      layout can take, with the main window's line carried untouched; and the
+//      two files earlier versions kept become one, losing nothing.
 
 #include "UserLayouts.h"
 
@@ -48,7 +51,7 @@ int main()
 
     // ---- 2: the format ----------------------------------------------------------------
     {
-        ul::Snapshot s{"Laptop", 1382, 831, ini};
+        ul::Snapshot s{"Laptop", 1382, 831, "", ini};
         const std::string text = ul::encode(s);
         assert(text.rfind("POM1LAYOUT 1\nname=Laptop\nsize=1382,831\n\n", 0) == 0);
         ul::Snapshot back;
@@ -85,10 +88,10 @@ int main()
     {
         std::string slug, error;
         assert(ul::list(dir).empty() && !ul::hasPrevious(dir) && "a folder that does not exist yet");
-        assert(ul::save(dir, {"zebra", 1000, 700, ini}, slug, error) && slug == "zebra");
-        assert(ul::save(dir, {"Alpha Dev", 1200, 800, ini + "; a\n"}, slug, error) && slug == "alpha-dev");
-        assert(ul::save(dir, {"beta", 0, 0, ini}, slug, error));
-        assert(!ul::save(dir, {"???", 0, 0, ini}, slug, error) && !error.empty() && "a name with nothing in it");
+        assert(ul::save(dir, {"zebra", 1000, 700, "", ini}, slug, error) && slug == "zebra");
+        assert(ul::save(dir, {"Alpha Dev", 1200, 800, "", ini + "; a\n"}, slug, error) && slug == "alpha-dev");
+        assert(ul::save(dir, {"beta", 0, 0, "", ini}, slug, error));
+        assert(!ul::save(dir, {"???", 0, 0, "", ini}, slug, error) && !error.empty() && "a name with nothing in it");
         // Things that are not ours, in the same folder.
         std::ofstream(root / "layouts" / "notes.txt") << "mine";
         std::ofstream(root / "layouts" / "Broken.pom1layout") << "POM1LAYOUT 1\nname=Broken\n\n[x]\n";   // not a slug
@@ -100,7 +103,7 @@ int main()
         ul::Snapshot s;
         assert(ul::load(dir, "alpha-dev", s, error) && s.name == "Alpha Dev" && s.w == 1200 && s.ini == ini + "; a\n");
         // The same name again replaces it; so does one that differs by case only.
-        assert(ul::save(dir, {"ALPHA dev", 640, 480, ini}, slug, error) && slug == "alpha-dev");
+        assert(ul::save(dir, {"ALPHA dev", 640, 480, "", ini}, slug, error) && slug == "alpha-dev");
         all = ul::list(dir);
         assert(all.size() == 3 && all[0].name == "ALPHA dev");
         assert(ul::load(dir, "alpha-dev", s, error) && s.w == 640);
@@ -116,7 +119,7 @@ int main()
     // ---- 4: previous ------------------------------------------------------------------
     {
         std::string error;
-        const ul::Snapshot a{"whatever", 1000, 700, ini + "; A\n"}, b{"", 0, 0, ini + "; B\n"};
+        const ul::Snapshot a{"whatever", 1000, 700, "", ini + "; A\n"}, b{"", 0, 0, "", ini + "; B\n"};
         assert(ul::keepPrevious(dir, a, error) && ul::hasPrevious(dir));
         assert(ul::list(dir).size() == 2 && "the kept one is not a personal layout");
         ul::Snapshot got;
@@ -137,7 +140,7 @@ int main()
         assert(ul::setPinned(dir, "zebra", error) && ul::pinned(dir) == "zebra");
         assert(ul::list(dir).size() == 2 && "the pin is not a layout");
         // Another one takes the pin; unpinning lets go.
-        assert(ul::save(dir, {"Second", 0, 0, ini}, slug, error) && ul::setPinned(dir, "second", error));
+        assert(ul::save(dir, {"Second", 0, 0, "", ini}, slug, error) && ul::setPinned(dir, "second", error));
         assert(ul::pinned(dir) == "second");
         assert(ul::setPinned(dir, "", error) && ul::pinned(dir).empty());
         // Forget the pinned layout: the pin dies with it.
@@ -150,6 +153,44 @@ int main()
         std::ofstream(root / "layouts" / "_pinned") << "zebra\r\n";
         assert(ul::pinned(dir) == "zebra" && "a line end of either kind");
         std::printf("[5] pinned: a personal layout that exists, never a path, gone with its layout\n");
+    }
+    // ---- 6: the machines' own ---------------------------------------------------------
+    {
+        std::string error, slug;
+        assert(ul::machineStem(3) == "_machine-03" && ul::machineStem(12) == "_machine-12" && ul::machineStem(-4) == "_machine-00");
+        assert(ul::slug(ul::machineStem(3)) != ul::machineStem(3) && "no personal layout can be called that");
+        const std::size_t personal = ul::list(dir).size();
+        ul::Snapshot m{"Bare Apple-1 (July 1976)", 1215, 857, "1215 857 261 129 0 0", ini};
+        assert(ul::saveMachine(dir, 3, m, error));
+        assert(ul::list(dir).size() == personal && "a machine's arrangement is not listed among yours");
+        ul::Snapshot got;
+        assert(ul::loadMachine(dir, 3, got, error) && got.name == m.name && got.ini == ini && got.w == 1215 && got.h == 857);
+        assert(got.os == "1215 857 261 129 0 0" && "the main window's line, untouched");
+        assert(!ul::loadMachine(dir, 4, got, error) && "another machine has none yet");
+        // A window left of the primary monitor: a negative position is a position.
+        m.os = "1000 700 -1680 40 1 0";
+        assert(ul::saveMachine(dir, 3, m, error) && ul::loadMachine(dir, 3, got, error) && got.os == m.os);
+        // The line is digits, spaces and minus signs — or it is not that line.
+        assert(ul::cleanOs("  800 600\n") == "800 600" && ul::cleanOs("800\t600") == "800 600");
+        assert(ul::cleanOs("800 600; rm -rf").empty() && ul::cleanOs("").empty() && ul::cleanOs("   ").empty());
+        assert(ul::cleanOs(std::string(200, '1')).empty());
+        m.os = "name=evil";
+        assert(ul::encode(m).find("\nos=") == std::string::npos && "a bad line is not written at all");
+        // Personal layouts carry none, and say nothing of it.
+        assert(ul::encode({"x", 800, 600, "", ini}).find("\nos=") == std::string::npos);
+        // Forget, pin, remove: a machine's file is none of a personal layout's business.
+        assert(!ul::remove(dir, ul::machineStem(3)) && !ul::setPinned(dir, ul::machineStem(3), error));
+        assert(ul::removeMachine(dir, 3) && !ul::loadMachine(dir, 3, got, error) && !ul::removeMachine(dir, 3));
+
+        // What an earlier version kept in two files.
+        assert(ul::fromLegacy(ini, "1215 857 261 129 0 0\n", "Bare Apple-1 (July 1976)", got));
+        assert(got.ini == ini && got.os == "1215 857 261 129 0 0" && got.w == 1215 && got.h == 857);
+        assert(ul::decode(ul::encode(got), m, error) && m.ini == ini && m.os == got.os && m.w == 1215);
+        assert(ul::fromLegacy(ini, "1215 857\n", "x", got) && got.os == "1215 857" && got.w == 1215 && "the two-field form");
+        assert(ul::fromLegacy(ini, "", "x", got) && got.os.empty() && got.w == 0 && "no size file: the arrangement alone");
+        assert(ul::fromLegacy(ini, "garbage here", "x", got) && got.os.empty() && got.ini == ini && "a damaged size file loses the size only");
+        assert(!ul::fromLegacy("", "800 600", "x", got) && !ul::fromLegacy("no window here", "", "x", got));
+        std::printf("[6] machines: same folder, a reserved name, the main window's line; two legacy files become one\n");
     }
     std::error_code ec;
     fs::remove_all(root, ec);

@@ -9,7 +9,7 @@
 // and the status bar; panels can be tabbed, split and re-arranged by the user
 // and the arrangement persists per machine preset for free, because
 // SaveIniSettingsToDisk / LoadIniSettingsFromDisk already round-trip the
-// [Docking][Data] section into ini/imgui_preset_NN.ini.
+// [Docking][Data] section into the machine's layout (ini/layouts/).
 //
 // Multi-viewport (ImGuiConfigFlags_ViewportsEnable — floating panels detached
 // into their own OS windows) is deliberately NOT enabled; see the comment at

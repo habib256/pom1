@@ -140,6 +140,22 @@ class Ui:
     def state(self, **kw):
         return self.run([], **kw)
 
+    def wait_still(self, key, timeout=20.0):
+        """Wait until the control published under `key` has stopped moving: a
+        window that has just opened (or just docked) is laid out over a few
+        frames, and a rectangle read during them is a click beside the button.
+        Returns the state in which it stood still."""
+        deadline = time.time() + timeout
+        state = self.state(settle=10)
+        while time.time() < deadline:
+            time.sleep(0.25)
+            again = self.state(settle=10)
+            still = key in again and again.get(key) == state.get(key)
+            state = again
+            if still:
+                return state
+        raise UiError("'%s' never stood still (last seen at %r)" % (key, state.get(key)))
+
     # ── gestures ────────────────────────────────────────────────────────
     def click(self, x, y, **kw):
         return self.run(["0:click:%.3f:%.3f" % (x, y)], **kw)
@@ -177,9 +193,21 @@ class Ui:
         x0, y0, x1, y1 = self.rect(key, state)
         return ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
 
-    def press(self, key, **kw):
-        """Click the control the window published under `key`."""
-        return self.click(*self.centre(key), **kw)
+    def press(self, key, until=None, **kw):
+        """Click the control the window published under `key`.
+
+        `until(state)`: what the click is expected to make true. On a machine
+        with every core saturated about one scripted click in thirty does not
+        reach its button (measured; the cause is not established). With
+        `until`, a click that visibly did nothing is made ONCE more, and said —
+        never silently, and never for a click whose effect could not be told
+        from its absence."""
+        state = self.click(*self.centre(key), **kw)
+        if until is not None and not until(state):
+            print("pom1_ui: the click on %s did nothing; once more" % key)
+            time.sleep(0.4)
+            state = self.click(*self.centre(key), **kw)
+        return state
 
 
 class Checks:
