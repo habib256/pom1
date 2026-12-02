@@ -1164,6 +1164,7 @@ pom1::DebuggerPanels_ImGui::Host MainWindow_ImGui::debugHost()
     host.symbols = &memoryViewer->symbolTable();
     host.go = [this](pom1::debug::Verb verb, uint16_t address) { debugGo(verb, address); };
     host.status = [this](const std::string& text) { setStatusMessage(text, 4.0f); };
+    host.stop = [this] { stopCpu(); }; host.step = [this] { stepCpu(); }; host.reset = [this] { hardReset(); };
     host.reveal = [this](bool listing, uint16_t a) { if (listing) { showDisassembly = true; debugPanels.showInListing(a); }
                                                      else { showMemoryViewer = true; memoryViewer->navigateToAddress(a); } };
     return host;

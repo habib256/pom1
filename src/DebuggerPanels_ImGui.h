@@ -45,14 +45,17 @@ public:
         /// its own mirrors (step mode, deferred runs) follow.
         std::function<void(debug::Verb, uint16_t)> go;
         std::function<void(const std::string&)> status;
+        /// Stop, single-step and hard reset, through the main window (its mirrors follow).
+        std::function<void()> stop, step, reset;
         /// Open another window on an address: the listing, or the Memory Viewer.
         std::function<void(bool listing, uint16_t)> reveal;
     };
 
-    /// Inside the CPU Debug Console: why the machine stopped, Step Over / Out,
-    /// the cycle stopwatch, breakpoints and watchpoints.
-    void renderStopBanner(const Host& host);
-    void renderStepButtons(const Host& host);
+    /// Inside the CPU Debug Console: the cycle stopwatch, breakpoints and watchpoints.
+    /// The CPU Debug Console's single command row: the run state in a slot that
+    /// never changes width, then Run / Stop, Step, Over, Out, Back, Run Back,
+    /// Reset — and, under it, why the machine stopped, when it did.
+    void renderCommandRow(const Host& host);
     void renderBreakpoints(const Host& host);
     void renderRegisters(const Host& host);
     void renderInstructionStackLog(const Host& host);

@@ -2350,6 +2350,18 @@ if(Python3_FOUND)
     set_tests_properties(ui_heatmap PROPERTIES
                          TIMEOUT 240 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 
+    # ── ui_debugger — the CPU Debug Console's command row, in the real window ─
+    # Stop, Step, Step Over, a refused Run Back, Run; and --source-map feeding
+    # the listing. Same harness and same skip rule as ui_heatmap.
+    add_test(NAME ui_debugger
+             COMMAND ${Python3_EXECUTABLE}
+                     "${CMAKE_SOURCE_DIR}/tools/test_ui_debugger.py"
+                     "$<TARGET_FILE:pom1_imgui>"
+                     "${CMAKE_BINARY_DIR}/ui_test_work/debugger"
+             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(ui_debugger PROPERTIES
+                         TIMEOUT 240 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+
     # ── ui_layouts — Settings > Layouts in the real window ──────────────────
     # Save the arrangement, close a window, apply it back, flip with Previous
     # layout, forget. Same harness and same skip rule as ui_heatmap.

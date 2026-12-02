@@ -31,59 +31,15 @@ void MainWindow_ImGui::renderDebugDialog()
 {
     ImGui::SetNextWindowSize(ImVec2(520, 520), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("CPU Debug Console", &showDebugger)) {
-        ImGui::Text("6502 CPU Debugger");
-        ImGui::Separator();
-
+        // One command row, the state first, then the registers: the listing
+        // and the logs below get the height (DebuggerPanels_ImGui).
         const pom1::DebuggerPanels_ImGui::Host host = debugHost();
-        debugPanels.renderStopBanner(host);
-
+        debugPanels.renderCommandRow(host);
         debugPanels.renderRegisters(host);
-
-        // Contrôles de débogage
-        if (ImGui::CollapsingHeader("Controls", ImGuiTreeNodeFlags_DefaultOpen)) {
-            if (ImGui::Button("Step")) {
-                stepCpu();
-            }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Execute one CPU instruction (F7)");
-            ImGui::SameLine();
-
-            debugPanels.renderStepButtons(host);
-            ImGui::SameLine();
-
-            if (cpuRunning) {
-                if (ImGui::Button("Stop")) {
-                    stopCpu();
-                }
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Pause the emulation thread");
-            } else {
-                if (ImGui::Button("Start")) {
-                    startCpu();
-                }
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Resume the emulation thread");
-            }
-            ImGui::SameLine();
-
-            if (ImGui::Button("Reset")) {
-                hardReset();
-            }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Hard reset (clears RAM, reloads ROMs) — Ctrl+F5");
-
-            debugPanels.renderBreakpoints(host);   // stopwatch, breakpoints, watchpoints
-
+        debugPanels.renderBreakpoints(host);   // stopwatch, breakpoints, watchpoints
 #if !POM1_IS_WASM
-            ImGui::Spacing();
-            ImGui::Text("Execution Speed:");
-            ImGui::SliderInt("##Speed", &executionSpeed, 1, 10000, "%d cycles/frame");
+        if (ImGui::CollapsingHeader("Execution speed")) ImGui::SliderInt("##Speed", &executionSpeed, 1, 10000, "%d cycles/frame");
 #endif
-
-            ImGui::Spacing();
-            ImGui::Text("Status: %s", cpuRunning ? "RUNNING" : "STOPPED");
-        }
-        
         debugPanels.renderInstructionStackLog(host);
     }
     ImGui::End();

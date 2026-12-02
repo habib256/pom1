@@ -347,7 +347,9 @@ private:
     // Memory Viewer 2-4 (Windows > Tools): a fixed pool, each a registry row —
     // ImGui, the ini and the dock layout all key a window on its NAME.
     std::array<std::unique_ptr<MemoryViewer_ImGui>, 3> moreViewers_;
-    bool showMemoryViewer2 = false, showMemoryViewer3 = false, showMemoryViewer4 = false;
+    bool showMemoryViewer2 = false;
+    bool showMemoryViewer3 = false;
+    bool showMemoryViewer4 = false;
     static constexpr bool MainWindow_ImGui::* kMoreViewerShown[3] = {
         &MainWindow_ImGui::showMemoryViewer2, &MainWindow_ImGui::showMemoryViewer3, &MainWindow_ImGui::showMemoryViewer4};
     std::unique_ptr<MemoryViewer_ImGui> makeMemoryViewer(int instance);
@@ -940,11 +942,9 @@ private:
     void applyMachineConfig(int presetIndex);
     void loadIncomingLayout(int presetIndex);   // the ImGui half; never inside a frame
     int deferredLayoutPreset_ = -1;             // set by applyMachineConfig when a frame is open
-    // Settings > Layouts (UserLayouts.h): "Previous layout" and the personal ones.
-    std::string deferredUserLayout_;            // a layout file to load between two frames ("" = none)
-    char layoutName_[48] = "";
+    // Settings > Layouts: "Previous layout" and the personal ones (UserLayoutsMenu_ImGui.h).
+    void layoutsAction(int what);
     void keepPreviousLayout();                  // what is on screen becomes "Previous layout"
-    void applyUserLayout(const std::string& slug);
     void loadDeferredUserLayout();              // never inside a frame
     void drawLayoutsMenu();
     std::vector<std::string> showAtStart_;

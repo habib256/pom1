@@ -85,68 +85,92 @@ void send(const DebuggerPanels_ImGui::Host& host, Verb verb, uint16_t address = 
 
 // ── Inside the CPU Debug Console ────────────────────────────────────────────
 
-void DebuggerPanels_ImGui::renderStopBanner(const Host& host)
+// ── One command row ─────────────────────────────────────────────────────────
+// [D] POM2 "A lighter Debugger" @ v1.3.0 (same author): the console spent a
+// title, three button rows and a status line above its registers. Here the
+// state opens the row, in a slot as wide as its longest word so that nothing
+// moves when it changes, and every command follows on that row (wrapping only
+// when the window is narrower than the row).
+
+void DebuggerPanels_ImGui::renderCommandRow(const Host& host)
 {
     const debug::State st = host.emulation->debugState();
     const EmulationSnapshot& snap = *host.snapshot;
-    // The stop is announced only while the PC still sits on it: a manual Step
-    // moves on and the banner goes with it.
-    if (!snap.cpuRunning && st.stop != debug::Stop::None && snap.programCounter == st.stopAddress) {
-        ImGui::TextColored(ImVec4(1.0f, 0.40f, 0.40f, 1.0f), ">> %s @ $%04X",
-                           stopName(st.stop), static_cast<unsigned>(st.stopAddress));
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Continue")) host.go(Verb::Continue, 0);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Run on. The instruction under the PC executes once\n"
-                              "before any breakpoint on it can fire again.");
-        ImGui::Separator();
-    } else if (st.stepping && snap.cpuRunning) {
-        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.40f, 1.0f), ">> stepping... (Stop to give up)");
-        ImGui::Separator();
-    }
+    const ImGuiStyle& ui = ImGui::GetStyle();
+    const float rowLeft = ImGui::GetCursorScreenPos().x;
+    const float rowRight = rowLeft + ImGui::GetContentRegionAvail().x;
 
-    // Watchpoint: halts AFTER the access, so resuming is a plain run.
-    if (host.emulation->isCpuWatchpointTripped() && !snap.cpuRunning) {
-        ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.30f, 1.0f), ">> WATCHPOINT: %s $%04X",
+    const bool stepping = st.stepping && snap.cpuRunning;
+    const char* word = stepping ? "STEPPING" : snap.cpuRunning ? "RUNNING" : "STOPPED";
+    const ImVec4 colour = stepping ? ImVec4(1.0f, 0.85f, 0.40f, 1.0f)
+                        : snap.cpuRunning ? ImVec4(0.45f, 0.95f, 0.55f, 1.0f) : ImVec4(1.0f, 0.45f, 0.40f, 1.0f);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(colour, "%s", word);
+    uiprobe::set("debugger.state", word);
+    ImGui::SameLine(ImGui::CalcTextSize("STEPPING").x + ui.ItemSpacing.x * 2.0f);
+
+    bool firstButton = true;
+    const auto button = [&](const char* label, const char* key, const char* tip, float width = 0.0f) {
+        const float w = width > 0.0f ? width : ImGui::CalcTextSize(label).x + ui.FramePadding.x * 2.0f;
+        if (!firstButton && ImGui::GetItemRectMax().x + ui.ItemSpacing.x + w <= rowRight) ImGui::SameLine();
+        firstButton = false;
+        const bool pressed = ImGui::Button(label, ImVec2(width, 0.0f));
+        probeItem(key);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+        return pressed;
+    };
+    const auto report = [&] {                    // a step backwards may be refused: say why
+        const debug::State after = host.emulation->debugState();
+        if (after.note && host.status) host.status(after.note);
+    };
+    // Run and Stop share one button of one width: the row does not shift.
+    const float runW = std::max(ImGui::CalcTextSize("Run").x, ImGui::CalcTextSize("Stop").x) + ui.FramePadding.x * 2.0f;
+    if (snap.cpuRunning) {
+        if (button("Stop", "debugger.btn.RunStop", "Pause the machine", runW) && host.stop) host.stop();
+    } else if (button("Run", "debugger.btn.RunStop",
+                      "Run on. The instruction under the PC executes once\nbefore a breakpoint on it can fire again.", runW)) {
+        host.go(Verb::Continue, 0);
+    }
+    if (button("Step", "debugger.btn.Step", "One instruction (F7)") && host.step) host.step();
+    if (button("Over", "debugger.btn.Over",
+               "Step Over: one instruction; a JSR runs its whole subroutine.\n"
+               "The return is found by stack frame, so a routine that\nreturns past inline data still ends the step."))
+        host.go(Verb::StepOver, 0);
+    if (button("Out", "debugger.btn.Out", "Step Out: run until the current subroutine returns to its caller"))
+        host.go(Verb::StepOut, 0);
+    if (button("Back", "debugger.btn.Back",
+               "Step Back: one instruction backwards, by replaying from the rewind timeline.\n"
+               "Needs rewind recording on. Refused, with the reason, when the stretch to\n"
+               "replay used a card that talks to the host (microSD, Wi-Fi, RTC...).")) {
+        host.go(Verb::StepBack, 0);
+        report();
+    }
+    if (button("Run Back", "debugger.btn.RunBack",
+               "Backwards to the last instruction a breakpoint would have stopped at:\n"
+               "\"how did I get here?\", answered by where the program last was.\n"
+               "Same rules as Step Back; it searches up to a minute of the timeline.")) {
+        host.go(Verb::RunBack, 0);
+        report();
+    }
+    if (button("Reset", "debugger.btn.Reset", "Hard reset: RAM cleared, ROMs reloaded (Ctrl+F5)") && host.reset) host.reset();
+
+    // Why it stopped — only while the PC still sits on the stop: a manual Step
+    // moves on and the line goes with it.
+    if (!snap.cpuRunning && st.stop != debug::Stop::None && snap.programCounter == st.stopAddress)
+        ImGui::TextColored(ImVec4(1.0f, 0.40f, 0.40f, 1.0f), "%s @ $%04X", stopName(st.stop),
+                           static_cast<unsigned>(st.stopAddress));
+    if (host.emulation->isCpuWatchpointTripped() && !snap.cpuRunning)      // halts AFTER the access
+        ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.30f, 1.0f), "WATCHPOINT: %s $%04X",
                            host.emulation->getCpuWatchIsWrite() ? "WRITE" : "READ",
                            static_cast<unsigned>(host.emulation->getCpuWatchAddress()));
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Resume##wp")) host.go(Verb::Continue, 0);
-        ImGui::Separator();
+    if (uiprobe::enabled()) {
+        uiprobe::setf("debugger.pc", "%04X", static_cast<unsigned>(snap.programCounter));
+        uiprobe::setf("debugger.cycles", "%llu", static_cast<unsigned long long>(snap.emulatedCycles));
+        uiprobe::set("debugger.stop", !snap.cpuRunning && st.stop != debug::Stop::None ? stopName(st.stop) : "none");
+        uiprobe::setf("debugger.drawn", "%d", ImGui::GetFrameCount());
+        uiprobe::setf("debugger.breakpoints", "%d", st.count);
     }
-}
-
-void DebuggerPanels_ImGui::renderStepButtons(const Host& host)
-{
-    if (ImGui::Button("Step Over")) host.go(Verb::StepOver, 0);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("One instruction; a JSR runs its whole subroutine.\n"
-                          "The return is found by stack frame, so a routine that\n"
-                          "returns past inline data still ends the step.");
-    ImGui::SameLine();
-    if (ImGui::Button("Step Back")) {
-        host.go(Verb::StepBack, 0);
-        const debug::State after = host.emulation->debugState();
-        if (after.note && host.status) host.status(after.note);
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("One instruction backwards, by replaying from the rewind timeline.\n"
-                          "Needs rewind recording on. Refused, with the reason, when the stretch to\n"
-                          "replay used a card that talks to the host (microSD, Wi-Fi, RTC...).");
-    ImGui::SameLine();
-    if (ImGui::Button("Run Back")) {
-        host.go(Verb::RunBack, 0);
-        const debug::State after = host.emulation->debugState();
-        if (after.note && host.status) host.status(after.note);
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Backwards to the last instruction a breakpoint would have stopped at:\n"
-                          "\"how did I get here?\", answered by where the program last was.\n"
-                          "Same rules as Step Back; it searches up to a minute of the timeline.");
-    ImGui::SameLine();
-    if (ImGui::Button("Step Out")) host.go(Verb::StepOut, 0);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Run until the current subroutine returns to its caller");
+    ImGui::Separator();
 }
 
 void DebuggerPanels_ImGui::renderBreakpoints(const Host& host)
@@ -295,103 +319,65 @@ void DebuggerPanels_ImGui::renderBreakpoints(const Host& host)
 
 void DebuggerPanels_ImGui::renderRegisters(const Host& host)
 {
+    // Two rows, no header: the registers, then the instruction under the PC.
+    // (They were a seven-line table under a collapsing header; the listing and
+    // the logs below are what needs the height.)
     const EmulationSnapshot& snap = *host.snapshot;
-    // Informations sur les registres
-    if (ImGui::CollapsingHeader("Registers", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ImGui::Columns(2, "RegisterColumns");
-        
-        ImGui::Text("Program Counter (PC):");
-        ImGui::NextColumn();
-        ImGui::Text("0x%04X", snap.programCounter);
-        ImGui::NextColumn();
-        
-        ImGui::Text("Accumulator (A):");
-        ImGui::NextColumn();
-        ImGui::Text("0x%02X (%d)", snap.accumulator, snap.accumulator);
-        ImGui::NextColumn();
-        
-        ImGui::Text("X Register:");
-        ImGui::NextColumn();
-        ImGui::Text("0x%02X (%d)", snap.xRegister, snap.xRegister);
-        ImGui::NextColumn();
-        
-        ImGui::Text("Y Register:");
-        ImGui::NextColumn();
-        ImGui::Text("0x%02X (%d)", snap.yRegister, snap.yRegister);
-        ImGui::NextColumn();
-        
-        ImGui::Text("Stack Pointer (SP):");
-        ImGui::NextColumn();
-        ImGui::Text("0x%02X", snap.stackPointer);
-        ImGui::NextColumn();
-        
-        ImGui::Text("Status Register:");
-        ImGui::NextColumn();
-        uint8_t status = snap.statusRegister;
-        ImGui::Text("0x%02X [%c%c%c%c%c%c%c%c]", status,
-                   (status & 0x80) ? 'N' : 'n',  // Negative
-                   (status & 0x40) ? 'V' : 'v',  // Overflow
-                   (status & 0x20) ? '1' : '0',  // Unused
-                   (status & 0x10) ? 'B' : 'b',  // Break
-                   (status & 0x08) ? 'D' : 'd',  // Decimal
-                   (status & 0x04) ? 'I' : 'i',  // Interrupt disable
-                   (status & 0x02) ? 'Z' : 'z',  // Zero
-                   (status & 0x01) ? 'C' : 'c'); // Carry
-        
-        ImGui::Columns(1);
+    const uint8_t p = snap.statusRegister;
+    ImGui::Text("PC $%04X   A $%02X   X $%02X   Y $%02X   SP $%02X   P $%02X ", static_cast<unsigned>(snap.programCounter),
+                static_cast<unsigned>(snap.accumulator), static_cast<unsigned>(snap.xRegister),
+                static_cast<unsigned>(snap.yRegister), static_cast<unsigned>(snap.stackPointer), static_cast<unsigned>(p));
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("A = %u   X = %u   Y = %u   stack at $01%02X", static_cast<unsigned>(snap.accumulator),
+                          static_cast<unsigned>(snap.xRegister), static_cast<unsigned>(snap.yRegister),
+                          static_cast<unsigned>(snap.stackPointer));
+    // The flags: a set one bright and upper-case, a clear one dim and lower-case.
+    static constexpr char kFlags[8] = {'N', 'V', '-', 'B', 'D', 'I', 'Z', 'C'};
+    for (int bit = 7; bit >= 0; --bit) {
+        const bool set = (p >> bit) & 1;
+        const char letter = kFlags[7 - bit];
+        ImGui::SameLine(0.0f, bit == 7 ? ImGui::GetStyle().ItemInnerSpacing.x : 0.0f);
+        ImGui::TextColored(set ? ImVec4(1.0f, 0.90f, 0.35f, 1.0f) : ImVec4(0.45f, 0.47f, 0.52f, 1.0f), "%c",
+                           set || letter == '-' ? letter : static_cast<char>(letter - 'A' + 'a'));
     }
+    if (ImGui::IsItemHovered() || ImGui::IsItemHovered(ImGuiHoveredFlags_RectOnly))
+        ImGui::SetTooltip("N negative  V overflow  B break  D decimal  I interrupts off  Z zero  C carry");
+    uiprobe::setf("debugger.registers", "PC=%04X A=%02X X=%02X Y=%02X SP=%02X P=%02X", static_cast<unsigned>(snap.programCounter),
+                  static_cast<unsigned>(snap.accumulator), static_cast<unsigned>(snap.xRegister),
+                  static_cast<unsigned>(snap.yRegister), static_cast<unsigned>(snap.stackPointer), static_cast<unsigned>(p));
+    // The instruction under the PC, on one row: its bytes, its text, and what
+    // its operand touches RIGHT NOW (the effective address and value with the
+    // live X / Y; for a branch, whether it will be taken).
+    {
+        const uint16_t pc = snap.programCounter;
+        int length = 1;
+        const std::string text = disassemble6502(snap.memory.data(), pc, length, host.symbols);
+        char bytes[12] = "";
+        for (int i = 0; i < length && i < 3; ++i)
+            std::snprintf(bytes + i * 3, sizeof bytes - static_cast<std::size_t>(i * 3), "%02X ",
+                          static_cast<unsigned>(snap.memory[static_cast<uint16_t>(pc + i)]));
+        ImGui::Text("> %-9s %s", bytes, text.c_str());
+        const std::string touches = pom1::annotateOperand6502(snap.memory.data(), pc, snap.xRegister, snap.yRegister,
+                                                             snap.statusRegister, /*evalBranch=*/true);
+        if (!touches.empty()) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1.0f), "  -> %s", touches.c_str());
+        }
+    }
+    // The stack, on one row: the eight bytes above the pointer, the next to be pulled first.
+    {
+        const unsigned sp = snap.stackPointer;
+        char row[64] = "";
+        for (unsigned i = 0; i < 8; ++i)
+            std::snprintf(row + i * 3, sizeof row - i * 3, "%02X ", static_cast<unsigned>(snap.memory[0x0100 + ((sp + i + 1) & 0xFF)]));
+        ImGui::Text("Stack $01%02X: %s", (sp + 1) & 0xFF, row);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The eight bytes above the stack pointer; the leftmost is pulled next");
+    }
+    ImGui::Separator();
 }
 
 void DebuggerPanels_ImGui::renderInstructionStackLog(const Host& host)
 {
-    const EmulationSnapshot& snap = *host.snapshot;
-    // Désassemblage de l'instruction courante
-    if (ImGui::CollapsingHeader("Current Instruction", ImGuiTreeNodeFlags_DefaultOpen)) {
-        uint16_t pc = snap.programCounter;
-        int instrLen = 1;
-        std::string disasm = disassemble6502(snap.memory.data(), pc, instrLen, host.symbols);
-
-        ImGui::Text("PC: $%04X", pc);
-        // Show raw bytes
-        std::stringstream rawBytes;
-        for (int i = 0; i < instrLen; i++) {
-            if (i > 0) rawBytes << " ";
-            rawBytes << std::hex << std::uppercase << std::setw(2) << std::setfill('0')
-                     << (int)snap.memory[(pc + i) & 0xFFFF];
-        }
-        ImGui::Text("Bytes: %s", rawBytes.str().c_str());
-        ImGui::Text("  %s", disasm.c_str());
-
-        // Operand annotation: resolve the effective address + value (using
-        // the live X/Y) and, for the branch under the PC, whether it will
-        // be taken — the AppleWin-style "what does this touch right now?".
-        std::string annot = pom1::annotateOperand6502(
-            snap.memory.data(), pc,
-            snap.xRegister, snap.yRegister,
-            snap.statusRegister, /*evalBranch=*/true);
-        if (!annot.empty())
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1.0f),
-                               "  -> %s", annot.c_str());
-    }
-    
-    // Pile
-    if (ImGui::CollapsingHeader("Stack", ImGuiTreeNodeFlags_DefaultOpen)) {
-        uint8_t sp = snap.stackPointer;
-        ImGui::Text("Stack Pointer: 0x01%02X", sp);
-        
-        ImGui::Text("Top 8 stack bytes:");
-        ImGui::Columns(2, "StackColumns");
-        for (int i = 0; i < 8; i++) {
-            uint16_t addr = 0x0100 + ((sp + i + 1) & 0xFF);
-            uint8_t value = snap.memory[addr];
-            ImGui::Text("0x01%02X:", (sp + i + 1) & 0xFF);
-            ImGui::NextColumn();
-            ImGui::Text("0x%02X", value);
-            ImGui::NextColumn();
-        }
-        ImGui::Columns(1);
-    }
-    
     // System log: snapshot the process-wide RingBufferLogger captured by
     // pom1::initDefaultTeeLogger(). One pass of filtering by level.
     if (ImGui::CollapsingHeader("System Log")) {
@@ -538,6 +524,11 @@ std::string DebuggerPanels_ImGui::loadSourceMap(const std::string& path)
 void DebuggerPanels_ImGui::renderListingWindow(bool* open, const Host& host)
 {
     if (!ImGui::Begin("Disassembly", open)) { ImGui::End(); return; }
+    if (uiprobe::enabled()) {
+        const ImVec2 at = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+        uiprobe::setf("listing.window", "%.1f,%.1f,%.1f,%.1f", at.x, at.y, at.x + size.x, at.y + size.y);
+        uiprobe::setf("listing.drawn", "%d", ImGui::GetFrameCount());
+    }
     const EmulationSnapshot& snap = *host.snapshot;
     const uint8_t* memory = snap.memory.data();
     const debug::State st = host.emulation->debugState();

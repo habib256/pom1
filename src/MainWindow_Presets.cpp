@@ -8,8 +8,7 @@
 // to load presets from an external JSON/YAML file.
 
 #include "MainWindow_ImGui.h"
-#include "UiProbe.h"
-#include "UserLayouts.h"
+#include "UserLayoutsMenu_ImGui.h"
 #include "Utf8Path.h"
 #include "MainWindow_Internal.h"
 #include "POM1Build.h"
@@ -2182,111 +2181,32 @@ void MainWindow_ImGui::setUiNavMode(bool on)
 }
 
 // ── Settings > Layouts: "Previous layout" and the personal ones ─────────────
-// What a layout is, its file and its name are UserLayouts.h (pure, tested);
-// this is the ImGui half: capture, the between-frames load, the menu.
+// The menu, the capture and the between-frames load are UserLayoutsMenu_ImGui.h
+// (deliberately not a MainWindow_* file); what a layout IS is UserLayouts.h.
+// Here: only what belongs to this window — its OS frame and its settings handler.
 
 namespace {
-const std::string kLayoutsDir = "ini/layouts";
+pom1::UserLayoutsMenu layoutsMenu;       // one main window, one menu
 }
 
-void MainWindow_ImGui::keepPreviousLayout()
+// 0: what is on screen becomes "Previous layout"; 1: the between-frames load;
+// 2: the menu. (One entry point, so the header need not know the menu's type.)
+void MainWindow_ImGui::layoutsAction(int what)
 {
-    pom1::userlayouts::Snapshot now;
-    ensureWindowSettingsHandler();                      // so the text says which windows are open
-    std::size_t size = 0;
-    const char* text = ImGui::SaveIniSettingsToMemory(&size);
-    now.ini.assign(text, size);
+    pom1::UserLayoutsMenu::Host host;
+    host.beforeCapture = [this] { ensureWindowSettingsHandler(); };   // so the text says which windows are open
+    host.status = [this](const std::string& text) { setStatusMessage(text, 4.0f); };
 #if !POM1_IS_WASM
-    if (window && !osWindowIsFullscreen()) glfwGetWindowSize(window, &now.w, &now.h);   // never a fullscreen size
-#endif
-    if (layoutName_[0]) now.name = layoutName_;         // "Save current": the same capture, under a name
-    std::string error, slug;
-    const bool kept = layoutName_[0] ? pom1::userlayouts::save(kLayoutsDir, now, slug, error)
-                                     : pom1::userlayouts::keepPrevious(kLayoutsDir, now, error);
-    if (!kept) setStatusMessage("Layout: " + error, 5.0f);
-    else if (layoutName_[0]) setStatusMessage("Layout saved: " + pom1::userlayouts::cleanName(layoutName_), 3.0f);
-    layoutName_[0] = '\0';
-}
-
-void MainWindow_ImGui::applyUserLayout(const std::string& slug)
-{
-    // Read it NOW (a file that does not decode changes nothing), keep what is
-    // on screen as the previous arrangement, and load between two frames.
-    pom1::userlayouts::Snapshot incoming;
-    std::string error;
-    if (!pom1::userlayouts::load(kLayoutsDir, slug, incoming, error)) { setStatusMessage("Layout: " + error, 5.0f); return; }
-    const std::string staged = kLayoutsDir + "/_incoming.tmp";
-    const std::string text = pom1::userlayouts::encode(incoming);
-    if (!pom1::writeFileAtomic(staged, text.data(), text.size(), error)) { setStatusMessage("Layout: " + error, 5.0f); return; }
-    keepPreviousLayout();                               // may overwrite the very file `slug` named
-    deferredUserLayout_ = staged;
-    setStatusMessage("Layout: " + incoming.name, 3.0f);
-}
-
-void MainWindow_ImGui::loadDeferredUserLayout()
-{
-    if (deferredUserLayout_.empty()) return;
-    std::vector<uint8_t> bytes;
-    pom1::userlayouts::Snapshot s;
-    std::string error;
-    const bool read = pom1::readFileBounded(deferredUserLayout_, pom1::userlayouts::kMaxBytes, "window layout", bytes, error) &&
-                      pom1::userlayouts::decode(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), s, error);
-    std::error_code ec;
-    std::filesystem::remove(pom1::fsPath(deferredUserLayout_), ec);
-    deferredUserLayout_.clear();
-    if (!read) return;
-    ImGui::ClearIniSettings();                          // as a preset switch does (loadIncomingLayout)
-    ensureWindowSettingsHandler();
-    const std::string ini = pom1::layout::dropDanglingDockIds(s.ini);
-    ImGui::LoadIniSettingsFromMemory(ini.data(), ini.size());
-#if !POM1_IS_WASM
-    // The size it was made at — unless this session fills the screen: fullscreen
-    // and maximized belong to the session, never to a layout.
-    if (window && s.w > 0 && !osWindowIsFullscreen() && !glfwGetWindowAttrib(window, GLFW_MAXIMIZED))
-        glfwSetWindowSize(window, s.w, s.h);
-#endif
-}
-
-void MainWindow_ImGui::drawLayoutsMenu()
-{
-    const bool open = ImGui::BeginMenu("Layouts");
-    if (pom1::uiprobe::enabled()) {
-        const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-        pom1::uiprobe::setf("layouts.menu", "%.1f,%.1f,%.1f,%.1f", a.x, a.y, b.x, b.y);
-        pom1::uiprobe::setf("layouts.menuDrawn", "%d", ImGui::GetFrameCount());   // the Settings menu is open NOW
-    }
-    if (!open) return;
-    const auto mark = [](const std::string& key) {
-        if (!pom1::uiprobe::enabled()) return;
-        const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-        pom1::uiprobe::setf(key, "%.1f,%.1f,%.1f,%.1f", a.x, a.y, b.x, b.y);
+    // Fullscreen and maximized belong to the session, never to a layout.
+    host.windowSize = [this](int& w, int& h) { if (window && !osWindowIsFullscreen()) glfwGetWindowSize(window, &w, &h); };
+    host.resize = [this](int w, int h) {
+        if (window && !osWindowIsFullscreen() && !glfwGetWindowAttrib(window, GLFW_MAXIMIZED)) glfwSetWindowSize(window, w, h);
     };
-    if (ImGui::MenuItem("Previous layout", nullptr, false, pom1::userlayouts::hasPrevious(kLayoutsDir)))
-        applyUserLayout(std::string(pom1::userlayouts::kPrevious));
-    mark("layouts.Previous");
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("The arrangement you had before the last layout you applied\nor the last Reset. Choosing it again flips back.");
-    ImGui::Separator();
-    ImGui::SetNextItemWidth(pom1::mainwindow::detail::uiPx(180.0f));
-    const bool entered = ImGui::InputTextWithHint("##layoutname", "name", layoutName_, sizeof layoutName_,
-                                                  ImGuiInputTextFlags_EnterReturnsTrue);
-    mark("layouts.name");
-    ImGui::SameLine();
-    if ((ImGui::Button("Save current") || entered) && layoutName_[0]) keepPreviousLayout();   // under layoutName_
-    mark("layouts.Save");
-    const std::vector<pom1::userlayouts::Entry> all = pom1::userlayouts::list(kLayoutsDir);
-    pom1::uiprobe::setf("layouts.count", "%zu", all.size());
-    if (!all.empty()) ImGui::Separator();
-    for (const pom1::userlayouts::Entry& e : all) {
-        ImGui::PushID(e.slug.c_str());
-        // The button FIRST: a menu entry spans the rest of its row, and one
-        // drawn before the button lay over it and took its click.
-        if (ImGui::SmallButton("forget")) pom1::userlayouts::remove(kLayoutsDir, e.slug);
-        mark("layouts.forget." + e.slug);
-        ImGui::SameLine();
-        if (ImGui::MenuItem(e.name.c_str())) applyUserLayout(e.slug);
-        mark("layouts.apply." + e.slug);
-        ImGui::PopID();
-    }
-    ImGui::EndMenu();
+#endif
+    if (what == 0) layoutsMenu.keepPrevious(host);
+    else if (what == 1) layoutsMenu.loadDeferred(host);
+    else layoutsMenu.draw(host);
 }
+void MainWindow_ImGui::keepPreviousLayout()     { layoutsAction(0); }
+void MainWindow_ImGui::loadDeferredUserLayout() { layoutsAction(1); }
+void MainWindow_ImGui::drawLayoutsMenu()        { layoutsAction(2); }
