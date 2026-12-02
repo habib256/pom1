@@ -91,12 +91,13 @@ struct CliAction {
 /// channel — it lets a script (or a CI job with a display) press a button
 /// without owning the mouse, and without POM1 having the focus.
 struct CliUiEvent {
-    enum class Kind { Click, RightClick, Wheel, Text, Enter, Key };
+    enum class Kind { Click, RightClick, Wheel, Text, Enter, Key, Drag, ShiftDrag, Deaf, Shot };
     int         frame = 0;
     Kind        kind = Kind::Click;
     float       x = 0.0f, y = 0.0f;   // window points (Key: the GLFW key and mods)
     float       wheel = 0.0f;         // Wheel: lines, positive = up
-    std::string text;                 // Text
+    float       x2 = 0.0f, y2 = 0.0f; // Drag / ShiftDrag: where the button is let go
+    std::string text;                 // Text; Shot: the picture's name
 };
 
 /// Card + enable/disable pair built from `--enable` / `--disable` lists.

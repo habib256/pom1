@@ -33,6 +33,8 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -747,6 +749,163 @@ int main(int argc, char** argv)
         const auto s = status(emu);
         assert(s->movieState == 0 && s->movieVerdict == 0 && !s->movieCutPending);
         assert(s->movieNote.find("replay stopped") != std::string::npos);
+    }
+
+    // ---- 6d2: a FILE loaded under the movie -------------------------------------------
+    // The four entry points that put a file into the machine each go through
+    // movieMachineChanged; the table above only edits memory by hand. Each load
+    // here leaves a byte the recording did not have ($0500), so taking the
+    // change out of the movie shows in the end hash.
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() /
+            ("pom1_input_movie_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        assert(!ec);
+        static std::string binPath, hexPath, ramPath, snapPath;       // the lambdas below capture nothing
+        binPath = pom1::utf8(dir / "program.bin");
+        hexPath = pom1::utf8(dir / "program.txt");
+        ramPath = pom1::utf8(dir / "patch.bin");
+        snapPath = pom1::utf8(dir / "machine.pom1snap");
+        {
+            // The key logger again, padded up to $0500, and a marker there.
+            std::vector<uint8_t> image(0x0500 - 0x0280 + 1, 0);
+            std::memcpy(image.data(), kProgram, sizeof kProgram);
+            image.back() = 0xB1;
+            std::ofstream bin(dir / "program.bin", std::ios::binary);
+            bin.write(reinterpret_cast<const char*>(image.data()), static_cast<std::streamsize>(image.size()));
+            std::ofstream hex(dir / "program.txt");
+            hex << "0280:";
+            for (uint8_t b : kProgram) { char t[8]; std::snprintf(t, sizeof t, " %02X", b); hex << t; }
+            hex << "\n0500: B2\n";
+            const uint8_t patch[] = {0xB3, 0xB3};
+            std::ofstream ram(dir / "patch.bin", std::ios::binary);
+            ram.write(reinterpret_cast<const char*>(patch), sizeof patch);
+            // A machine saved earlier: the same program, another marker.
+            auto saved = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+            startProgram(*saved);
+            saved->writeMemory(0x0500, 0xB4);
+            saved->runCyclesSync(1000);
+            std::string err;
+            assert(saved->saveSnapshot(snapPath, err));
+        }
+        const auto status = [](EmulationController& emu) {
+            auto st = std::make_unique<EmulationSnapshot>();
+            emu.copySnapshot(*st);
+            return st;
+        };
+        struct Load { const char* name; uint8_t marker; bool (*apply)(EmulationController&, std::string&); };
+        const Load loads[] = {
+            {"binary load", 0xB1, [](EmulationController& e, std::string& err) { return e.loadBinary(binPath, 0x0280, err); }},
+            {"hex dump load", 0xB2, [](EmulationController& e, std::string& err) {
+                 uint16_t start = 0;
+                 return e.loadHexDump(hexPath, start, err) && start == 0x0280;
+             }},
+            {"load into RAM", 0xB3, [](EmulationController& e, std::string& err) {
+                 return e.loadBinaryToRam(ramPath, 0x0500, err, false);
+             }},
+            {"snapshot load", 0xB4, [](EmulationController& e, std::string& err) { return e.loadSnapshot(snapPath, err); }},
+        };
+        for (const Load& load : loads) {
+            auto emuOwned = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+            EmulationController& emu = *emuOwned;
+            startProgram(emu);
+            std::string err;
+            assert(emu.startInputMovieRecording(err));
+            emu.runCyclesSync(30000);
+            emu.queueKey('Z');
+            emu.deliverQueuedKeys();
+            emu.runCyclesSync(30000);
+            const bool loaded = load.apply(emu, err);
+            if (!loaded) std::printf("[6d2] %s: %s\n", load.name, err.c_str());
+            assert(loaded);
+            assert(status(emu)->movieState == 1 && !status(emu)->movieCutPending && "still recording");
+            emu.runCyclesSync(30000);
+            emu.queueKey('Y');
+            emu.deliverQueuedKeys();
+            emu.runCyclesSync(30000);
+            assert(status(emu)->memory[0x0500] == load.marker && "the file is in the machine");
+            std::vector<uint8_t> bytes;
+            assert(emu.stopInputMovie(&bytes));
+            mv::Movie m;
+            assert(mv::parse(bytes.data(), bytes.size(), m, err));
+            assert(m.resets.size() == 1 && !m.resets[0].machine.empty() && "one machine carried");
+            const auto replay = [&status](const std::vector<uint8_t>& movie, uint64_t cycles, uint8_t& marker) {
+                auto e = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+                std::string why;
+                assert(e->playInputMovie(movie, why));
+                e->runCyclesSync(cycles);
+                const auto st = status(*e);
+                marker = st->memory[0x0500];
+                return st->movieVerdict;
+            };
+            uint8_t marker = 0;
+            const unsigned faithful = replay(bytes, m.endCycle + 5000, marker);
+            std::printf("[6d2] %-13s -> carried at cycle %llu (%zu keys), replay verdict %u\n", load.name,
+                        static_cast<unsigned long long>(m.resets[0].cycle), m.keys.size(), faithful);
+            assert(faithful == 1 && marker == load.marker && "the replay has the file's bytes without the file");
+            mv::Movie without = m;
+            without.resets.clear();
+            assert(replay(mv::serialize(without), m.endCycle + 5000, marker) == 2u && marker != load.marker &&
+                   "and without the carried machine the replay diverges");
+        }
+        fs::remove_all(dir, ec);
+    }
+
+    // ---- 6d3: a movie with no room left ------------------------------------------------
+    // Every separated change costs a machine snapshot. Past the file format's
+    // limit the recording is CLOSED before the change that does not fit — kept,
+    // replayable, and the note says why — instead of growing into a file
+    // parse() would refuse.
+    {
+        const auto status = [](EmulationController& emu) {
+            auto st = std::make_unique<EmulationSnapshot>();
+            emu.copySnapshot(*st);
+            return st;
+        };
+        auto emuOwned = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+        EmulationController& emu = *emuOwned;
+        startProgram(emu);
+        std::string err;
+        assert(emu.startInputMovieRecording(err));
+        emu.runCyclesSync(20000);
+        emu.queueKey('K');
+        emu.deliverQueuedKeys();
+        emu.runCyclesSync(20000);
+        int carried = 0;
+        bool closed = false;
+        for (; carried < 2000 && !closed; ++carried) {
+            emu.writeMemory(0x0500, static_cast<uint8_t>(carried));
+            const auto st = status(emu);
+            closed = st->movieState != 1 || st->movieCutPending;
+            if (!closed) emu.runCyclesSync(500);
+        }
+        --carried;                                   // the last edit is the one that did not fit
+        const auto st = status(emu);
+        assert(closed && st->movieCutPending && st->movieState == 0 && "closed by the machine, waiting to be collected");
+        assert(st->movieNote.find("the movie is full") != std::string::npos);
+        assert(st->movieNote.find("a memory edit") != std::string::npos && "the note says what found it full");
+        assert(st->memory[0x0500] == static_cast<uint8_t>(carried) && "the edit itself still happened");
+        std::vector<uint8_t> bytes;
+        assert(emu.stopInputMovie(&bytes) && "the closed recording is collected like any other");
+        assert(bytes.size() <= mv::kMaxMovieBytes && "a file parse() accepts");
+        mv::Movie m;
+        assert(mv::parse(bytes.data(), bytes.size(), m, err));
+        assert(m.keys.size() == 1 && m.resets.size() == static_cast<std::size_t>(carried));
+        assert(carried > 50 && "the limit is tens of megabytes, not a handful of edits");
+        // Nothing is left pending: the machine runs on, and a new recording starts clean.
+        emu.runCyclesSync(5000);
+        assert(status(emu)->movieState == 0 && !status(emu)->movieCutPending);
+        assert(emu.startInputMovieRecording(err) && emu.stopInputMovie(nullptr));
+        auto e = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
+        assert(e->playInputMovie(bytes, err));
+        e->runCyclesSync(m.endCycle + 5000);
+        const auto end = status(*e);
+        std::printf("[6d3] full after %d carried machines, %.1f MB; replay verdict %u\n", carried,
+                    static_cast<double>(bytes.size()) / (1024.0 * 1024.0), end->movieVerdict);
+        assert(end->movieVerdict == 1 && end->memory[0x0500] == static_cast<uint8_t>(carried - 1) &&
+               "the replay ends where the recording was closed: before the edit that did not fit");
     }
 
     // ---- 6e: a machine with a clock ----------------------------------------------------

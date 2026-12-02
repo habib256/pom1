@@ -602,7 +602,27 @@ static void saveLearnedAudioPeriod(uint32_t frames)
     using K = pom1::CliUiEvent::Kind;
     ImGuiIO& io = ImGui::GetIO();
     const int frame = ImGui::GetFrameCount() + 1;      // the frame NewFrame is about to open
+    // `F:deaf`: from frame F on, ImGui hears these events ONLY. The real mouse
+    // crossing the window while a script runs moved the hover, wheeled the
+    // view and turned a scripted drag into another gesture.
+    bool deaf = false;
+    for (const pom1::CliUiEvent& e : events) deaf |= e.kind == K::Deaf && frame >= e.frame;
+    io.SetAppAcceptingEvents(true);
+    struct Deafen { ImGuiIO& io; bool deaf; ~Deafen() { if (deaf) io.SetAppAcceptingEvents(false); } } deafen{io, deaf};
     for (const pom1::CliUiEvent& e : events) {
+        // A drag: pressed at F, moved over eight frames, let go at F+10. Shift
+        // is down from the frame before to the frame after.
+        if (e.kind == K::Drag || e.kind == K::ShiftDrag) {
+            constexpr int kTravel = 8, kRelease = 10;
+            if (frame < e.frame - 2 || frame > e.frame + kRelease + 1) continue;
+            const float t = std::clamp(static_cast<float>(frame - e.frame) / static_cast<float>(kTravel), 0.0f, 1.0f);
+            if (e.kind == K::ShiftDrag && frame == e.frame - 1) io.AddKeyEvent(ImGuiMod_Shift, true);
+            io.AddMousePosEvent(e.x + (e.x2 - e.x) * t, e.y + (e.y2 - e.y) * t);
+            if (frame == e.frame) io.AddMouseButtonEvent(0, true);
+            if (frame == e.frame + kRelease) io.AddMouseButtonEvent(0, false);
+            if (e.kind == K::ShiftDrag && frame == e.frame + kRelease + 1) io.AddKeyEvent(ImGuiMod_Shift, false);
+            continue;
+        }
         const bool button = e.kind == K::Click || e.kind == K::RightClick;
         const int which = e.kind == K::RightClick ? 1 : 0;
         // The pointer is held where the event wants it from two frames before
@@ -2000,6 +2020,26 @@ int main(int argc, char* argv[])
                     fprintf(stderr, "[DBG] png rc=%d -> %s\n", rc, dp);
                 }
             }
+        }
+
+        // --ui-event F:shot:NAME — the frame just drawn, to screenshots/NAME.png.
+        for (const pom1::CliUiEvent& e : plan.uiEvents) {
+            if (e.kind != pom1::CliUiEvent::Kind::Shot || e.frame != ImGui::GetFrameCount()) continue;
+            int fbW = 0, fbH = 0;
+            std::vector<uint8_t> pixels, png;
+            const auto sink = [](void* out, void* bytes, int size) {
+                auto& v = *static_cast<std::vector<uint8_t>*>(out);
+                v.insert(v.end(), static_cast<const uint8_t*>(bytes), static_cast<const uint8_t*>(bytes) + size);
+            };
+            std::error_code ec;
+            std::filesystem::create_directories(pom1::fsPath("screenshots"), ec);
+            std::string error = "framebuffer read failed";
+            if (pom1::renderer()->readBackbufferRGBA(fbW, fbH, pixels) &&
+                stbi_write_png_to_func(sink, &png, fbW, fbH, 4, pixels.data(), fbW * 4) &&
+                pom1::writeFileAtomic("screenshots/" + e.text + ".png", png.data(), png.size(), error))
+                pom1::log().info("GFX", "--ui-event shot -> screenshots/" + e.text + ".png");
+            else
+                pom1::log().error("GFX", "--ui-event shot " + e.text + ": " + error);
         }
 
         if (auto* card = mainWindow.getEmulationController()
