@@ -70,6 +70,7 @@ def run(pom1, work):
     c = Checks()
     work = os.path.abspath(work)
     paste = os.path.join(os.path.dirname(work), os.path.basename(work) + "_basic.txt")
+    os.makedirs(os.path.dirname(work), exist_ok=True)      # a fresh build tree has no work directory yet
     with open(paste, "w") as f:
         f.write(BASIC)
     args = ["--show", "MemoryHeatmap", "--paste", paste]
