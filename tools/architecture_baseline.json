@@ -21,7 +21,7 @@
   "metric_ceilings": {
     "controller_lines": 3261,
     "controller_public_methods": 203,
-    "mainwindow_lines": 17265,
+    "mainwindow_lines": 17273,
     "memory_lines": 4081,
     "memory_public_methods": 190,
     "sources_outside_test_devices": 92

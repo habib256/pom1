@@ -584,6 +584,7 @@ bool MainWindow_ImGui::osWindowIsFullscreen() const
 // dockable Begin() — is unaffected: it runs at the top of render().
 void MainWindow_ImGui::renderRegisteredWindows()
 {
+    if (!showMemoryHeatmap) debugPanels.heatmapHidden(*emulation);   // its recording runs only while drawn
     for (const auto& d : windowRegistry()) {
         if (!d.render) continue;                       // bespoke block below
 #if POM1_IS_WASM
@@ -1172,6 +1173,8 @@ pom1::DebuggerPanels_ImGui::Host MainWindow_ImGui::debugHost()
     host.symbols = &memoryViewer->symbolTable();
     host.go = [this](pom1::debug::Verb verb, uint16_t address) { debugGo(verb, address); };
     host.status = [this](const std::string& text) { setStatusMessage(text, 4.0f); };
+    host.reveal = [this](bool listing, uint16_t a) { if (listing) { showDisassembly = true; debugPanels.showInListing(a); }
+                                                     else { showMemoryViewer = true; memoryViewer->navigateToAddress(a); } };
     return host;
 }
 
@@ -1182,6 +1185,7 @@ void MainWindow_ImGui::renderWatchWindow()
 }
 void MainWindow_ImGui::renderDisassemblyWindow() { debugPanels.renderListingWindow(&showDisassembly, debugHost()); }
 void MainWindow_ImGui::renderProfilerWindow()    { debugPanels.renderProfilerWindow(&showProfiler, debugHost()); }
+void MainWindow_ImGui::renderMemoryHeatmapWindow() { debugPanels.renderHeatmapWindow(&showMemoryHeatmap, debugHost()); }
 
 // 6502 disassembly moved to Disassembler6502.{h,cpp}. This wrapper keeps
 // the existing MainWindow_ImGui::disassemble() entry point used by the

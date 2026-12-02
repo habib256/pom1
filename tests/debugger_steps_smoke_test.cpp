@@ -208,16 +208,29 @@ int main()
         on.verb = Verb::Trace; emu->debugCommand(on);
         go(*emu, Verb::RunTo, 0x0309);
         Report report;
-        report.wantHeat = report.wantTrace = true;
+        auto heat = std::make_unique<pom1::AccessHeat>();    // 1.8 MB: not on the stack
+        report.heat = heat.get();
+        report.wantTrace = true;
         emu->debugReport(report);
-        const uint32_t* reads = report.heat.data();
-        const uint32_t* writes = report.heat.data() + 0x10000;
+        assert(report.heatCopied);
+        using H = pom1::AccessHeat;
+        const uint32_t* reads = heat->count[H::Read].data();
+        const uint32_t* writes = heat->count[H::Write].data();
+        const uint32_t* execs = heat->count[H::Exec].data();
         std::printf("[5b] heat: $0010 read %u, written %u; trace of %zu instructions, %llu dropped\n",
                     reads[0x0010], writes[0x0010], report.trace.size(),
                     static_cast<unsigned long long>(report.traceDropped));
         assert(writes[0x0010] == 2 && reads[0x0010] == 2 && "STA, LDA, STA, LDA on $10");
         assert(writes[0x0011] == 1 && reads[0x0011] == 1);
-        assert(reads[0x0318] == 2 && "an opcode fetch is a read");
+        assert(execs[0x0318] == 2 && reads[0x0318] == 0 && "a fetch is an execution, not a read");
+        assert(execs[0x0301] == 1 && "and so is an operand byte");
+        // Who touched it last, and when: stamps follow the recording's clock.
+        assert(heat->who[H::Write][0x0010] >= 0x0300 && heat->who[H::Write][0x0010] < 0x0340);
+        assert(heat->stamp[H::Write][0x0010] != 0 && heat->stamp[H::Write][0x0010] <= heat->now());
+        assert(heat->stamp[H::Write][0x0300] == 0 && heat->cycles > 0);
+        Command clear; clear.verb = Verb::ClearHeat; emu->debugCommand(clear);
+        Report after; after.heat = heat.get(); emu->debugReport(after);
+        assert(execs[0x0318] == 0 && writes[0x0010] == 0 && "ClearHeat forgets the heat");
         assert(writes[0x0300] == 0 && reads[0x0306] == 0 && "the inline data is never touched");
         // The trace is every instruction, in order, taken once.
         assert(report.trace.size() == 24 && report.traceDropped == 0);

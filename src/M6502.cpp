@@ -17,6 +17,7 @@
 // Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "M6502.h"
+#include "AccessHeat.h"
 #include "Logger.h"
 #include "SnapshotIO.h"
 #include <cstdio>
@@ -45,15 +46,20 @@ M6502::M6502()
 // (DebugSession.h) counts here rather than in Memory, whose facade is frozen:
 // one predicted branch per access while it is off. The NMOS dummy cycles are
 // on the bus but are not accesses a program made, so they are not counted.
+// A read of the byte the program counter just stepped over is a FETCH — the
+// opcode or an operand, every one of which is read as `busRead(PC++)` — and is
+// filed as executed, not read.
 inline uint8_t M6502::busRead(uint16_t address)
 {
-    if (heat_ && !dummyAccess_) ++heat_[address];
+    if (heat_ && !dummyAccess_)
+        heat_->note(static_cast<uint16_t>(address + 1) == programCounter ? pom1::AccessHeat::Exec
+                                                                         : pom1::AccessHeat::Read, address);
     return memory->memRead(address);
 }
 
 inline void M6502::busWrite(uint16_t address, uint8_t value)
 {
-    if (heat_ && !dummyAccess_) ++heat_[0x10000u + address];
+    if (heat_ && !dummyAccess_) heat_->note(pom1::AccessHeat::Write, address);
     memory->memWrite(address, value);
 }
 
@@ -1416,9 +1422,11 @@ void M6502::executeInstruction(void)
     // Assumes serviceInterrupts() already ran. Folds the interrupt-entry cost
     // back in after the opcode so advanceCycles() *and* run()'s cyclesExecuted /
     // DRAM-refresh accounting both see it.
+    if (heat_) heat_->pc = programCounter;
     executeOpcode();
     cycles += pendingInterruptCycles_;
     pendingInterruptCycles_ = 0;
+    if (heat_) heat_->cycles += static_cast<uint64_t>(cycles);
     if (memory != nullptr) {
         memory->advanceCycles(cycles);
     }

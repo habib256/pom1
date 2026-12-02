@@ -25,6 +25,8 @@
 
 namespace pom1 { class SnapshotWriter; class SnapshotReader; }
 
+namespace pom1 { struct AccessHeat; }
+
 class M6502
 {
 public:
@@ -174,9 +176,9 @@ public:
     /// same). Null = one predicted branch. step() does not offer.
     using DebugHook = bool (*)(void* context, uint16_t pc, int lastCycles, bool interruptEntered);
     void setDebugHook(DebugHook hook, void* context) { debugHook_ = hook; debugContext_ = context; }
-    /// Access heat: 2 x 65536 counters (reads, then writes), or null. Owned by
-    /// the caller; counted on every non-dummy bus access of the CPU.
-    void setHeatCounters(uint32_t* counters) { heat_ = counters; }
+    /// Access heat (AccessHeat.h), or null. Owned by the caller; fed on every
+    /// non-dummy bus access of the CPU, and clocked by its cycles.
+    void setHeat(pom1::AccessHeat* heat) { heat_ = heat; }
 
     // Snapshot round-trip — written into the "CPU" section of a .snap file.
     // Captures only architecturally-visible state (PC, A, X, Y, SR, SP,
@@ -208,7 +210,7 @@ private :
     bool     breakpointActive   = false;
     bool     breakpointTripped  = false;
     uint16_t breakpointAddress  = 0;
-    uint32_t* heat_ = nullptr;
+    pom1::AccessHeat* heat_ = nullptr;
     uint8_t busRead(uint16_t address);
     void    busWrite(uint16_t address, uint8_t value);
     DebugHook debugHook_    = nullptr;   // session-scoped like the breakpoint; survives reset

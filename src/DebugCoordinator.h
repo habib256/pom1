@@ -169,11 +169,11 @@ private:
         return d.session_.offer(d.regs(), lastCycles, interruptEntered, d.peeker());
     }
 
-    /// The CPU carries the hook and the heat counters only while they are armed.
+    /// The CPU carries the hook and the heat recording only while they are armed.
     void syncCpu()
     {
         e_.cpu->setDebugHook(session_.armed() ? &DebugCoordinator::hook : nullptr, this);
-        e_.cpu->setHeatCounters(session_.heatCounters());
+        e_.cpu->setHeat(session_.heat());
     }
 
     // One instruction backwards (StepBack.h): restore the latest rewind frame
@@ -211,6 +211,9 @@ private:
 
         const std::vector<uint8_t> present = e_.memory->saveSnapshotToBuffer(e_.cpu.get());
         const uint64_t presentKeys = e_.keysDelivered_;
+        // A replay is not the program running: nothing of it is heat (the
+        // caller's syncCpu() hands the recording back).
+        e_.cpu->setHeat(nullptr);
         // Replay `frame -> now`, typing each key at its cycle. True when it
         // ended exactly on `now`; `typedNow` is how many keys went in.
         std::size_t typedNow = 0;

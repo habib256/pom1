@@ -387,6 +387,7 @@ private:
     bool showWatch = false;
     bool showDisassembly = false;
     bool showProfiler = false;
+    bool showMemoryHeatmap = false;
     pom1::DebuggerPanels_ImGui debugPanels;   // DebugSession.h / WatchList.h / DisasmListing.h front end
     bool showRewindTimeline = false;   // State-rewind timeline / scrub panel
     bool showAbout = false;
@@ -1042,6 +1043,7 @@ private:
     void renderWatchWindow();
     void renderDisassemblyWindow();
     void renderProfilerWindow();
+    void renderMemoryHeatmapWindow();
     void updateCpuExecution(float deltaTime);
     
     // Utility functions

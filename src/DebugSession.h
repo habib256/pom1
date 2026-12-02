@@ -32,11 +32,14 @@
 #ifndef POM1_DEBUG_SESSION_H
 #define POM1_DEBUG_SESSION_H
 
+#include "AccessHeat.h"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -82,10 +85,11 @@ enum class Verb : uint8_t {
     SetPc,              // bp.address — the CPU must be stopped
     Profile,            // on
     History,            // on
-    ResetProfile,       // the profile and the access heat
-    Heat,               // on — count reads and writes per address
+    ResetProfile,       // the profile
+    Heat,               // on — record every access (AccessHeat.h), for the Memory Heatmap
     Trace,              // on — queue every instruction for a file
     StepBack,           // one instruction backwards, through the rewind timeline (StepBack.h)
+    ClearHeat,          // forget the access heat recorded so far
 };
 
 struct Command {
@@ -133,11 +137,14 @@ inline constexpr std::size_t kTraceCapacity = 1u << 16;
 
 /// What debugReport() copies out. Set the `want` flags; the rest is filled.
 struct Report {
-    bool wantProfile = false, wantHistory = false, wantHeat = false, wantTrace = false;
+    bool wantProfile = false, wantHistory = false, wantTrace = false;
+    /// The caller's own AccessHeat to copy the recording into (1.8 MB, no
+    /// allocation: same shape), or null. `heatCopied` says whether there was one.
+    AccessHeat* heat = nullptr;
+    bool heatCopied = false;
     std::vector<uint32_t> visits;        // per address
     std::vector<uint64_t> cycles;        // per address
     std::vector<Regs>     history;       // oldest first
-    std::vector<uint32_t> heat;          // 65536 read counts, then 65536 write counts
     std::vector<Regs>     trace;         // everything queued since the last drain
     uint64_t              traceDropped = 0;   // total, since tracing was armed
 };
@@ -298,8 +305,8 @@ public:
     }
     uint64_t endReplay() { replaying_ = false; return replayCount_; }
     void setNote(const char* note) { note_ = note; }
-    /// The counters the CPU increments while heat is on (2 x 65536), else null.
-    uint32_t* heatCounters() { return heatOn_ ? heat_.data() : nullptr; }
+    /// The recording the CPU feeds while heat is on, else null.
+    AccessHeat* heat() { return heatOn_ ? heat_.get() : nullptr; }
     /// A stop the machine made on its own (not the Stop button).
     void noteStop(Stop why, uint16_t pc) { halt(why, pc); cancelTransient(); }
 
@@ -364,7 +371,6 @@ public:
     void resetProfile()
     {
         if (!visits_.empty()) { visits_.assign(0x10000, 0); cycles_.assign(0x10000, 0); }
-        if (!heat_.empty()) std::fill(heat_.begin(), heat_.end(), 0u);   // in place: the CPU holds the pointer
         prevValid_ = false;
     }
     void setHistory(bool on)
@@ -392,8 +398,11 @@ public:
         case Verb::History:         setHistory(c.on); break;
         case Verb::ResetProfile:    resetProfile(); break;
         case Verb::Heat:
-            if (c.on && heat_.empty()) heat_.assign(0x20000, 0);
+            if (c.on && !heat_) heat_ = std::make_unique<AccessHeat>();
             heatOn_ = c.on;
+            break;
+        case Verb::ClearHeat:
+            if (heat_) heat_->clear();          // in place: the CPU holds the pointer
             break;
         case Verb::Trace:
             if (c.on && !tracing_) { trace_.clear(); trace_.reserve(kTraceCapacity); traceDropped_ = 0; }
@@ -512,7 +521,8 @@ public:
     {
         if (report.wantProfile) { report.visits = visits_; report.cycles = cycles_; }
         if (report.wantHistory) report.history = history();
-        if (report.wantHeat)    report.heat = heat_;
+        report.heatCopied = report.heat && heat_;
+        if (report.heatCopied) *report.heat = *heat_;
         if (report.wantTrace) {
             report.trace.clear();
             report.trace.swap(trace_);
@@ -598,7 +608,7 @@ private:
     bool replaying_ = false, replayStopArmed_ = false;
     uint64_t replayCount_ = 0, replayStopAt_ = 0;
     const char* note_ = nullptr;
-    std::vector<uint32_t> heat_;
+    std::unique_ptr<AccessHeat> heat_;
     bool heatOn_ = false, tracing_ = false;
     std::vector<Regs> trace_;
     uint64_t traceDropped_ = 0;
