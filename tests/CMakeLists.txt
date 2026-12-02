@@ -2746,6 +2746,16 @@ add_test(NAME file_browser_decisions_smoke
          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 set_tests_properties(file_browser_decisions_smoke PROPERTIES TIMEOUT 10)
 
+# heatmap_view -- the Memory Heatmap's two pure halves: AccessHeat.h (what is
+# recorded about each byte) and HeatmapView.h (the colour of a byte, the fade,
+# max-pooling, the hottest bytes, the zoom / pan transform). Links nothing: the
+# window that draws with them (DebuggerPanels_ImGui.cpp) is in no test binary.
+# The CPU feeding the recording is pinned by debugger_steps_smoke 5b.
+add_executable(test_heatmap_view heatmap_view_test.cpp)
+target_include_directories(test_heatmap_view PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME heatmap_view COMMAND test_heatmap_view WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_tests_properties(heatmap_view PROPERTIES TIMEOUT 10)
+
 # logo_sketches_smoke -- the ten shipped APPLE-1 LOGO listings. Two things rot
 # independently and neither breaks the build: a sketch the loader cannot compile
 # (the user clicks the example and nothing draws), and the Bench's OFFER drifting

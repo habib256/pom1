@@ -405,6 +405,7 @@ void MainWindow_ImGui::renderMenuBar()
             ImGui::MenuItem("Watch", nullptr, &showWatch);
             ImGui::MenuItem("Disassembly", nullptr, &showDisassembly);
             ImGui::MenuItem("Profiler", nullptr, &showProfiler);
+            ImGui::MenuItem("Memory Heatmap", nullptr, &showMemoryHeatmap);
             ImGui::MenuItem("Memory Map Grid", shortcutLabel(GLFW_KEY_F2), &showMemoryMapGrid);
             ImGui::MenuItem("Memory Map Bar", nullptr, &showMemoryBar);
             ImGui::MenuItem("Memory Map Bar (Horizontal)", nullptr, &showMemoryBarH);

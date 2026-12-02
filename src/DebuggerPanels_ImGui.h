@@ -44,6 +44,8 @@ public:
         /// its own mirrors (step mode, deferred runs) follow.
         std::function<void(debug::Verb, uint16_t)> go;
         std::function<void(const std::string&)> status;
+        /// Open another window on an address: the listing, or the Memory Viewer.
+        std::function<void(bool listing, uint16_t)> reveal;
     };
 
     /// Inside the CPU Debug Console: why the machine stopped, Step Over / Out,
@@ -57,6 +59,11 @@ public:
     void renderWatchWindow(bool* open, const Host& host);
     void renderListingWindow(bool* open, const Host& host);
     void renderProfilerWindow(bool* open, const Host& host);
+    /// Windows > Tools > Memory Heatmap. The
+    /// recording runs only while the window is DRAWN: call heatmapHidden() on
+    /// every frame it is not (closed), or the CPU keeps paying for it.
+    void renderHeatmapWindow(bool* open, const Host& host);
+    void heatmapHidden(EmulationController& emulation);
 
     /// The watch list's settings form (ini/ui.settings, key `debug_watch`).
     std::string watchText() const { return watch_.text(); }
@@ -91,11 +98,8 @@ private:
     std::vector<uint32_t>  visits_;
     std::vector<uint64_t>  cycles_;
     std::vector<debug::Regs> history_;
-    std::vector<uint32_t>  heat_;                 // reads, then writes
-    std::vector<uint32_t>  heatPixels_;           // 256 x 256, one dot per byte
-    Texture*               heatTexture_ = nullptr;
-    double                 heatPixelsAt_ = -2.0;  // the report the pixels were painted from
-    int                    heatLayer_ = 0;        // 0 execute, 1 read, 2 write
+    struct Heatmap;                               // the window's state, 1.8 MB, built on first use
+    std::unique_ptr<Heatmap> heatmap_;
     struct FileCloser { void operator()(std::FILE* f) const { if (f) std::fclose(f); } };
     std::unique_ptr<std::FILE, FileCloser> traceFile_;
     uint64_t               traceLines_ = 0, traceDropped_ = 0;

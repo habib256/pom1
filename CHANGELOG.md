@@ -10,6 +10,48 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 
 ## [Unreleased]
 
+### Memory Heatmap — la fenêtre de POM2, pour l'Apple-1
+
+- **Windows ▸ Tools ▸ Memory Heatmap** (aussi Settings ▸ Memory Heatmap et
+  `--show MemoryHeatmap`) remplace l'onglet Heat du Profiler, qui n'était
+  qu'une image fixe de compteurs. C'est l'outil de fenarinarsa (AppleWin
+  French Touch) tel que POM2 l'a réécrit, ramené aux 64 Ko à plat de
+  l'Apple-1 : un pixel par octet, `$0000` en bas, écritures en rouge, lectures
+  en bleu, exécutions en vert, qui s'estompent avec le temps ÉMULÉ, sur un fond
+  éclairé par les bits de chaque octet.
+  - Barre d'outils : Recent / Count, les trois types en pastilles (c'est la
+    légende), durée du fondu, Clear, Freeze, Fit, Hottest (les octets les plus
+    touchés depuis Clear), Go to.
+  - Molette : zoom jusqu'à l'octet, sa valeur hexa dans sa case ; glisser pour
+    déplacer. Sous un pixel par octet la carte est « max-poolée » : l'octet le
+    plus chaud de chaque pixel gagne, un accès isolé ne se dilue pas.
+  - Ligne d'état : l'octet sous le pointeur (ou sélectionné), son label, sa
+    région, sa valeur, et sa dernière lecture, écriture et exécution — il y a
+    combien de temps, combien de fois, et par QUELLE instruction.
+  - Clic droit : point d'arrêt, Run to, arrêt sur lecture / écriture, Watch,
+    Disassembly, Memory Viewer, aller au dernier lecteur / écrivain.
+    Double-clic : le listing. Cadres : PC (blanc), SP (jaune).
+- **L'enregistrement** (`src/AccessHeat.h`, pur) note pour chaque octet le
+  dernier accès de chaque type, leur nombre et l'instruction qui a lu / écrit
+  en dernier. Un fetch (opcode et opérandes) est une EXÉCUTION, plus une
+  lecture. Il ne tourne que tant que la fenêtre est dessinée — fermée, repliée
+  ou onglet caché, le CPU ne paie rien — et Step Back ne l'alimente pas : un
+  rejeu n'est pas le programme qui tourne. Verbe `ClearHeat` ; `ResetProfile`
+  ne touche plus qu'au profil.
+- Les décisions du dessin sont dans `src/HeatmapView.h`, pur, testé par
+  `heatmap_view` ; le CPU qui alimente l'enregistrement par
+  `debugger_steps_smoke` 5b. La fenêtre a été essayée par `--ui-event`
+  (molette, clic, clic droit) et relue sur captures.
+- **Plafond relevé : `mainwindow_lines` 17265 → 17273.** Ce que ça achète : la
+  fenêtre dans le registre (une ligne), son drapeau, son rendu, l'arrêt de
+  l'enregistrement quand elle est fermée, l'entrée de menu, et le renvoi vers
+  Disassembly / Memory Viewer. Le dessin lui-même (370 lignes) est dans
+  `DebuggerPanels_ImGui.cpp`, hors de `MainWindow_*` : `sources_outside_test_devices`
+  et le fan-out d'`EmulationController.h` ne bougent pas.
+- Non fait par rapport à POM2 : le minimap, la sélection d'une plage, l'export
+  PNG, les labels dessinés sur la carte, les grilles agrandies (page zéro,
+  pile, E/S) et la mémorisation des options entre deux sessions.
+
 ### Repris de POM2 — lot D : movies et snapshots
 
 - **Un movie dit OÙ il diverge.** Format v2 : une empreinte de l'état par
