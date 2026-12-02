@@ -40,7 +40,7 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 - Limite : tant qu'un layout est épinglé, la position de la fenêtre
   principale n'est pas mémorisée d'un lancement à l'autre (sa taille l'est,
   par le layout).
-- `ui_layouts` passe à 27 assertions : layout d'une autre machine appliqué
+- `ui_layouts` passe à 26 assertions : layout d'une autre machine appliqué
   ici, changement de machine par la palette puis Previous layout, épinglage à
   travers un changement de machine et un redémarrage sur une autre machine.
   `user_layouts` §5 pour l'épingle. `mainwindow_lines` BAISSE de 17349 à 17326

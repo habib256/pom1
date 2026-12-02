@@ -239,6 +239,12 @@ def run(pom1, work):
         s = ui.press("heatmap.btn.Hottest")
         c.ok(int(s.get("heatmap.hot.count", "0")) > 0, "Hottest lists bytes")
         s = ui.press("heatmap.hot.first")
+        if s["heatmap.selected"] == "D012":    # the list was taken again under the click: once more
+            print("Hottest: first click did not choose (%s rows); again" % s.get("heatmap.hot.count"))
+            time.sleep(0.7)
+            if "heatmap.hot.first" not in ui.state():
+                ui.press("heatmap.btn.Hottest")
+            s = ui.press("heatmap.hot.first")
         hot = s["heatmap.selected"]
         c.ok(hot not in ("none", "D012"), "choosing the hottest selects it (%s)" % hot)
         counts = dict(kv.split(":") for kv in s["heatmap.selected.counts"].split())

@@ -2217,8 +2217,10 @@ bool MainWindow_ImGui::layoutsAction(int what)
         return all;
     };
     host.machineLayout = [](int index, pom1::userlayouts::Snapshot& s) {
+#if !POM1_IS_WASM                              // the browser's canvas has no size sidecar
         OsWindowGeom g;
         if (loadSizeFile(index, g)) { s.w = g.w; s.h = g.h; }
+#endif
         return pom1::layout::readLayoutIni(iniPathForPreset(index), s.ini);
     };
     host.factory = [this](int which) {
