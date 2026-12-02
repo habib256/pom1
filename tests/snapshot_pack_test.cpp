@@ -151,7 +151,7 @@ int main()
         assert(!sp::unpack(liar.data(), liar.size(), out, error) && out.capacity() < 1024 * 1024);
         // A match from before the start, by hand.
         std::vector<uint8_t> early(sp::kMagic, sp::kMagic + 8);
-        for (uint8_t b : {1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0}) early.push_back(b);
+        for (int b : {1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0}) early.push_back(static_cast<uint8_t>(b));
         early.push_back(0x80); early.push_back(1); early.push_back(0);              // 3 bytes from 1 back, of nothing
         assert(!sp::unpack(early.data(), early.size(), out, error) && error.find("before the start") != std::string::npos);
         early[early.size() - 2] = 0;                                              // offset 0
@@ -167,7 +167,7 @@ int main()
         // Random bytes behind a valid header never crash and never succeed.
         for (int round = 0; round < 400; ++round) {
             std::vector<uint8_t> junk(sp::kMagic, sp::kMagic + 8);
-            for (uint8_t b : {1, 0, 0, 0}) junk.push_back(b);
+            for (int b : {1, 0, 0, 0}) junk.push_back(static_cast<uint8_t>(b));
             const std::size_t claim = noise() % 2000;
             junk.push_back(static_cast<uint8_t>(claim)); junk.push_back(static_cast<uint8_t>(claim >> 8));
             junk.push_back(0); junk.push_back(0);

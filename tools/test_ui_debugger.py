@@ -46,7 +46,25 @@ def run(pom1, work):
         return state["debugger.state"], int(state["debugger.pc"], 16), int(state["debugger.cycles"])
 
     with Ui(pom1, work, args) as ui:
+        # The console docks, then the windows --show opens settle around it:
+        # wait until its command row has stopped moving before aiming at it.
         s = ui.state(settle=30)
+        deadline = time.time() + 20.0
+        while time.time() < deadline:
+            time.sleep(0.3)
+            again = ui.state(settle=10)
+            still = again.get("debugger.btn.RunStop") == s.get("debugger.btn.RunStop") and \
+                again.get("debugger.drawn") == again.get("ui.frame")
+            s = again
+            if still:
+                break
+        print("display %s, Run/Stop at %s" % (s.get("ui.display"), s.get("debugger.btn.RunStop")))
+        # A console that does not fit this display cannot be clicked: say so
+        # and skip, rather than report clicks that landed nowhere.
+        width, height = (float(v) for v in s["ui.display"].split(","))
+        x0, y0, x1, y1 = ui.rect("debugger.btn.Reset", s)
+        if x1 > width or y1 > height:
+            raise NoDisplay("the console's command row is off this %dx%d display" % (width, height))
         c.eq(s["debugger.state"], "RUNNING", "the program runs")
         c.eq(s.get("listing.sourceLines"), "4", "--source-map: the ACME report's four assembled lines")
 
