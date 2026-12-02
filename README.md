@@ -228,7 +228,7 @@ The keyboard is **TTL-faithful** — no autorepeat by default, like the real ASC
 
 One click in the **Presets** menu (or `--preset N`) reconfigures the whole machine — RAM, BASIC and cards. Per-preset window layouts persist under `ini/imgui_preset_NN.ini`.
 
-The UI is a **dockable workspace**: the Apple-1 raster sits in the centre, expansion-card screens and the editors/Bench share a panel to its right, inspectors get a right-hand column and consoles a bottom strip. Drag any window by its tab to re-split, tab or float it — the arrangement is saved per preset and restored when you come back. Settings → *Reset Windows Layout → Docking only* puts the workspace back to the factory arrangement without touching your floating windows.
+The UI is a **dockable workspace**: the Apple-1 raster sits in the centre, expansion-card screens and the editors/Bench share a panel to its right, inspectors get a right-hand column and consoles a bottom strip. Drag any window by its tab to re-split, tab or float it — the arrangement is saved per preset and restored when you come back. Settings → *Layouts (factory layouts) → Docking only* puts the workspace back to the factory arrangement without touching your floating windows.
 
 | # | Preset | RAM | BASIC | Cards |
 |:-:|:-------|:---:|:------|:------|

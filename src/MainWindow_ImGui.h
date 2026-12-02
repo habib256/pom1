@@ -224,7 +224,7 @@ public:
     enum class WindowKind { Tool, Peripheral, Tutorial, Info, Dialog };
     // Where buildDefaultDockLayout() parks the window when it has to build the
     // factory arrangement from scratch (fresh profile, a legacy pre-docking ini,
-    // or Settings ▸ Reset Windows Layout ▸ "Docking only"). `Float` means "not
+    // or Settings ▸ Layouts ▸ "Re-dock the windows"). `Float` means "not
     // workspace furniture" — tutorials, photo viewers, About/Welcome, settings
     // panels and transient dialogs are read-then-dismiss. Lived in
     // MainWindow_Dock.cpp as a private enum next to a 26-row title table; the
@@ -943,7 +943,7 @@ private:
     void loadIncomingLayout(int presetIndex);   // the ImGui half; never inside a frame
     int deferredLayoutPreset_ = -1;             // set by applyMachineConfig when a frame is open
     // Settings > Layouts: "Previous layout" and the personal ones (UserLayoutsMenu_ImGui.h).
-    void layoutsAction(int what);
+    bool layoutsAction(int what);
     void keepPreviousLayout();                  // what is on screen becomes "Previous layout"
     void loadDeferredUserLayout();              // never inside a frame
     void drawLayoutsMenu();

@@ -276,7 +276,9 @@ void MainWindow_ImGui::loadIncomingLayout(int presetIndex)   // never inside a f
     // exists (first time this preset is used), the pendingLayout defaults
     // above provide the initial arrangement and the GLFW OS window is
     // sized to contain it via computePresetLayoutExtent.
-    const bool layoutLoaded = loadPresetLayout(presetIndex);
+    // A PINNED personal layout comes instead of the machine's own
+    // (UserLayouts.h): the machine changes, the windows stay as pinned.
+    const bool layoutLoaded = layoutsAction(3) || loadPresetLayout(presetIndex);
 #if !POM1_IS_WASM
     if (!layoutLoaded && window) {
         if (osWindowIsFullscreen()) {
@@ -318,6 +320,7 @@ void MainWindow_ImGui::applyMachineConfig(int presetIndex)
     // window size) before we swap anything. Skipped on boot (activePreset
     // is -1) and on self-reapply (same index — nothing to migrate).
     if (activePresetIndex >= 0 && activePresetIndex != presetIndex) {
+        keepPreviousLayout();              // Settings > Layouts > Previous layout takes a machine change back
         savePresetLayout(activePresetIndex);
         // Évite d'écrire la géométrie du preset sortant dans le .ini entrant.
         memoryBarLastGeomValid = false;
@@ -1226,6 +1229,9 @@ void syncMemoryBarIniToDisk(const char* windowName,
 void MainWindow_ImGui::savePresetLayout(int idx)
 {
     if (idx < 0 || idx >= kMachinePresetCount) return;
+    // While a personal layout is pinned, what is on screen is IT, not this
+    // machine's arrangement: the machine's own is left as it was.
+    if (pom1::UserLayoutsMenu::pinned()) return;
     std::error_code ec;
     std::filesystem::create_directories("ini", ec);
     if (ec) {
@@ -1552,7 +1558,7 @@ bool MainWindow_ImGui::loadWindowFlags(int idx)
     return true;
 }
 
-// Settings → "Reset Window Layout": drop the active preset's saved ImGui ini +
+// Settings ▸ Layouts ▸ "This machine's factory layout": drop the active preset's saved ImGui ini +
 // .size sidecar and the live ImGui window settings, re-seed the factory
 // positions, force them onto the live windows for a couple of frames, and
 // resize the OS window to the preset's default extent. (Placed after the
@@ -2190,8 +2196,9 @@ pom1::UserLayoutsMenu layoutsMenu;       // one main window, one menu
 }
 
 // 0: what is on screen becomes "Previous layout"; 1: the between-frames load;
-// 2: the menu. (One entry point, so the header need not know the menu's type.)
-void MainWindow_ImGui::layoutsAction(int what)
+// 2: the menu; 3: apply the pinned layout, if one is (true when it was).
+// (One entry point, so the header need not know the menu's type.)
+bool MainWindow_ImGui::layoutsAction(int what)
 {
     pom1::UserLayoutsMenu::Host host;
     host.beforeCapture = [this] { ensureWindowSettingsHandler(); };   // so the text says which windows are open
@@ -2203,9 +2210,27 @@ void MainWindow_ImGui::layoutsAction(int what)
         if (window && !osWindowIsFullscreen() && !glfwGetWindowAttrib(window, GLFW_MAXIMIZED)) glfwSetWindowSize(window, w, h);
     };
 #endif
+    // The machines' own arrangements are layouts too: listed, and applicable here.
+    host.machines = [this] {
+        std::vector<pom1::UserLayoutsMenu::Host::Machine> all;
+        for (int i = 0; i < kMachinePresetCount; ++i) all.push_back({pom1::machinePresetName(i), i == activePresetIndex});
+        return all;
+    };
+    host.machineLayout = [](int index, pom1::userlayouts::Snapshot& s) {
+        OsWindowGeom g;
+        if (loadSizeFile(index, g)) { s.w = g.w; s.h = g.h; }
+        return pom1::layout::readLayoutIni(iniPathForPreset(index), s.ini);
+    };
+    host.factory = [this](int which) {
+        if (which == 0) resetActivePresetLayout();
+        else if (which == 1) resetAllPresetLayouts();
+        else { wantDockLayoutRebuild = true; setStatusMessage("Windows docked as shipped", 2.5f); }
+    };
     if (what == 0) layoutsMenu.keepPrevious(host);
-    else if (what == 1) layoutsMenu.loadDeferred(host);
-    else layoutsMenu.draw(host);
+    else if (what == 1) { layoutsMenu.loadDeferred(host); pom1::uiprobe::setf("ui.preset", "%d", activePresetIndex); }
+    else if (what == 2) layoutsMenu.draw(host);
+    else return layoutsMenu.applyPinned(host);
+    return true;
 }
 void MainWindow_ImGui::keepPreviousLayout()     { layoutsAction(0); }
 void MainWindow_ImGui::loadDeferredUserLayout() { layoutsAction(1); }

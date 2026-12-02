@@ -23,6 +23,13 @@
 // captured in it would shrink a windowed session to nothing or blow it up to
 // a monitor it is not on — the caller passes 0 x 0 then.
 //
+// ── And the machines' own ──────────────────────────────────────────────────
+// Each machine preset keeps an arrangement too (ini/imgui_preset_NN.ini, saved
+// when the machine is left and at exit). They are layouts like any other —
+// the menu lists them, and one machine's arrangement can be applied on
+// another — but their files stay where every earlier POM1 wrote them: nothing
+// is converted, so nothing can be lost in a conversion.
+//
 // ── Where ──────────────────────────────────────────────────────────────────
 // One file a layout, `<slug>.pom1layout`, in a directory the caller names
 // (ini/layouts). A file each makes a layout something to copy to another
@@ -216,7 +223,47 @@ inline bool remove(const std::string& dir, std::string_view layoutSlug)
 {
     if (layoutSlug.empty() || slug(layoutSlug) != layoutSlug) return false;
     std::error_code ec;
-    return std::filesystem::remove(pom1::fsPath(pathOf(dir, layoutSlug)), ec) && !ec;
+    return std::filesystem::remove(pom1::fsPath(pathOf(dir, layoutSlug)), ec) && !ec;   // a pin on it dies with it (pinned())
+}
+
+// ── Pinned ─────────────────────────────────────────────────────────────────
+//
+// Every machine keeps its own arrangement, and changing machine brings that
+// machine's windows: a DevBench and a bare Apple-1 do not need the same ones.
+// PINNING a personal layout overrides that — it is applied at start and at
+// every machine change instead of the machine's own, which is left untouched
+// while the pin holds. One small file, `_pinned`, holds the slug; a pin on a
+// layout that no longer exists is no pin.
+
+inline std::string pinnedPath(const std::string& dir) { return dir + "/_pinned"; }
+
+/// The slug of the pinned layout, or "" (none, or its layout is gone).
+inline std::string pinned(const std::string& dir)
+{
+    std::vector<uint8_t> bytes;
+    std::string error;
+    if (!pom1::readFileBounded(pinnedPath(dir), 256, "pinned layout", bytes, error)) return {};
+    std::string name(bytes.begin(), bytes.end());
+    while (!name.empty() && (name.back() == '\n' || name.back() == '\r' || name.back() == ' ')) name.pop_back();
+    if (name.empty() || slug(name) != name) return {};       // only a slug: never a path
+    std::error_code ec;
+    return std::filesystem::exists(pom1::fsPath(pathOf(dir, name)), ec) ? name : std::string();
+}
+
+/// Pin `layoutSlug`, or unpin with "". False when it names no personal layout.
+inline bool setPinned(const std::string& dir, std::string_view layoutSlug, std::string& error)
+{
+    std::error_code ec;
+    if (layoutSlug.empty()) {
+        std::filesystem::remove(pom1::fsPath(pinnedPath(dir)), ec);
+        return true;
+    }
+    if (slug(layoutSlug) != layoutSlug || !std::filesystem::exists(pom1::fsPath(pathOf(dir, layoutSlug)), ec)) {
+        error = "no such layout to pin";
+        return false;
+    }
+    const std::string text = std::string(layoutSlug) + "\n";
+    return pom1::writeFileAtomic(pinnedPath(dir), text.data(), text.size(), error);
 }
 
 } // namespace pom1::userlayouts
