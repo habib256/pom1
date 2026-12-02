@@ -1027,6 +1027,8 @@ void MainWindow_ImGui::renderMenuBar()
                 ImGui::EndMenu();
             }
             ImGui::MenuItem("Ports & acknowledgements", nullptr, &showSpecialThanks);
+            if (ImGui::MenuItem("Report a Bug")) copyBugReport();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copies what the machine is right now - version, cards, CPU -\nto paste under your description. No path, no name.");
             if (ImGui::MenuItem("About")) {
                 about();
             }

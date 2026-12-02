@@ -1,4 +1,8 @@
 #include "MainWindow_ImGui.h"
+#include "BugReport.h"
+#include "UiProbe.h"
+#include "PresetFile.h"
+#include "PomVersion.h"   // POM1_VERSION_STRING (generated from VERSION)
 #include "DebugEditDecisions.h"
 #include "MainWindow_Internal.h"
 #if POM1_DEVTOOLS
@@ -1025,6 +1029,29 @@ void MainWindow_ImGui::configScreen()
 void MainWindow_ImGui::configMemory()
 {
     showMemoryConfig = true;
+}
+
+void MainWindow_ImGui::copyBugReport()
+{
+    pom1::bugreport::Facts f;
+    f.version = POM1_VERSION_STRING;
+    f.platform = pom1::bugreport::platformName();
+    f.renderer = pom1::bugreport::rendererName();
+    f.devtools = POM1_DEVTOOLS != 0;
+    f.preset = pom1::machinePresetName(activePresetIndex);
+    f.mode = pom1::machinePresetMode(activePresetIndex) == pom1::TopologyMode::Strict ? "strict" : "fantasy";
+    f.ramKB = uiSnapshot.ramSizeKB;
+    for (std::size_t i = 0; i < pom1::kCardCount; ++i)
+        if (cardPlugged(static_cast<pom1::CardId>(i))) f.cards.emplace_back(pom1::presetfile::canonicalCardName(static_cast<pom1::CardId>(i)));
+    f.running = uiSnapshot.cpuRunning; f.pc = uiSnapshot.programCounter; f.cycles = uiSnapshot.emulatedCycles;
+    f.a = uiSnapshot.accumulator; f.x = uiSnapshot.xRegister; f.y = uiSnapshot.yRegister;
+    f.sp = uiSnapshot.stackPointer; f.p = uiSnapshot.statusRegister; f.cyclesPerFrame = executionSpeed;
+    f.windowW = static_cast<int>(ImGui::GetIO().DisplaySize.x); f.windowH = static_cast<int>(ImGui::GetIO().DisplaySize.y);
+    f.uiScale = uiScale_;
+    const std::string report = pom1::bugreport::text(f);
+    ImGui::SetClipboardText(report.c_str());
+    pom1::uiprobe::setf("ui.bugReport", "%zu characters, %zu cards", report.size(), f.cards.size());
+    setStatusMessage("Bug report copied: paste it under your description at github.com/habib256/pom1/issues/new", 8.0f);
 }
 
 void MainWindow_ImGui::about()

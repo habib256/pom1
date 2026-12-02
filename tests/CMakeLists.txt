@@ -2764,6 +2764,13 @@ add_test(NAME file_browser_decisions_smoke
          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 set_tests_properties(file_browser_decisions_smoke PROPERTIES TIMEOUT 10)
 
+# bug_report -- BugReport.h, the block Help > Report a Bug copies: the facts a
+# maintainer asks for first, and no path, user or host name. Links nothing.
+add_executable(test_bug_report bug_report_test.cpp)
+target_include_directories(test_bug_report PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME bug_report COMMAND test_bug_report WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_tests_properties(bug_report PROPERTIES TIMEOUT 10)
+
 # source_map -- SourceMap.h, the debugger listing's own reader of a cc65 debug
 # file and of an ACME report: which source line an address came from. Links
 # nothing (not the DevBench's DbgFile.cpp: the emulator stands without it).

@@ -936,6 +936,7 @@ private:
     void configScreen();
     void configMemory();
     void about();
+    void copyBugReport();    // Help > Report a Bug (BugReport.h)
     void applyMachineConfig(int presetIndex);
     void loadIncomingLayout(int presetIndex);   // the ImGui half; never inside a frame
     int deferredLayoutPreset_ = -1;             // set by applyMachineConfig when a frame is open
