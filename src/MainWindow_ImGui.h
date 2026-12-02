@@ -125,6 +125,7 @@ public:
     void setInitialTapeAutoPlay(bool play)    { initialTapeAutoPlay = play; }
     void setSaveTapePath(std::string path, pom1::TapeExportProfile p) { saveTapePath = std::move(path); saveTapeProfile = p; }
     void loadSymbols(const std::string& path) { memoryViewer->loadSymbolsLogged(path); }   // --symbols
+    void loadSourceMap(const std::string& path) { pom1::log().info("CLI", "--source-map: " + debugPanels.loadSourceMap(path)); }
     void showWindowsAtStart(std::vector<std::string> keys) { showAtStart_ = std::move(keys); }   // --show
     // --cpu-max: boot with executionSpeed pinned at 1 000 000 cycles/frame
     // (MAX button in the UI). Scripted runs that drive the ACI through

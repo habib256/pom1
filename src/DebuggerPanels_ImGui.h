@@ -13,6 +13,7 @@
 
 #include "DebugSession.h"
 #include "WatchList.h"
+#include "SourceMap.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -75,6 +76,11 @@ public:
     /// True once after the list was edited: the owner saves the settings.
     bool takeWatchDirty() { const bool d = watchDirty_; watchDirty_ = false; return d; }
 
+    /// The listing's source lines: a cc65 debug file (ld65 --dbgfile) or an ACME
+    /// report (acme -r), told apart by content (SourceMap.h). Returns the
+    /// sentence for the status bar; a file that is neither changes nothing.
+    std::string loadSourceMap(const std::string& path);
+
     /// Scroll the listing to an address (the profiler and the watch use it).
     void showInListing(uint16_t address) { listingFollowPc_ = false; listingAnchor_ = address; }
 
@@ -97,6 +103,9 @@ private:
     bool     listingFollowPc_ = true;
     uint16_t listingAnchor_ = 0;
     char     listingGoto_[8] = "";
+    srcmap::Map sourceMap_;              // which source line an address came from
+    std::string sourcePath_, sourceNote_;
+    char        sourceField_[512] = "";
 
     double                 reportAt_ = -1.0;
     std::vector<uint32_t>  visits_;

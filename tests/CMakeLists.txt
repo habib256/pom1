@@ -2764,6 +2764,14 @@ add_test(NAME file_browser_decisions_smoke
          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 set_tests_properties(file_browser_decisions_smoke PROPERTIES TIMEOUT 10)
 
+# source_map -- SourceMap.h, the debugger listing's own reader of a cc65 debug
+# file and of an ACME report: which source line an address came from. Links
+# nothing (not the DevBench's DbgFile.cpp: the emulator stands without it).
+add_executable(test_source_map source_map_test.cpp)
+target_include_directories(test_source_map PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME source_map COMMAND test_source_map WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_tests_properties(source_map PROPERTIES TIMEOUT 10)
+
 # snapshot_pack -- SnapshotPack.h, the codec that packs a machine snapshot in a
 # snapshot file and in an input movie: round trips, that it packs, and that
 # unpack() refuses every damaged or lying blob. Links nothing.

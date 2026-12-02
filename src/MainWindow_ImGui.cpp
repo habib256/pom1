@@ -1211,7 +1211,7 @@ void MainWindow_ImGui::renderWatchWindow()
     debugPanels.renderWatchWindow(&showWatch, debugHost());
     if (debugPanels.takeWatchDirty()) saveUiSettings();
 }
-void MainWindow_ImGui::renderDisassemblyWindow() { debugPanels.renderListingWindow(&showDisassembly, debugHost()); }
+void MainWindow_ImGui::renderDisassemblyWindow() { ImGui::SetNextWindowSize(ImVec2(pom1::mainwindow::detail::uiPx(560.0f), pom1::mainwindow::detail::uiPx(460.0f)), ImGuiCond_FirstUseEver); debugPanels.renderListingWindow(&showDisassembly, debugHost()); }
 void MainWindow_ImGui::renderProfilerWindow()    { debugPanels.renderProfilerWindow(&showProfiler, debugHost()); }
 void MainWindow_ImGui::renderMemoryHeatmapWindow() { debugPanels.renderHeatmapWindow(&showMemoryHeatmap, debugHost()); }
 

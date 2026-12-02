@@ -40,6 +40,15 @@ using debug::Verb;
 
 float em(float n) { return ImGui::GetFontSize() * n; }
 
+// For a test that drives the window (UiProbe.h): where the item just drawn
+// is, in window points — what --ui-event takes.
+void probeItem(const char* key)
+{
+    if (!uiprobe::enabled()) return;
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    uiprobe::setf(key, "%.1f,%.1f,%.1f,%.1f", a.x, a.y, b.x, b.y);
+}
+
 bool hexField(const char* id, char* buf, std::size_t size, float widthEm)
 {
     ImGui::SetNextItemWidth(em(widthEm));
@@ -494,6 +503,38 @@ void DebuggerPanels_ImGui::renderWatchWindow(bool* open, const Host& host)
 
 // ── Disassembly listing ─────────────────────────────────────────────────────
 
+std::string DebuggerPanels_ImGui::loadSourceMap(const std::string& path)
+{
+    std::vector<uint8_t> bytes;
+    std::string error;
+    // [F] 16 MB: a megademo's debug file is a few hundred KB.
+    if (!pom1::readFileBounded(path, 16u * 1024u * 1024u, "source map", bytes, error)) return sourceNote_ = error;
+    srcmap::Map map;
+    if (!srcmap::parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), map))
+        return sourceNote_ = path + ": " + map.error;      // the map in use is left alone
+    // A cc65 file names its sources; their text is read from disk — beside
+    // the debug file first (where a Makefile leaves it), then as written.
+    std::size_t withText = 0;
+    const std::filesystem::path beside = pom1::fsPath(path).parent_path();
+    for (std::size_t f = 0; f < map.files.size(); ++f) {
+        if (f < map.text.size() && !map.text[f].empty()) { ++withText; continue; }
+        for (const std::string& candidate : {pom1::utf8(beside / pom1::fsPath(map.files[f])), map.files[f]}) {
+            std::string ignored;
+            if (!pom1::readFileBounded(candidate, 4u * 1024u * 1024u, "source file", bytes, ignored)) continue;
+            srcmap::setText(map, static_cast<int>(f),
+                            std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+            ++withText;
+            break;
+        }
+    }
+    sourceNote_ = std::to_string(map.at.size()) + " source lines from " + std::to_string(map.files.size()) +
+                  " file(s), " + std::to_string(withText) + " with their text";
+    sourceMap_ = std::move(map);
+    sourcePath_ = path;
+    return sourceNote_;
+}
+
+
 void DebuggerPanels_ImGui::renderListingWindow(bool* open, const Host& host)
 {
     if (!ImGui::Begin("Disassembly", open)) { ImGui::End(); return; }
@@ -509,6 +550,34 @@ void DebuggerPanels_ImGui::renderListingWindow(bool* open, const Host& host)
     }
     ImGui::SameLine();
     ImGui::TextDisabled("go to address");
+    ImGui::SameLine();
+    if (ImGui::Button(sourceMap_.empty() ? "Source..." : "Source *")) ImGui::OpenPopup("##source");
+    probeItem("listing.btn.Source");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Show the SOURCE line above each instruction: load a cc65 debug file\n"
+                          "(ld65 --dbgfile, objects built -g) or an ACME report (acme -r).\n%s",
+                          sourceMap_.empty() ? "None loaded." : sourceNote_.c_str());
+    if (ImGui::BeginPopup("##source")) {
+        ImGui::TextDisabled("cc65 .dbg or ACME report");
+        ImGui::SetNextItemWidth(em(28.0f));
+        const bool entered = ImGui::InputTextWithHint("##sourcepath", "path of the file", sourceField_, sizeof sourceField_,
+                                                      ImGuiInputTextFlags_EnterReturnsTrue);
+        probeItem("listing.source.path");
+        ImGui::SameLine();
+        if ((ImGui::Button("Load") || entered) && sourceField_[0]) {
+            const std::string said = loadSourceMap(sourceField_);
+            if (host.status) host.status(said);
+        }
+        probeItem("listing.source.Load");
+        ImGui::SameLine();
+        if (ImGui::Button("Clear")) { sourceMap_ = srcmap::Map{}; sourceNote_.clear(); sourcePath_.clear(); }
+        probeItem("listing.source.Clear");
+        if (!sourceNote_.empty()) ImGui::TextWrapped("%s", sourceNote_.c_str());
+        for (std::size_t f = 0; f < sourceMap_.files.size() && f < 24; ++f)
+            ImGui::TextDisabled("%s%s", sourceMap_.files[f].c_str(),
+                                f < sourceMap_.text.size() && !sourceMap_.text[f].empty() ? "" : "   (text not found)");
+        ImGui::EndPopup();
+    }
     ImGui::Separator();
 
     const uint16_t anchor = listingFollowPc_ ? snap.programCounter : listingAnchor_;
@@ -532,10 +601,22 @@ void DebuggerPanels_ImGui::renderListingWindow(bool* open, const Host& host)
             ? listingStart(addresses.front(), 3, lengthOf)
             : addresses[std::min<std::size_t>(3, addresses.size() - 1)];
     }
+    const srcmap::Line* shownLine = nullptr;      // the source line the previous row came from
     for (const uint16_t pc : addresses) {
         ImGui::PushID(pc);
         const debug::Breakpoint* bp = st.at(pc);
         const bool atPc = pc == snap.programCounter;
+        // The source line, once, above the first instruction it produced.
+        if (const srcmap::Line* from = sourceMap_.find(pc);
+            from && (!shownLine || shownLine->file != from->file || shownLine->line != from->line)) {
+            shownLine = from;
+            const std::string* text = sourceMap_.textOf(*from);
+            const std::string& file = sourceMap_.files[static_cast<std::size_t>(from->file)];
+            const std::size_t slash = file.find_last_of("/\\");
+            ImGui::TextColored(ImVec4(0.55f, 0.80f, 0.60f, 1.0f), "   %s:%d  %s",
+                               file.c_str() + (slash == std::string::npos ? 0 : slash + 1), from->line,
+                               text ? srcmap::shown(*text, 96).c_str() : "");
+        }
         // Gutter: a click arms or drops a breakpoint on the row.
         if (ImGui::Selectable(bp ? (bp->enabled ? "@" : "o") : " ", false, 0, ImVec2(em(1.0f), 0))) {
             Command c;
@@ -821,15 +902,6 @@ ImU32 kindU32(int kind, float alpha = 1.0f)
 // The order the chips and the status line show the kinds in.
 constexpr int kOrder[AccessHeat::kKinds] = {AccessHeat::Write, AccessHeat::Read, AccessHeat::Exec};
 constexpr const char* kChip[AccessHeat::kKinds] = {"Read", "Write", "Exec"};   // by Kind
-
-// For a test that drives the window (UiProbe.h): where the item just drawn
-// is, in window points — what --ui-event takes.
-void probeItem(const char* key)
-{
-    if (!uiprobe::enabled()) return;
-    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-    uiprobe::setf(key, "%.1f,%.1f,%.1f,%.1f", a.x, a.y, b.x, b.y);
-}
 
 // A value is read on its cell: light ink, dark on a cell that flashes.
 ImU32 inkOn(uint32_t cell)
@@ -1651,6 +1723,8 @@ void DebuggerPanels_ImGui::Heatmap::probe(const DebuggerPanels_ImGui& panels, co
     setf("debug.breakpoints", "%d", host.emulation->debugState().count);
     setf("watch.count", "%zu", panels.watch_.entries().size());
     setf("listing.anchor", "%04X", panels.listingAnchor_);
+    setf("listing.sourceLines", "%zu", panels.sourceMap_.at.size());
+    set("listing.sourceNote", panels.sourceNote_);
     set("listing.followPc", panels.listingFollowPc_ ? "1" : "0");
 }
 

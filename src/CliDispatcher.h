@@ -194,6 +194,8 @@ struct CliPlan {
     /// --symbols: a label file for the disassembler (GUI; the debugger's
     /// listing, breakpoints and watch show the names).
     std::string                        symbolsPath;
+    /// --source-map: a cc65 debug file or an ACME report for the listing (GUI).
+    std::string                        sourceMapPath;
     /// --trace: every instruction executed, to a text file (headless).
     std::string                        tracePath;
     /// --show: windows to open at start, by registry key (repeatable).
