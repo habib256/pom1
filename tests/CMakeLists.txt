@@ -2764,6 +2764,14 @@ add_test(NAME file_browser_decisions_smoke
          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 set_tests_properties(file_browser_decisions_smoke PROPERTIES TIMEOUT 10)
 
+# snapshot_pack -- SnapshotPack.h, the codec that packs a machine snapshot in a
+# snapshot file and in an input movie: round trips, that it packs, and that
+# unpack() refuses every damaged or lying blob. Links nothing.
+add_executable(test_snapshot_pack snapshot_pack_test.cpp)
+target_include_directories(test_snapshot_pack PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME snapshot_pack COMMAND test_snapshot_pack WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_tests_properties(snapshot_pack PROPERTIES TIMEOUT 20)
+
 # screen_export -- File > Copy Screen Text and File > Save Screenshot: the text
 # a person pastes (ScreenText.h) and where a picture goes and what is in it
 # (ScreenshotExport.h, its pure half). Links nothing.

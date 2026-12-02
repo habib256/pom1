@@ -19,7 +19,7 @@
     "MainWindow_Presets.cpp -> Pom1BenchHost.h"
   ],
   "metric_ceilings": {
-    "controller_lines": 3257,
+    "controller_lines": 3259,
     "controller_public_methods": 203,
     "mainwindow_lines": 17279,
     "memory_lines": 4081,

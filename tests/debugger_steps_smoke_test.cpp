@@ -17,6 +17,7 @@
 
 #include "DebugSession.h"
 #include "EmulationController.h"
+#include "SnapshotPack.h"
 #include "AtomicFile.h"
 #include "FileBytes.h"
 #include "SnapshotIO.h"
@@ -560,6 +561,20 @@ int main()
         assert(stopped->loadSnapshot(file("old.snap"), err) && !running(*stopped));
         assert(going->loadSnapshot(file("going.snap"), err) && running(*going));
         assert(going->loadSnapshot(file("old.snap"), err) && running(*going));
+
+        // A PACKED snapshot file (SnapshotPack.h) loads like a raw one, run state
+        // and all; a damaged one is refused whole and changes nothing.
+        const std::vector<uint8_t> rawFile = readAll(file("stopped.snap"));
+        std::vector<uint8_t> packedFile = pom1::snappack::pack(rawFile);
+        assert(packedFile.size() * 3 < rawFile.size());
+        assert(pom1::writeFileAtomic(file("packed.snap"), packedFile.data(), packedFile.size(), err));
+        assert(running(*going) && going->loadSnapshot(file("packed.snap"), err));
+        assert(!running(*going) && "the packed copy of a stopped machine comes back stopped");
+        packedFile.resize(packedFile.size() - 7);       // cut short: not a whole blob any more
+        assert(pom1::writeFileAtomic(file("damaged.snap"), packedFile.data(), packedFile.size(), err));
+        const auto before = snap(*going);
+        assert(!going->loadSnapshot(file("damaged.snap"), err) && err.find("packed snapshot") != std::string::npos);
+        assert(snap(*going)->memory == before->memory && snap(*going)->programCounter == before->programCounter);
         std::error_code ec;
         fs::remove_all(dir, ec);
         std::printf("[9] run state: stopped stays stopped, running stays running, old files unchanged\n");
