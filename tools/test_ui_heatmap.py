@@ -62,6 +62,17 @@ class Map:
         return self.x0 <= x <= self.x1 and self.y0 <= y <= self.y1
 
 
+def front(ui):
+    """Another window has opened over the map (the listing): close it, as a
+    user who wants the map back does."""
+    time.sleep(0.4)
+    s = ui.state()
+    if int(s["ui.frame"]) - int(s.get("listing.drawn", "-99")) <= 1:
+        x0, y0, x1, _ = (float(v) for v in s["listing.window"].split(","))
+        ui.click(x1 - 11.0, y0 + 11.0, settle=10)
+    time.sleep(0.4)
+
+
 def hexaddr(a):
     return "%04X" % a
 
@@ -154,10 +165,13 @@ def run(pom1, work):
         c.eq(s["heatmap.range"], "none", "a plain drag selects nothing")
 
         # ── Shift-drag: a range, in address order ──────────────────────
-        ui.click(p.x0 + 5, p.y0 + 5)                       # let go of any selection first
-        s = ui.state()
+        # Let go of any selection first — one click on the selected byte, and
+        # no second one on its heels (that would be a double-click: the listing
+        # opens, over the map).
+        time.sleep(0.4)
         if s["heatmap.selected"] != "none":
-            ui.click(p.x0 + 5, p.y0 + 5)
+            ui.click(*p.point_of(int(s["heatmap.selected"], 16)))
+            time.sleep(0.4)
         a = p.address_at(p.x0 + 300.2, p.y0 + 100.3)
         b = a - 5                                          # leftwards: the range is still lo-hi
         (ax, ay), (bx, by) = p.point_of(a), p.point_of(b)
@@ -194,6 +208,7 @@ def run(pom1, work):
         s = ui.press("heatmap.menu.Disassembly")
         c.eq(s["listing.anchor"], hexaddr(target), "Show in Disassembly sends the listing there")
         c.eq(s["listing.followPc"], "0", "and stops it following the PC")
+        front(ui)                          # the listing just opened, over the map
         ui.right_click(*zr.point_of(target + 3))
         s = ui.press("heatmap.menu.ShowOnMap")
         c.eq(s["heatmap.selected"], hexaddr(target + 3), "Show on the map selects it")
@@ -204,6 +219,7 @@ def run(pom1, work):
         s = ui.double_click(*m.point_of(other))
         c.eq(s["listing.anchor"], hexaddr(other), "a double-click opens the listing on the byte")
         c.eq(s["heatmap.selected"], hexaddr(other), "and leaves it selected")
+        front(ui)
 
         # ── The magnified pages: the same bytes ────────────────────────
         s = ui.press("heatmap.btn.Fit")

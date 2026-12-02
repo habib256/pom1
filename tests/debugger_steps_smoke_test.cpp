@@ -17,6 +17,7 @@
 
 #include "DebugSession.h"
 #include "EmulationController.h"
+#include "SnapshotPack.h"
 #include "AtomicFile.h"
 #include "FileBytes.h"
 #include "SnapshotIO.h"
@@ -345,6 +346,118 @@ int main()
         assert(emu->debugState().note == nullptr && snap(*emu)->emulatedCycles == here->emulatedCycles);
     }
 
+    // ---- 7b: Run Back ---------------------------------------------------------------
+    // "How did I get here?" — backwards to the last instruction a breakpoint
+    // would have stopped at. The machine it lands on is the machine that WAS
+    // there: the whole 64 KB, the registers and the cycle count.
+    {
+        auto emu = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Live);
+        emu->stopCpu();
+        // $0400  INC $10 ; BNE $0400 ; INC $11 ; JSR $0410 ; JMP $0400     $0410  INX ; RTS
+        emu->writeMemoryBatch({{uint16_t{0x0400}, uint8_t{0xE6}}, {uint16_t{0x0401}, uint8_t{0x10}},
+                               {uint16_t{0x0402}, uint8_t{0xD0}}, {uint16_t{0x0403}, uint8_t{0xFC}},
+                               {uint16_t{0x0404}, uint8_t{0xE6}}, {uint16_t{0x0405}, uint8_t{0x11}},
+                               {uint16_t{0x0406}, uint8_t{0x20}}, {uint16_t{0x0407}, uint8_t{0x10}},
+                               {uint16_t{0x0408}, uint8_t{0x04}}, {uint16_t{0x0409}, uint8_t{0x4C}},
+                               {uint16_t{0x040A}, uint8_t{0x00}}, {uint16_t{0x040B}, uint8_t{0x04}},
+                               {uint16_t{0x0410}, uint8_t{0xE8}}, {uint16_t{0x0411}, uint8_t{0x60}}});
+        const auto waitStopped = [&emu] {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (snap(*emu)->cpuRunning && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            assert(!snap(*emu)->cpuRunning);
+        };
+        const auto runFor = [&emu](std::size_t frames) {
+            const std::size_t base = emu->getRewindStatus().frameCount;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+            while (emu->getRewindStatus().frameCount < base + frames && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            assert(emu->getRewindStatus().frameCount >= base + frames);
+        };
+        const auto same = [](const EmulationSnapshot& a, const EmulationSnapshot& b) {
+            return a.programCounter == b.programCounter && a.emulatedCycles == b.emulatedCycles &&
+                   a.accumulator == b.accumulator && a.xRegister == b.xRegister && a.yRegister == b.yRegister &&
+                   a.stackPointer == b.stackPointer && a.statusRegister == b.statusRegister && a.memory == b.memory;
+        };
+        emu->setRewindEnabled(true);
+        emu->jumpTo(0x0400);
+        runFor(3);
+        emu->stopCpu();
+
+        // No breakpoint: nowhere to run back to, and nothing moves.
+        const auto untouched = snap(*emu);
+        go(*emu, Verb::RunBack);
+        assert(emu->debugState().note && std::string(emu->debugState().note).find("breakpoint") != std::string::npos);
+        assert(same(*snap(*emu), *untouched));
+
+        // Two stops at $0404, a few instructions on, then back: B, then A.
+        emu->debugCommand(breakAt(0x0404));
+        go(*emu, Verb::Continue);
+        waitStopped();
+        const auto a = snap(*emu);
+        go(*emu, Verb::Continue);
+        waitStopped();
+        const auto b = snap(*emu);
+        assert(a->programCounter == 0x0404 && b->programCounter == 0x0404 && b->emulatedCycles > a->emulatedCycles);
+        emu->stepCpu(3);
+        go(*emu, Verb::RunBack);
+        if (emu->debugState().note) std::printf("    note: %s\n", emu->debugState().note);
+        assert(emu->debugState().note == nullptr && emu->debugState().stop == Stop::RunBack);
+        assert(same(*snap(*emu), *b) && "back on the last stop, the same machine");
+        assert(!snap(*emu)->cpuRunning);
+        go(*emu, Verb::RunBack);
+        assert(emu->debugState().note == nullptr && same(*snap(*emu), *a) && "and the one before it");
+        // Before A the program ran free: the breakpoint was not set yet, but it
+        // would have stopped there, one pass of the outer loop earlier.
+        const uint64_t period = b->emulatedCycles - a->emulatedCycles;
+        go(*emu, Verb::RunBack);
+        const auto earlier = snap(*emu);
+        assert(emu->debugState().note == nullptr && earlier->programCounter == 0x0404);
+        assert(earlier->emulatedCycles == a->emulatedCycles - period);
+        // Forward again from there: the same two stops.
+        go(*emu, Verb::Continue);
+        waitStopped();
+        assert(same(*snap(*emu), *a) && "the timeline it rejoined is the one it left");
+        std::printf("[7b] run back: B, A, one pass earlier (period %llu cycles), then forward to A again\n",
+                    static_cast<unsigned long long>(period));
+
+        // A breakpoint that holds once in 256 passes (X == 5) is half a second
+        // apart: the search crosses rewind frames to find it.
+        Command rare = breakAt(0x0404);
+        rare.bp.cond = Cond::X;
+        rare.bp.value = 5;
+        emu->debugCommand(rare);                  // same address, same owner: replaces
+        go(*emu, Verb::Continue);
+        waitStopped();
+        const auto first = snap(*emu);
+        assert(first->programCounter == 0x0404 && first->xRegister == 5);
+        go(*emu, Verb::Continue);
+        waitStopped();
+        const auto second = snap(*emu);
+        assert(second->xRegister == 5 && second->emulatedCycles - first->emulatedCycles == 256 * period);
+        const std::size_t framesBetween = emu->getRewindStatus().frameCount;
+        emu->stepCpu(40);
+        go(*emu, Verb::RunBack);
+        assert(emu->debugState().note == nullptr && same(*snap(*emu), *second));
+        go(*emu, Verb::RunBack);
+        if (emu->debugState().note) std::printf("    note: %s\n", emu->debugState().note);
+        assert(emu->debugState().note == nullptr && same(*snap(*emu), *first) && "across the frames in between");
+        std::printf("     a rare breakpoint, %llu cycles apart, found across the timeline (%zu frames held)\n",
+                    static_cast<unsigned long long>(256 * period), framesBetween);
+
+        // A breakpoint the program never reached: the search ends, says so, and
+        // leaves the machine where it was.
+        Command never = breakAt(0x0404);
+        never.verb = Verb::ClearBreakpoint;
+        emu->debugCommand(never);
+        emu->debugCommand(breakAt(0x0500));
+        const auto here = snap(*emu);
+        go(*emu, Verb::RunBack);
+        assert(emu->debugState().note && std::string(emu->debugState().note).find("nothing was changed") != std::string::npos);
+        assert(same(*snap(*emu), *here));
+        std::printf("     nothing to find: \"%s\"\n", emu->debugState().note);
+    }
+
     // ---- 8: the host-card barrier ---------------------------------------------------
     // A card that talks to the host no longer forbids Step Back by being
     // plugged: only a stretch in which the program USED it is not replayed.
@@ -448,6 +561,20 @@ int main()
         assert(stopped->loadSnapshot(file("old.snap"), err) && !running(*stopped));
         assert(going->loadSnapshot(file("going.snap"), err) && running(*going));
         assert(going->loadSnapshot(file("old.snap"), err) && running(*going));
+
+        // A PACKED snapshot file (SnapshotPack.h) loads like a raw one, run state
+        // and all; a damaged one is refused whole and changes nothing.
+        const std::vector<uint8_t> rawFile = readAll(file("stopped.snap"));
+        std::vector<uint8_t> packedFile = pom1::snappack::pack(rawFile);
+        assert(packedFile.size() * 3 < rawFile.size());
+        assert(pom1::writeFileAtomic(file("packed.snap"), packedFile.data(), packedFile.size(), err));
+        assert(running(*going) && going->loadSnapshot(file("packed.snap"), err));
+        assert(!running(*going) && "the packed copy of a stopped machine comes back stopped");
+        packedFile.resize(packedFile.size() - 7);       // cut short: not a whole blob any more
+        assert(pom1::writeFileAtomic(file("damaged.snap"), packedFile.data(), packedFile.size(), err));
+        const auto before = snap(*going);
+        assert(!going->loadSnapshot(file("damaged.snap"), err) && err.find("packed snapshot") != std::string::npos);
+        assert(snap(*going)->memory == before->memory && snap(*going)->programCounter == before->programCounter);
         std::error_code ec;
         fs::remove_all(dir, ec);
         std::printf("[9] run state: stopped stays stopped, running stays running, old files unchanged\n");

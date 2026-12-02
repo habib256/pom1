@@ -16,6 +16,7 @@
 // constants and the emulation thread itself stay in EmulationController.cpp.
 
 #include "SnapshotRunState.h"
+#include "SnapshotPack.h"
 #include "EmulationController.h"
 #include "AtomicFile.h"
 #include "MemoryRangeText.h"
@@ -179,6 +180,7 @@ bool EmulationController::loadSnapshot(const std::string& path, std::string& err
     std::vector<uint8_t> buffer;
     if (!pom1::readFileBounded(path, pom1::kMaxSnapshotBytes, "snapshot", buffer, error))
         return false;
+    if (!pom1::snappack::unpackInPlace(buffer, error)) return false;   // a PACKED file loads too (SnapshotPack.h)
     std::lock_guard<PriorityMutex> lock(stateMutex);
     movieMachineChanged("a snapshot load");
     if (!memory->loadSnapshotFromBuffer(buffer, error, cpu.get())) return false;

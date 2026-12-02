@@ -125,6 +125,7 @@ public:
     void setInitialTapeAutoPlay(bool play)    { initialTapeAutoPlay = play; }
     void setSaveTapePath(std::string path, pom1::TapeExportProfile p) { saveTapePath = std::move(path); saveTapeProfile = p; }
     void loadSymbols(const std::string& path) { memoryViewer->loadSymbolsLogged(path); }   // --symbols
+    void loadSourceMap(const std::string& path) { pom1::log().info("CLI", "--source-map: " + debugPanels.loadSourceMap(path)); }
     void showWindowsAtStart(std::vector<std::string> keys) { showAtStart_ = std::move(keys); }   // --show
     // --cpu-max: boot with executionSpeed pinned at 1 000 000 cycles/frame
     // (MAX button in the UI). Scripted runs that drive the ACI through
@@ -343,6 +344,18 @@ private:
     // draws through it. Persisted under ini/ui.settings (crt_* keys).
     pom1::Pom1CrtEffects crtEffects;
     std::unique_ptr<MemoryViewer_ImGui> memoryViewer;
+    // Memory Viewer 2-4 (Windows > Tools): a fixed pool, each a registry row —
+    // ImGui, the ini and the dock layout all key a window on its NAME.
+    std::array<std::unique_ptr<MemoryViewer_ImGui>, 3> moreViewers_;
+    bool showMemoryViewer2 = false;
+    bool showMemoryViewer3 = false;
+    bool showMemoryViewer4 = false;
+    static constexpr bool MainWindow_ImGui::* kMoreViewerShown[3] = {
+        &MainWindow_ImGui::showMemoryViewer2, &MainWindow_ImGui::showMemoryViewer3, &MainWindow_ImGui::showMemoryViewer4};
+    std::unique_ptr<MemoryViewer_ImGui> makeMemoryViewer(int instance);
+    void feedMemoryViewer(MemoryViewer_ImGui& viewer);
+    void renderMemoryViewerN(std::size_t i);
+    void renderMemoryViewer2(); void renderMemoryViewer3(); void renderMemoryViewer4();
 #if POM1_DEVTOOLS
     // Portable HGR Paint editor (hgrpaint/) + its POM1 host. Host is declared
     // first so it outlives the editor that holds a raw pointer to it.
@@ -925,9 +938,15 @@ private:
     void configScreen();
     void configMemory();
     void about();
+    void copyBugReport();    // Help > Report a Bug (BugReport.h)
     void applyMachineConfig(int presetIndex);
     void loadIncomingLayout(int presetIndex);   // the ImGui half; never inside a frame
     int deferredLayoutPreset_ = -1;             // set by applyMachineConfig when a frame is open
+    // Settings > Layouts: "Previous layout" and the personal ones (UserLayoutsMenu_ImGui.h).
+    void layoutsAction(int what);
+    void keepPreviousLayout();                  // what is on screen becomes "Previous layout"
+    void loadDeferredUserLayout();              // never inside a frame
+    void drawLayoutsMenu();
     std::vector<std::string> showAtStart_;
     // ── Command palette (F9) ──────────────────────────────────────────────
     // Derived, never declared: its entries are built each frame from

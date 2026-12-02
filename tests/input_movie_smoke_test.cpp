@@ -28,6 +28,7 @@
 #include "Utf8Args.h"
 #include "Utf8Path.h"
 #include "InputMovie.h"
+#include "SnapshotPack.h"
 
 #include <cassert>
 #include <chrono>
@@ -600,7 +601,9 @@ int main(int argc, char** argv)
             assert(m.resets.size() == 1 && !m.resets[0].machine.empty());
             // An edit is carried as its bytes; anything else as the machine it left.
             assert(mv::isEdits(m.resets[0].machine) == change.light);
-            assert(change.light ? m.resets[0].machine.size() == 4 + 3 : m.resets[0].machine.size() > 50000);
+            // (a few KB packed where the raw machine is ~115 KB — SnapshotPack.h).
+            assert(change.light ? m.resets[0].machine.size() == 4 + 3
+                                : pom1::snappack::isPacked(m.resets[0].machine) && m.resets[0].machine.size() > 500);
             const auto replay = [&status](const std::vector<uint8_t>& movie, uint64_t cycles) {
                 auto e = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
                 std::string why;
@@ -611,8 +614,8 @@ int main(int argc, char** argv)
             const unsigned faithful = replay(bytes, m.endCycle + 5000);
             mv::Movie without = m;
             without.resets.clear();
-            std::printf("[6d] %-12s -> carried at cycle %llu, replay verdict %u\n", change.name,
-                        static_cast<unsigned long long>(m.resets[0].cycle), faithful);
+            std::printf("[6d] %-12s -> carried at cycle %llu in %zu bytes, replay verdict %u\n", change.name,
+                        static_cast<unsigned long long>(m.resets[0].cycle), m.resets[0].machine.size(), faithful);
             assert(faithful == 1 && "the replay went through the change");
             assert(replay(mv::serialize(without), m.endCycle + 5000) == (change.inHash ? 2u : 1u) &&
                    "and without it the same keys do not reach the same machine");
@@ -871,6 +874,18 @@ int main(int argc, char** argv)
         auto emuOwned = std::make_unique<EmulationController>(nullptr, false, nullptr, Mode::Deterministic);
         EmulationController& emu = *emuOwned;
         startProgram(emu);
+        // A machine whose RAM does not pack: 44 KB of noise, as a program that
+        // decrunched a picture leaves it. (A machine full of zeros packs to a
+        // few KB, and a movie then holds thousands of them.)
+        {
+            std::vector<std::pair<uint16_t, uint8_t>> noise;
+            uint32_t r = 0xC0FFEE11u;
+            for (uint32_t a = 0x1000; a < 0xC000; ++a) {
+                r ^= r << 13; r ^= r >> 17; r ^= r << 5;
+                noise.emplace_back(static_cast<uint16_t>(a), static_cast<uint8_t>(r >> 9));
+            }
+            emu.writeMemoryBatch(noise);
+        }
         std::string err;
         assert(emu.startInputMovieRecording(err));
         emu.runCyclesSync(20000);

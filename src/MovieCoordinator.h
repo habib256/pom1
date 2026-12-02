@@ -32,6 +32,7 @@
 
 #include "A1IO_RTC.h"
 #include "InputMovie.h"
+#include "SnapshotPack.h"
 #include "Logger.h"
 
 #include <algorithm>
@@ -181,7 +182,7 @@ public:
         default: {
             // Pin the clock BEFORE the snapshot is taken: the movie starts on it.
             const uint64_t clock = pinClock(0, 0);
-            session_.startRecording(e_.memory->saveSnapshotToBuffer(e_.cpu.get()), e_.movieClock());
+            session_.startRecording(snappack::pack(e_.memory->saveSnapshotToBuffer(e_.cpu.get())), e_.movieClock());
             session_.setClockStart(clock);
         }
         }
@@ -227,7 +228,9 @@ public:
                 error = "stop recording before playing a movie";
                 return false;
             }
-            if (!e_.memory->loadSnapshotFromBuffer(m.snapshot, error, e_.cpu.get())) return false;
+            // Packed in the file since format v5 (SnapshotPack.h); raw in an older one.
+            if (!snappack::unpackInPlace(m.snapshot, error) ||
+                !e_.memory->loadSnapshotFromBuffer(m.snapshot, error, e_.cpu.get())) return false;
             e_.keyboard.clear();
             const uint64_t clock = m.clockStart;
             session_.startPlaying(std::move(m), e_.movieClock());
@@ -298,7 +301,9 @@ private:
                 // A changed machine: the one the recording carried on with.
                 // Keys from before it count on the timeline; the machine holds them.
                 session_.deliverBefore(r, [this](uint8_t) { ++e_.keysDelivered_; });
-                if (!e_.memory->loadSnapshotFromBuffer(r.machine, why, e_.cpu.get())) return false;
+                std::vector<uint8_t> machine = r.machine;
+                if (!snappack::unpackInPlace(machine, why) ||
+                    !e_.memory->loadSnapshotFromBuffer(machine, why, e_.cpu.get())) return false;
                 e_.preferredSoftResetVector = r.vector;
                 e_.programGeneration_.fetch_add(1, std::memory_order_relaxed);
                 pinClock(session_.clockStart(), session_.elapsed(e_.movieClock()));
@@ -347,7 +352,7 @@ private:
         changed_ = false;
         if (!owed) return;
         session_.recordReset(e_.movieClock(), e_.preferredSoftResetVector,
-                             e_.memory->saveSnapshotToBuffer(e_.cpu.get()));
+                             snappack::pack(e_.memory->saveSnapshotToBuffer(e_.cpu.get())));
         // A reset or a restore returned the RTC to the host clock: back on movie time.
         pinClock(session_.clockStart(), session_.elapsed(e_.movieClock()));
     }

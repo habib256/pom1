@@ -238,6 +238,7 @@ void MainWindow_ImGui::renderMenuBar()
                     "ini/imgui_preset_%02d.ini (geometry + open windows) + preset_%02d.size;\n"
                     "copy those into ini_defaults/ to ship them as the default baseline.",
                     activePresetIndex, activePresetIndex);
+            drawLayoutsMenu();
             if (ImGui::BeginMenu("Reset Windows Layout")) {
                 if (ImGui::MenuItem("This preset")) {
                     resetActivePresetLayout();
@@ -1027,6 +1028,8 @@ void MainWindow_ImGui::renderMenuBar()
                 ImGui::EndMenu();
             }
             ImGui::MenuItem("Ports & acknowledgements", nullptr, &showSpecialThanks);
+            if (ImGui::MenuItem("Report a Bug")) copyBugReport();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copies what the machine is right now - version, cards, CPU -\nto paste under your description. No path, no name.");
             if (ImGui::MenuItem("About")) {
                 about();
             }

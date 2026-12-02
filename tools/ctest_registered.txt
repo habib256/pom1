@@ -193,3 +193,9 @@ quick_slots_smoke
 heatmap_view
 screen_export
 ui_heatmap
+bug_report
+snapshot_pack
+source_map
+ui_debugger
+ui_layouts
+user_layouts

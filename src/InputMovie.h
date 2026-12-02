@@ -40,7 +40,7 @@
 //
 // File layout, little-endian:
 //     "POM1MOV1"            magic
-//     u32 version           1 to 4 (kVersion is what is written)
+//     u32 version           1 to 5 (kVersion is what is written)
 //     u64 clock             v2 only: the A1-IO RTC's wall-clock reading at the
 //                           start (A1IO_RTC::wallClockReading), 0 = no RTC
 //     u32 n, n bytes        the start snapshot (a POM1SNAP blob)
@@ -53,6 +53,10 @@
 //                           the POM1SNAP blob of the machine right after it
 //                           v4: or "EDIT" + n x {u16 address, u8 value} —
 //                           memory edits, replayed as deposits on the bus
+//                           v5: a snapshot — the start one or a machine
+//                           change — may be PACKED (SnapshotPack.h, magic
+//                           "POM1SNPZ"). This file does not look inside one:
+//                           the replay unpacks it, and refuses a damaged one.
 //     u64 end cycle
 //     u64 end-state hash    stateHash() at the end cycle
 
@@ -65,7 +69,7 @@
 namespace pom1::movie {
 
 inline constexpr char kMagic[8] = {'P', 'O', 'M', '1', 'M', 'O', 'V', '1'};
-inline constexpr uint32_t kVersion = 4;
+inline constexpr uint32_t kVersion = 5;
 /// Emulated cycles between two checkpoints: about one second. [F] A judgement:
 /// a hash of the 64 KB costs ~60 us, so even a tenth of this would be free; a
 /// second is simply fine enough to find a divergence and keeps the file small

@@ -70,7 +70,7 @@ struct WatchValue {
     uint8_t  value = 0;
 };
 
-enum class Stop : uint8_t { None, Breakpoint, StepOver, StepOut, RunTo, StepBack };
+enum class Stop : uint8_t { None, Breakpoint, StepOver, StepOut, RunTo, StepBack, RunBack };
 
 enum class Verb : uint8_t {
     SetBreakpoint,      // bp (same address + owner replaces)
@@ -90,6 +90,7 @@ enum class Verb : uint8_t {
     Trace,              // on — queue every instruction for a file
     StepBack,           // one instruction backwards, through the rewind timeline (StepBack.h)
     ClearHeat,          // forget the access heat recorded so far
+    RunBack,            // backwards to the last instruction a breakpoint would have stopped at (StepBack.h)
 };
 
 struct Command {
@@ -299,11 +300,21 @@ public:
     // a DRAM-refresh stall or an interrupt entry added to the cycle count.
     // While replaying nothing else is consulted: a breakpoint must not stop
     // the replay, and the profile and the trace must not see it twice.
-    void beginReplay(bool stopArmed, uint64_t stopAt)
+    // Run Back searches the same way: the counting pass also notes the LAST
+    // instruction a breakpoint would have stopped at (`watchBreakpoints`), and
+    // the second pass stops there. Ignore counts are not replayed: a
+    // breakpoint that holds counts as a place to run back to.
+    void beginReplay(bool stopArmed, uint64_t stopAt, bool watchBreakpoints = false, Stop reason = Stop::StepBack)
     {
         replaying_ = true; replayCount_ = 0; replayStopArmed_ = stopArmed; replayStopAt_ = stopAt;
+        replayWatch_ = watchBreakpoints; replayHit_ = false; replayHitAt_ = 0; replayReason_ = reason;
     }
     uint64_t endReplay() { replaying_ = false; return replayCount_; }
+    /// After a counting pass that watched breakpoints: was one reached, and at
+    /// which instruction (the last such).
+    bool replayHit(uint64_t& at) const { at = replayHitAt_; return replayHit_; }
+    /// A breakpoint that is enabled exists (Run Back has somewhere to go).
+    bool anyBreakpointEnabled() const { return enabledCount_ > 0; }
     void setNote(const char* note) { note_ = note; }
     /// The recording the CPU feeds while heat is on, else null.
     AccessHeat* heat() { return heatOn_ ? heat_.get() : nullptr; }
@@ -380,7 +391,7 @@ public:
     }
 
     /// What the controller must do to the CPU after a command was applied.
-    enum class Action : uint8_t { None, Run, SingleStep, SetPc, StepBack };
+    enum class Action : uint8_t { None, Run, SingleStep, SetPc, StepBack, RunBack };
 
     /// Apply one command. `opcode` is the byte under the PC (it decides
     /// whether Step Over is a single step or a tracked call).
@@ -411,6 +422,7 @@ public:
             break;
         case Verb::SetPc:           return Action::SetPc;
         case Verb::StepBack:        return Action::StepBack;
+        case Verb::RunBack:         return Action::RunBack;
         case Verb::Continue:        resume(r); return Action::Run;
         case Verb::RunTo:           armRunTo(r, c.bp.address); return Action::Run;
         case Verb::StepOut:         armStepOut(r, peek); return Action::Run;
@@ -432,7 +444,8 @@ public:
     bool offer(const Regs& r, int lastCycles, bool interruptEntered, Peek&& peek)
     {
         if (replaying_) {
-            if (replayStopArmed_ && replayCount_ == replayStopAt_) return halt(Stop::StepBack, r.pc);
+            if (replayStopArmed_ && replayCount_ == replayStopAt_) return halt(replayReason_, r.pc);
+            if (replayWatch_ && breaksAt(r)) { replayHit_ = true; replayHitAt_ = replayCount_; }
             ++replayCount_;
             return false;
         }
@@ -544,6 +557,16 @@ public:
     }
 
 private:
+    /// An enabled breakpoint sits on `r.pc` and its condition holds.
+    bool breaksAt(const Regs& r) const
+    {
+        if (enabledCount_ == 0 || !(pageMask_[r.pc >> 11] & (1u << ((r.pc >> 8) & 7)))) return false;
+        for (int i = 0; i < count_; ++i) {
+            const Breakpoint& b = bps_[static_cast<std::size_t>(i)];
+            if (b.enabled && b.address == r.pc && holds(b, r)) return true;
+        }
+        return false;
+    }
     static bool holds(const Breakpoint& b, const Regs& r)
     {
         switch (b.cond) {
@@ -605,7 +628,9 @@ private:
     uint16_t prevPc_ = 0;
     std::vector<uint32_t> visits_;
     std::vector<uint64_t> cycles_;
-    bool replaying_ = false, replayStopArmed_ = false;
+    bool replaying_ = false, replayStopArmed_ = false, replayWatch_ = false, replayHit_ = false;
+    uint64_t replayHitAt_ = 0;
+    Stop replayReason_ = Stop::StepBack;
     uint64_t replayCount_ = 0, replayStopAt_ = 0;
     const char* note_ = nullptr;
     std::unique_ptr<AccessHeat> heat_;

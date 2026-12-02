@@ -13,6 +13,7 @@
 
 #include "DebugSession.h"
 #include "WatchList.h"
+#include "SourceMap.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -44,14 +45,17 @@ public:
         /// its own mirrors (step mode, deferred runs) follow.
         std::function<void(debug::Verb, uint16_t)> go;
         std::function<void(const std::string&)> status;
+        /// Stop, single-step and hard reset, through the main window (its mirrors follow).
+        std::function<void()> stop, step, reset;
         /// Open another window on an address: the listing, or the Memory Viewer.
         std::function<void(bool listing, uint16_t)> reveal;
     };
 
-    /// Inside the CPU Debug Console: why the machine stopped, Step Over / Out,
-    /// the cycle stopwatch, breakpoints and watchpoints.
-    void renderStopBanner(const Host& host);
-    void renderStepButtons(const Host& host);
+    /// Inside the CPU Debug Console: the cycle stopwatch, breakpoints and watchpoints.
+    /// The CPU Debug Console's single command row: the run state in a slot that
+    /// never changes width, then Run / Stop, Step, Over, Out, Back, Run Back,
+    /// Reset — and, under it, why the machine stopped, when it did.
+    void renderCommandRow(const Host& host);
     void renderBreakpoints(const Host& host);
     void renderRegisters(const Host& host);
     void renderInstructionStackLog(const Host& host);
@@ -75,6 +79,11 @@ public:
     /// True once after the list was edited: the owner saves the settings.
     bool takeWatchDirty() { const bool d = watchDirty_; watchDirty_ = false; return d; }
 
+    /// The listing's source lines: a cc65 debug file (ld65 --dbgfile) or an ACME
+    /// report (acme -r), told apart by content (SourceMap.h). Returns the
+    /// sentence for the status bar; a file that is neither changes nothing.
+    std::string loadSourceMap(const std::string& path);
+
     /// Scroll the listing to an address (the profiler and the watch use it).
     void showInListing(uint16_t address) { listingFollowPc_ = false; listingAnchor_ = address; }
 
@@ -97,6 +106,9 @@ private:
     bool     listingFollowPc_ = true;
     uint16_t listingAnchor_ = 0;
     char     listingGoto_[8] = "";
+    srcmap::Map sourceMap_;              // which source line an address came from
+    std::string sourcePath_, sourceNote_;
+    char        sourceField_[512] = "";
 
     double                 reportAt_ = -1.0;
     std::vector<uint32_t>  visits_;

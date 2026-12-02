@@ -69,6 +69,10 @@ public:
     /// defaults. Called before merging a freshly-loaded program's sibling
     /// label file so symbols from a previous program don't linger.
     const pom1::SymbolTable& symbolTable() const { return symbols; }
+    /// Several viewers at once (Windows > Tools > Memory Viewer 2-4): the
+    /// extra ones read the FIRST one's labels — one table, loaded once — and
+    /// carry a number so their Search windows are their own.
+    void setSymbolSource(const pom1::SymbolTable* shared, int instance) { sharedSymbols = shared; instance_ = instance; }
     /// loadSymbolsFile, with the outcome in the log (the --symbols flag).
     void loadSymbolsLogged(const std::string& path)
     {
@@ -130,6 +134,8 @@ private:
 
     // Disassembly symbols (built-in Apple-1 defaults, loaded in the ctor).
     pom1::SymbolTable symbols;
+    const pom1::SymbolTable* sharedSymbols = nullptr;   // another viewer's table, when this is not the first
+    int instance_ = 1;
     bool showSymbols = true;
 
     // Auto-refresh: snapshot taken when autoRefresh is off

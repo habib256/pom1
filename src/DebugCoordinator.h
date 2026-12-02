@@ -60,7 +60,7 @@ public:
     {
         using Action = debug::Session::Action;
         const bool resumes = debug::resumes(command.verb);
-        if (resumes || command.verb == debug::Verb::StepBack) e_.stopCpu();
+        if (resumes || command.verb == debug::Verb::StepBack || command.verb == debug::Verb::RunBack) e_.stopCpu();
         bool run = false;
         {
             std::lock_guard<PriorityMutex> lock(e_.stateMutex);
@@ -75,7 +75,8 @@ public:
                 e_.cpu->step();
                 e_.emulatedCycles_ += static_cast<uint64_t>(e_.cpu->getLastInstructionCycles());
                 break;
-            case Action::StepBack: stepBack(); break;
+            case Action::StepBack: stepBack(false); break;
+            case Action::RunBack:  stepBack(true); break;
             case Action::None: break;
             }
             syncCpu();
@@ -181,67 +182,81 @@ private:
     // and stop one short. REQUIRES stateMutex held and the CPU stopped. A
     // refusal, or a replay that does not land back on "now", leaves the machine
     // where it was.
-    void stepBack()
+    void stepBack(bool toBreakpoint)
     {
         using RewindLock = std::lock_guard<RankedMutex<LockRank::Rewind>>;
         const uint64_t now = e_.emulatedCycles_;
-        std::size_t pos = 0;
+        std::size_t newest = 0;
         TimelineStamp stamp;
         debug::StepBackInputs in;
+        const auto stampAt = [&](std::size_t i) {
+            RewindLock rlock(e_.rewindMutex);
+            return e_.rewindBuffer.stampAt(i);
+        };
         {
             RewindLock rlock(e_.rewindMutex);
             for (std::size_t i = e_.rewindBuffer.frameCount(); i-- > 0 && !in.frameBeforeNow;)
                 if (e_.rewindBuffer.stampAt(i).cycles < now) {
-                    pos = i; stamp = e_.rewindBuffer.stampAt(i); in.frameBeforeNow = true;
+                    newest = i; stamp = e_.rewindBuffer.stampAt(i); in.frameBeforeNow = true;
                 }
         }
         in.rewindRecording = e_.rewindEnabled_.load();
-        // Keys delivered since the frame are not in it: they are replayed, if
+        const uint64_t presentKeys = e_.keysDelivered_;
+        const uint64_t presentTouches = hostTouches();
+        // Keys delivered since a frame are not in it: they are replayed, if
         // every one of them is still remembered.
-        const uint64_t typed = in.frameBeforeNow ? e_.keysDelivered_ - stamp.keys : 0;
-        in.keysForgotten = typed > keyCount_;
+        const auto keysSince = [&](const TimelineStamp& from, std::vector<Key>& keys) {
+            const uint64_t typed = presentKeys - from.keys;
+            keys.clear();
+            if (typed > keyCount_) return false;
+            for (uint64_t i = 0; i < typed; ++i) keys.push_back(keys_[(keyHead_ - typed + i) % kKeyLog]);
+            return true;
+        };
         std::vector<Key> keys;
-        for (uint64_t i = 0; !in.keysForgotten && i < typed; ++i)
-            keys.push_back(keys_[(keyHead_ - typed + i) % kKeyLog]);
+        in.keysForgotten   = in.frameBeforeNow && !keysSince(stamp, keys);
         in.movieActive     = !e_.movies_->idle();
         in.tapeMoving      = e_.memory->getCassetteDevice().isPlaybackActive();
         in.telemetryArmed  = e_.memory->isTelemetryEnabled();
-        in.hostCardUsed    = in.frameBeforeNow && stamp.hostTouches != hostTouches();
+        in.hostCardUsed    = in.frameBeforeNow && stamp.hostTouches != presentTouches;
         if (const char* why = debug::stepBackRefusal(in)) { session_.setNote(why); return; }
+        if (toBreakpoint && !session_.anyBreakpointEnabled()) {
+            session_.setNote(debug::runBackNote(debug::RunBackEnd::NoBreakpoint));
+            return;
+        }
 
         const std::vector<uint8_t> present = e_.memory->saveSnapshotToBuffer(e_.cpu.get());
-        const uint64_t presentKeys = e_.keysDelivered_;
         // A replay is not the program running: nothing of it is heat (the
         // caller's syncCpu() hands the recording back).
         e_.cpu->setHeat(nullptr);
-        // Replay `frame -> now`, typing each key at its cycle. True when it
-        // ended exactly on `now`; `typedNow` is how many keys went in.
+        // Replay `frame pos -> until`, typing each key at its cycle. True when
+        // it ended exactly on `until`; `typedNow` is how many keys went in.
         std::size_t typedNow = 0;
         const auto type = [&](const Key& k) {
             e_.memory->setKeyPressed(k.key);
             ++e_.keysDelivered_;
             ++typedNow;
         };
-        const auto replay = [&](bool stopArmed, uint64_t stopAt) {
+        const debug::Stop reason = toBreakpoint ? debug::Stop::RunBack : debug::Stop::StepBack;
+        const auto replay = [&](std::size_t pos, uint64_t until, bool stopArmed, uint64_t stopAt) {
             e_.rewindRestoreFrame(pos);
             typedNow = 0;
-            session_.beginReplay(stopArmed, stopAt);
+            session_.beginReplay(stopArmed, stopAt, toBreakpoint && !stopArmed, reason);
             e_.cpu->setDebugHook(&DebugCoordinator::hook, this);
             e_.cpu->start();
-            while (e_.emulatedCycles_ < now && !e_.cpu->isBreakpointTripped()) {
+            while (e_.emulatedCycles_ < until && !e_.cpu->isBreakpointTripped()) {
                 while (typedNow < keys.size() && keys[typedNow].cycle <= e_.emulatedCycles_)
                     type(keys[typedNow]);
                 e_.memory->clearWatchTrip();       // a watchpoint must not stop a replay
-                const uint64_t until = typedNow < keys.size() ? std::min(now, keys[typedNow].cycle) : now;
-                const uint64_t left = until - e_.emulatedCycles_;
+                const uint64_t next = typedNow < keys.size() ? std::min(until, keys[typedNow].cycle) : until;
+                const uint64_t left = next - e_.emulatedCycles_;
                 if (e_.runCpuCounted(static_cast<int>(std::min<uint64_t>(
                         left, static_cast<uint64_t>(kSliceCycles)))) <= 0)
                     break;
             }
-            if (!e_.cpu->isBreakpointTripped())
+            if (!e_.cpu->isBreakpointTripped() && until == now)
                 while (typedNow < keys.size()) type(keys[typedNow]);   // keys that arrived AT `now`
             e_.memory->clearWatchTrip();
-            return e_.emulatedCycles_ == now;
+            return e_.emulatedCycles_ == until;
         };
         // The A1-SID is clocked through the replay but not heard a second time.
         const bool sid = e_.memory->isSIDEnabled() || e_.memory->isSIDSpecialEditionEnabled();
@@ -250,29 +265,65 @@ private:
             Memory& memory; bool on;
             ~Unmute() { if (on) memory.getSID().setOutputDiscarded(false); }
         } unmute{*e_.memory, sid};
-        const bool landed = replay(false, 0);
-        const uint64_t instructions = session_.endReplay();
-        if (landed && instructions > 0) {
-            replay(true, instructions - 1);
-            session_.endReplay();
-            // A key that arrived after the instant stepped back to is typed
-            // again: back in the queue, and out of the log until it lands.
+        // The machine now stands before the instruction it was sent back to:
+        // what was typed after that instant is typed again, and the frames
+        // after `pos` describe a future this machine no longer has.
+        const auto settle = [&](std::size_t pos) {
             for (std::size_t k = typedNow; k < keys.size(); ++k) e_.keyboard.queueKey(keys[k].key);
             keyHead_ -= keys.size() - typedNow;
             keyCount_ -= keys.size() - typedNow;
-            // The frames after `pos` describe a future this machine no longer has.
             e_.rewindGeneration_.fetch_add(1);
             RewindLock rlock(e_.rewindMutex);
             e_.rewindBuffer.truncateAfter(pos);
             e_.publishRewindStatusLocked();
-            return;
+        };
+        const auto giveUp = [&](const char* why) {
+            std::string err;
+            e_.memory->loadSnapshotFromBuffer(present, err, e_.cpu.get());
+            e_.emulatedCycles_ = now;
+            e_.keysDelivered_ = presentKeys;
+            session_.setNote(why);
+        };
+
+        if (!toBreakpoint) {
+            const bool landed = replay(newest, now, false, 0);
+            const uint64_t instructions = session_.endReplay();
+            if (landed && instructions > 0) {
+                replay(newest, now, true, instructions - 1);
+                session_.endReplay();
+                return settle(newest);
+            }
+            return giveUp("Step Back: the replay did not reproduce this instant - nothing was changed");
         }
-        std::string err;
-        e_.memory->loadSnapshotFromBuffer(present, err, e_.cpu.get());
-        e_.emulatedCycles_ = now;
-        e_.keysDelivered_ = presentKeys;
-        session_.setNote("Step Back: the replay did not reproduce this instant - nothing was changed");
+
+        // Run Back: one stretch at a time, newest first. A stretch is searched
+        // by re-executing it ONCE (to the next frame, not to now), so going far
+        // back costs what running that far forward cost, not its square.
+        debug::RunBackEnd end = debug::RunBackEnd::TimelineStart;
+        uint64_t until = now;
+        for (std::size_t pos = newest, searched = 0;; --pos, ++searched) {
+            const TimelineStamp from = stampAt(pos);
+            if (from.hostTouches != presentTouches) { end = debug::RunBackEnd::HostCardUsed; break; }
+            if (!keysSince(from, keys)) { end = debug::RunBackEnd::KeysForgotten; break; }
+            replay(pos, until, false, 0);
+            uint64_t hit = 0;
+            const bool found = session_.replayHit(hit);
+            session_.endReplay();
+            if (found) {
+                replay(pos, until, true, hit);
+                session_.endReplay();
+                return settle(pos);
+            }
+            if (pos == 0) break;
+            if (searched >= kRunBackFrames) { end = debug::RunBackEnd::TooFar; break; }
+            until = from.cycles;
+        }
+        giveUp(debug::runBackNote(end));
     }
+
+    // [F] 240 frames: a minute of the timeline at its four captures a second —
+    // about what a person will wait for a search that found nothing.
+    static constexpr std::size_t kRunBackFrames = 240;
 
     // A synchronous step or a replay runs in slices of this many cycles: short
     // enough that a stop is noticed promptly, long enough to cost nothing.

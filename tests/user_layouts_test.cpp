@@ -1,0 +1,131 @@
+// user_layouts -- UserLayouts.h: "Previous layout" and the personal layouts.
+//
+// What each section protects:
+//   1. a name becomes a file name that is safe on every file system, never a
+//      path, never the kept previous one;
+//   2. the file format round-trips an ImGui settings text byte for byte, and
+//      refuses what is not a layout; a size nobody could have had is dropped;
+//   3. the store: saved, listed by name, replaced under the same name,
+//      forgotten — and nothing else in the folder is touched or listed;
+//   4. "Previous layout" flips between two arrangements and is never listed.
+
+#include "UserLayouts.h"
+
+#include <cassert>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+namespace ul = pom1::userlayouts;
+
+int main()
+{
+    const std::string ini =
+        "[Window][Apple 1 Screen]\nPos=0,40\nSize=640,480\nDockId=0x00000002,0\n\n"
+        "[Window][Memory Viewer]\nPos=700,40\nSize=560,400\n\n"
+        "[POM1Windows][Open]\nMemoryViewer=1\nDebugger=0\n\n"
+        "[Docking][Data]\nDockSpace ID=0x8B93E3BD Window=0xA787BDB4 Pos=0,40 Size=1280,740 Split=X\n";
+
+    // ---- 1: names ---------------------------------------------------------------------
+    {
+        assert(ul::slug("My Debug Layout") == "my-debug-layout");
+        assert(ul::slug("  Laptop 13\"  ") == "laptop-13");
+        assert(ul::slug("A__B..C") == "a-b-c" && "runs of punctuation are one dash");
+        assert(ul::slug("_previous") == "previous" && "never the kept one's name");
+        assert(ul::slug("../../etc/passwd") == "etc-passwd" && "never a path");
+        assert(ul::slug("C:\\Users\\x") == "c-users-x");
+        assert(ul::slug("").empty() && ul::slug("   ").empty() && ul::slug("!!!").empty() && ul::slug("\x01\x02").empty());
+        assert(ul::slug("été") == "t" && "non-ASCII letters are dropped, not guessed");
+        assert(ul::slug(std::string(200, 'a')).size() == ul::kMaxName);
+        for (const char* name : {"My Debug Layout", "x", "a-b", "9"}) assert(ul::slug(ul::slug(name)) == ul::slug(name));
+        assert(ul::cleanName("  two  words \n") == "two  words" && ul::cleanName("\t").empty());
+        std::printf("[1] names: a safe file name, never a path, never '_previous'\n");
+    }
+
+    // ---- 2: the format ----------------------------------------------------------------
+    {
+        ul::Snapshot s{"Laptop", 1382, 831, ini};
+        const std::string text = ul::encode(s);
+        assert(text.rfind("POM1LAYOUT 1\nname=Laptop\nsize=1382,831\n\n", 0) == 0);
+        ul::Snapshot back;
+        std::string error;
+        assert(ul::decode(text, back, error) && back.name == "Laptop" && back.w == 1382 && back.h == 831);
+        assert(back.ini == ini && "ImGui's text, byte for byte");
+        // Captured fullscreen: no size, and none comes back.
+        s.w = s.h = 0;
+        assert(ul::encode(s).find("size=") == std::string::npos);
+        assert(ul::decode(ul::encode(s), back, error) && back.w == 0 && back.h == 0);
+        // A header line from a later version is skipped; CRLF headers read.
+        assert(ul::decode("POM1LAYOUT 1\r\nname=X\r\nmonitor=2\r\nsize=800,600\r\n\r\n[Window][A]\n", back, error) &&
+               back.name == "X" && back.w == 800 && back.ini == "[Window][A]\n");
+        // Sizes nobody could have had.
+        for (const char* size : {"size=0,0", "size=10,10", "size=99999,600", "size=800", "size=a,b", "size=-800,600"}) {
+            assert(ul::decode(std::string("POM1LAYOUT 1\nname=X\n") + size + "\n\n[Window][A]\n", back, error));
+            assert(back.w == 0 && back.h == 0);
+        }
+        // Not a layout.
+        assert(!ul::decode("", back, error) && !ul::decode("[Window][A]\n", back, error) && back.ini.empty());
+        assert(!ul::decode("POM1LAYOUT 2\nname=X\n\n[Window][A]\n", back, error) && "another format");
+        assert(!ul::decode("POM1LAYOUT 1\nname=X\n", back, error) && error.find("cut short") != std::string::npos);
+        assert(!ul::decode("POM1LAYOUT 1\nname=X\n\nhello\n", back, error) && error.find("no window") != std::string::npos);
+        assert(!ul::decode(std::string("POM1LAYOUT 1\n\n[") + std::string(ul::kMaxBytes, 'x'), back, error));
+        std::printf("[2] the file: round trip, a later version's header, absurd sizes, refusals\n");
+    }
+
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() /
+        ("pom1_user_layouts_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const std::string dir = pom1::utf8(root / "layouts");
+
+    // ---- 3: the store -----------------------------------------------------------------
+    {
+        std::string slug, error;
+        assert(ul::list(dir).empty() && !ul::hasPrevious(dir) && "a folder that does not exist yet");
+        assert(ul::save(dir, {"zebra", 1000, 700, ini}, slug, error) && slug == "zebra");
+        assert(ul::save(dir, {"Alpha Dev", 1200, 800, ini + "; a\n"}, slug, error) && slug == "alpha-dev");
+        assert(ul::save(dir, {"beta", 0, 0, ini}, slug, error));
+        assert(!ul::save(dir, {"???", 0, 0, ini}, slug, error) && !error.empty() && "a name with nothing in it");
+        // Things that are not ours, in the same folder.
+        std::ofstream(root / "layouts" / "notes.txt") << "mine";
+        std::ofstream(root / "layouts" / "Broken.pom1layout") << "POM1LAYOUT 1\nname=Broken\n\n[x]\n";   // not a slug
+        std::ofstream(root / "layouts" / "damaged.pom1layout") << "garbage";
+        std::vector<ul::Entry> all = ul::list(dir);
+        assert(all.size() == 3 && all[0].name == "Alpha Dev" && all[1].name == "beta" && all[2].name == "zebra" &&
+               "by name, whatever the case");
+        assert(all[0].slug == "alpha-dev");
+        ul::Snapshot s;
+        assert(ul::load(dir, "alpha-dev", s, error) && s.name == "Alpha Dev" && s.w == 1200 && s.ini == ini + "; a\n");
+        // The same name again replaces it; so does one that differs by case only.
+        assert(ul::save(dir, {"ALPHA dev", 640, 480, ini}, slug, error) && slug == "alpha-dev");
+        all = ul::list(dir);
+        assert(all.size() == 3 && all[0].name == "ALPHA dev");
+        assert(ul::load(dir, "alpha-dev", s, error) && s.w == 640);
+        // Forgetting: a slug only.
+        assert(!ul::remove(dir, "") && !ul::remove(dir, "_previous") && !ul::remove(dir, "../layouts/beta") &&
+               !ul::remove(dir, "Beta") && !ul::remove(dir, "nothing-here"));
+        assert(ul::remove(dir, "beta") && ul::list(dir).size() == 2);
+        assert(fs::exists(root / "layouts" / "notes.txt") && fs::exists(root / "layouts" / "damaged.pom1layout"));
+        assert(!ul::load(dir, "beta", s, error) && !ul::load(dir, "damaged", s, error));
+        std::printf("[3] the store: saved, listed by name, replaced, forgotten; strangers left alone\n");
+    }
+
+    // ---- 4: previous ------------------------------------------------------------------
+    {
+        std::string error;
+        const ul::Snapshot a{"whatever", 1000, 700, ini + "; A\n"}, b{"", 0, 0, ini + "; B\n"};
+        assert(ul::keepPrevious(dir, a, error) && ul::hasPrevious(dir));
+        assert(ul::list(dir).size() == 2 && "the kept one is not a personal layout");
+        ul::Snapshot got;
+        // The flip: load the kept one, keep the one on screen in its place.
+        assert(ul::load(dir, ul::kPrevious, got, error) && got.ini == a.ini && got.w == 1000 && got.name == "Previous layout");
+        assert(ul::keepPrevious(dir, b, error));
+        assert(ul::load(dir, ul::kPrevious, got, error) && got.ini == b.ini && got.w == 0);
+        assert(ul::keepPrevious(dir, a, error) && ul::load(dir, ul::kPrevious, got, error) && got.ini == a.ini);
+        std::printf("[4] previous: kept, flipped, never listed\n");
+    }
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    return 0;
+}

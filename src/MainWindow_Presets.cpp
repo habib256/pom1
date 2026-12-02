@@ -8,6 +8,7 @@
 // to load presets from an external JSON/YAML file.
 
 #include "MainWindow_ImGui.h"
+#include "UserLayoutsMenu_ImGui.h"
 #include "Utf8Path.h"
 #include "MainWindow_Internal.h"
 #include "POM1Build.h"
@@ -1366,6 +1367,9 @@ MainWindow_ImGui::windowRegistry()
         { "TMS9918Inspector",     "TMS9918 VDP Inspector",                     &MW::showTMS9918Inspector,   K::Tool,        true  , &MW::renderTMS9918InspectorWindow, CardId::Invalid, false, DockSlot::Right, /*resetOnPresetSwitch*/ false },
         { "SiliconStrict",        "Silicon Strict Inspector",                  &MW::showSiliconStrictWindow,K::Tool,        true  , &MW::renderSiliconStrictWindow, CardId::Invalid, false, DockSlot::Right, /*resetOnPresetSwitch*/ false },
         { "MemoryViewer",         "Memory Viewer",                             &MW::showMemoryViewer,       K::Tool,        true, nullptr, CardId::Invalid, false, DockSlot::Right, /*resetOnPresetSwitch*/ false },
+        { "MemoryViewer2",        "Memory Viewer 2",                           &MW::showMemoryViewer2,      K::Tool,        true, &MW::renderMemoryViewer2, CardId::Invalid, false, DockSlot::Right, /*resetOnPresetSwitch*/ false },
+        { "MemoryViewer3",        "Memory Viewer 3",                           &MW::showMemoryViewer3,      K::Tool,        true, &MW::renderMemoryViewer3, CardId::Invalid, false, DockSlot::Right, /*resetOnPresetSwitch*/ false },
+        { "MemoryViewer4",        "Memory Viewer 4",                           &MW::showMemoryViewer4,      K::Tool,        true, &MW::renderMemoryViewer4, CardId::Invalid, false, DockSlot::Right, /*resetOnPresetSwitch*/ false },
         { "Debugger",             "CPU Debug Console",                         &MW::showDebugger,           K::Tool,        true, nullptr, CardId::Invalid, false, DockSlot::Bottom, /*resetOnPresetSwitch*/ false },
         { "Watch",                "Watch",                                     &MW::showWatch,              K::Tool,        true, &MW::renderWatchWindow,       CardId::Invalid, false, DockSlot::Right, /*resetOnPresetSwitch*/ false },
         { "Disassembly",          "Disassembly",                               &MW::showDisassembly,        K::Tool,        true, &MW::renderDisassemblyWindow, CardId::Invalid, false, DockSlot::Right, /*resetOnPresetSwitch*/ false },
@@ -1561,6 +1565,7 @@ void MainWindow_ImGui::resetActivePresetLayout()
     if (!cfgPtr) return;
     const MachineConfig& cfg = *cfgPtr;
 
+    keepPreviousLayout();                      // a reset can be taken back: Settings > Layouts > Previous layout
     ImGui::ClearIniSettings();                 // wipe live window settings store
     std::error_code ec;
     std::filesystem::remove(pom1::fsPath(iniPathForPreset(idx)), ec);
@@ -2174,3 +2179,34 @@ void MainWindow_ImGui::setUiNavMode(bool on)
         ? "UI keyboard navigation ON (F10 to return keys to the Apple-1)"
         : "Keyboard back to the Apple-1", 3.0f);
 }
+
+// ── Settings > Layouts: "Previous layout" and the personal ones ─────────────
+// The menu, the capture and the between-frames load are UserLayoutsMenu_ImGui.h
+// (deliberately not a MainWindow_* file); what a layout IS is UserLayouts.h.
+// Here: only what belongs to this window — its OS frame and its settings handler.
+
+namespace {
+pom1::UserLayoutsMenu layoutsMenu;       // one main window, one menu
+}
+
+// 0: what is on screen becomes "Previous layout"; 1: the between-frames load;
+// 2: the menu. (One entry point, so the header need not know the menu's type.)
+void MainWindow_ImGui::layoutsAction(int what)
+{
+    pom1::UserLayoutsMenu::Host host;
+    host.beforeCapture = [this] { ensureWindowSettingsHandler(); };   // so the text says which windows are open
+    host.status = [this](const std::string& text) { setStatusMessage(text, 4.0f); };
+#if !POM1_IS_WASM
+    // Fullscreen and maximized belong to the session, never to a layout.
+    host.windowSize = [this](int& w, int& h) { if (window && !osWindowIsFullscreen()) glfwGetWindowSize(window, &w, &h); };
+    host.resize = [this](int w, int h) {
+        if (window && !osWindowIsFullscreen() && !glfwGetWindowAttrib(window, GLFW_MAXIMIZED)) glfwSetWindowSize(window, w, h);
+    };
+#endif
+    if (what == 0) layoutsMenu.keepPrevious(host);
+    else if (what == 1) layoutsMenu.loadDeferred(host);
+    else layoutsMenu.draw(host);
+}
+void MainWindow_ImGui::keepPreviousLayout()     { layoutsAction(0); }
+void MainWindow_ImGui::loadDeferredUserLayout() { layoutsAction(1); }
+void MainWindow_ImGui::drawLayoutsMenu()        { layoutsAction(2); }

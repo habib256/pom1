@@ -314,6 +314,7 @@ constexpr CliFlagHelp kCliFlagHelp[] = {
     {'A', "--ui-script <file>",                 "Test channel: a file of --ui-event lines (frames relative) the test rewrites; read when it appears."},
     {'A', "--show <window>",                    "Open a window at start, by name (Debugger, Watch, Disassembly, Profiler...). Repeatable."},
     {'A', "--trace <path>",                     "Headless: write every instruction executed, with its registers."},
+    {'A', "--source-map <path>",                "Source lines in the debugger's listing: a cc65 .dbg or an ACME report (GUI)."},
     {'A', "--symbols <path>",                   "Load a label file for the disassembler and the debugger (GUI)."},
     {'A', "--save-tape-format <aci|wav|aiff>",  "Format for --save-tape."},
     {'A', "--save-tape-profile <auto|computer|phone>", "WAV/AIFF rendering (auto: aiff=phone)."},
@@ -538,6 +539,11 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& cleanExitOut)
         if (arg == "--trace") {
             if (!needArg(i, "--trace")) return std::nullopt;
             plan.tracePath = argv[++i];
+            continue;
+        }
+        if (arg == "--source-map") {
+            if (!needArg(i, "--source-map")) return std::nullopt;
+            plan.sourceMapPath = argv[++i];
             continue;
         }
         if (arg == "--symbols") {

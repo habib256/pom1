@@ -10,6 +10,72 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 
 ## [Unreleased]
 
+### Repris de POM2 — lot E : débogueur, layouts, movies
+
+- **Run Back** (CPU Debug Console). Reculer jusqu'à la dernière instruction
+  où un point d'arrêt se serait déclenché : « comment suis-je arrivé ici ? ».
+  C'est le rejeu de Step Back, cherché : du cliché le plus récent vers le
+  passé, chaque tronçon entre deux clichés est ré-exécuté UNE fois (jusqu'au
+  cliché suivant, pas jusqu'à maintenant : reculer loin coûte ce qu'avancer
+  d'autant a coûté, pas son carré) en notant le dernier point d'arrêt
+  franchi ; le premier tronçon qui en contient un est rejoué et arrêté là.
+  Mêmes refus que Step Back, et la raison est dite. Les compteurs
+  « ignorer N passages » ne sont pas rejoués. Verbe `RunBack`,
+  `debugger_steps_smoke` §7b (deux arrêts, un passage plus tôt, un point
+  d'arrêt rare trouvé à travers plusieurs clichés, rien à trouver).
+- **Lignes de source dans le listing** (Windows ▸ Tools ▸ Disassembly, bouton
+  Source…, ou `--source-map <fichier>`). Un fichier de debug cc65
+  (`ld65 --dbgfile`, objets en `-g`) ou un rapport ACME (`acme -r`), reconnus
+  par leur CONTENU ; la ligne de source s'affiche une fois, au-dessus de la
+  première instruction qu'elle a produite. `src/SourceMap.h`, pur, lecteur
+  propre à l'émulateur (pas celui du DevBench) : un programme assemblé hors de
+  POM1 se débogue avec son source. Limite : sous `!pseudopc`, ACME liste le
+  code là où il est STOCKÉ ; POM2 suit ces blocs, pas ce lecteur. Le chemin
+  ACME est vérifié à l'écran et par `ui_debugger` ; le chemin cc65 par le seul
+  test du seam (`source_map`).
+- **Memory Viewer 2, 3 et 4** (Windows ▸ Tools). Une réserve fixe de fenêtres
+  — ImGui, l'ini et le dock identifient une fenêtre par son NOM — qui lisent
+  les labels du premier viewer et ont chacune leur fenêtre Search.
+- **CPU Debug Console allégée.** Une seule rangée de commandes : l'état
+  (RUNNING / STOPPED / STEPPING) dans une case de largeur fixe, pour que rien
+  ne bouge, puis Run/Stop (un seul bouton), Step, Over, Out, Back, Run Back,
+  Reset. Les registres tiennent sur une ligne (drapeaux en clair, allumés ou
+  éteints), l'instruction sous le PC sur une autre avec ce que son opérande
+  touche, la pile sur une troisième : sept lignes d'en-têtes et de tableau en
+  moins au-dessus des points d'arrêt. La vitesse d'exécution est repliée.
+- **Help ▸ Report a Bug** : copie dans le presse-papiers un bloc Markdown qui
+  dit la machine — version, plateforme et moteur de rendu, preset, RAM,
+  cartes, CPU, registres, cycles, fenêtre — à coller sous sa description.
+  Aucun chemin, aucun nom d'utilisateur ni de machine (`src/BugReport.h`,
+  `bug_report`). Le programme chargé n'y figure pas encore : la fenêtre ne
+  garde pas son nom.
+- **Settings ▸ Layouts** : **Previous layout** reprend l'arrangement d'avant
+  le dernier layout appliqué ou le dernier Reset (qui supprimait les fichiers
+  sans retour) — et le rechoisir revient en arrière ; **Save current** nomme
+  l'arrangement et le garde quel que soit le preset. Un fichier par layout
+  dans `ini/layouts/`. Jamais une taille de plein écran ; chargement entre
+  deux images. `src/UserLayouts.h` (pur, `user_layouts`) ; le menu est
+  `UserLayoutsMenu_ImGui.h`, hors de `MainWindow_*`. Piloté par `ui_layouts`,
+  qui a trouvé le bouton « forget » recouvert par l'entrée voisine.
+- **Movies, format v5 : les machines portées sont compressées.** Un changement
+  de machine pèse ~14 Ko au lieu de ~115 (`src/SnapshotPack.h` : un LZ77
+  maison, lisible en une fois, pour que le format reste lisible dans dix ans ;
+  `unpack()` refuse tout bloc abîmé ou menteur — `snapshot_pack`). Un movie en
+  porte donc huit fois plus avant d'être plein ; v1 à v4 se lisent toujours.
+  **Les FICHIERS de snapshot restent bruts** : leur format est documenté et
+  des outils les lisent (`tools/test_lib_micro.py`, les tests). Un fichier
+  compressé se charge quand même.
+- La fenêtre Disassembly s'ouvrait à une taille de timbre-poste sur un profil
+  neuf : elle a une taille de départ.
+- **Plafonds.** `mainwindow_lines` 17279 → 17349 : trois lignes de registre et
+  le câblage des Memory Viewers 2-4, la collecte de Report a Bug, les trois
+  points d'entrée des layouts, `--source-map`, et −40 lignes pour la console
+  de debug passée dans `DebuggerPanels_ImGui`. `controller_lines` 3257 → 3259
+  (le chargement d'un snapshot compressé) : toujours sous les 3261 d'avant
+  cette série.
+- Tests pilotés : `ui_debugger` (17 assertions : Stop, Step, Over, Run Back
+  refusé sans timeline, Run, `--source-map`) et `ui_layouts` (11).
+
 ### Un banc de test pour l'interface
 
 - **`--ui-script <fichier>`** : un test réécrit ce fichier avec ses prochains
