@@ -1114,6 +1114,9 @@ bool DebuggerPanels_ImGui::Heatmap::toolbar(const Host& host)
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("A byte touched since Clear keeps a dim tint");
         ImGui::EndPopup();
     }
+    // A closed popup has no row to click: a test must not aim at where one WAS.
+    if (!ImGui::IsPopupOpen("##heathot")) uiprobe::forget("heatmap.hot.");
+    if (!ImGui::IsPopupOpen("##heatview")) uiprobe::forget("heatmap.view.");
     if (ImGui::BeginPopup("##heathot")) {
         ImGui::SetNextItemWidth(em(7.0f));
         const bool kindChanged = ImGui::Combo("##hotkind", &hotKind, "read\0written\0executed\0");
