@@ -44,7 +44,7 @@ def run(pom1, work):
     work = os.path.abspath(work)
     layouts = os.path.join(work, "ini", "layouts")
     with Ui(pom1, work, ["--show", "MemoryHeatmap"]) as ui:
-        s = ui.state(settle=40)
+        s = ui.wait_still("heatmap.btn.Freeze")
         c.ok(heatmap_shown(s), "the heat map is open to begin with")
 
         # ── Save the arrangement on screen ──────────────────────────────
@@ -135,6 +135,27 @@ def run(pom1, work):
         ui.press("layouts.forget.work-bench", settle=10)
         c.ok(not os.path.exists(os.path.join(layouts, "work-bench.pom1layout")), "forget removes the file")
         c.ok(os.path.exists(os.path.join(layouts, "_previous.pom1layout")), "and leaves the previous one")
+    # ── What an earlier POM1 left: two files a machine, beside the folder ─
+    # They become that machine's layout, lose nothing, and go.
+    legacy_ini = ("[Window][Apple 1 Screen]\nPos=10,40\nSize=640,480\nCollapsed=0\n\n"
+                  "[Window][Legacy Marker]\nPos=1,2\nSize=3,4\n\n")
+    with open(os.path.join(work, "ini", "imgui_preset_05.ini"), "w") as f:
+        f.write(legacy_ini)
+    with open(os.path.join(work, "ini", "preset_05.size"), "w") as f:
+        f.write("1000 600 30 40 0 0\n")
+    machine5 = os.path.join(layouts, "_machine-05.pom1layout")
+    if os.path.exists(machine5):
+        os.remove(machine5)                # as on a machine that never ran this version
+    with Ui(pom1, work, ["--preset", "4"], fresh=False) as ui:
+        ui.state(settle=30)                # machine 5 is not even the one in use
+    c.ok(not os.path.exists(os.path.join(work, "ini", "imgui_preset_05.ini")) and
+         not os.path.exists(os.path.join(work, "ini", "preset_05.size")), "the two old files are gone")
+    text = open(machine5).read() if os.path.exists(machine5) else ""
+    head, _, body = text.partition("\n\n")
+    c.eq(body, legacy_ini, "the arrangement is in the machine's layout, byte for byte")
+    c.ok("os=1000 600 30 40 0 0" in head.split("\n"), "with the main window's place and size (%r)" % head)
+    stray = [n for n in os.listdir(os.path.join(work, "ini")) if n.startswith("imgui_preset_") or n.endswith(".size")]
+    c.eq(stray, [], "one folder: nothing of a machine's arrangement is left outside ini/layouts")
     return c.done("ui_layouts")
 
 

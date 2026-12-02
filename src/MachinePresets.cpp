@@ -58,7 +58,7 @@ constexpr CardSet cards(Ids... ids)
 //     byte-identical to the shipped
 //     screenshot reference (the README mentions it). Don't touch.
 //     Every other preset mirrors its geometry. First-time use writes
-//     ini/imgui_preset_NN.ini + ini/preset_NN.size (NN = index); subsequent launches
+//     ini/layouts/_machine-NN.pom1layout (NN = index); subsequent launches
 //     load from there.
 //   - Preset 10 (P-LAB Multiplexing Fantasy) is the only exception
 //     that departs from the tutorial+peripheral template: it's the
@@ -301,14 +301,14 @@ const MachineConfig kMachinePresets[] = {
         "Graphic cards and the PR-40 printer off by default — plug them from the toolbar. "
         "ACI plugged by default so the cassette deck can load/save tapes. Boots with the "
         "Cassette Deck + Welcome panels already open to the right of the Apple 1 screen; "
-        "your layout customisations persist under ini/imgui_preset_12.ini "
-        "(plus ini/preset_12.size for the OS window frame).",
+        "your layout customisations persist under ini/layouts/ "
+        "(Settings > Layouts).",
         cards(CardId::MicroSD, CardId::Sid, CardId::WifiModem,
               CardId::TerminalCard, CardId::Aci, CardId::ExtendedAci),
         /*krusader*/ false, 64, BasicType::ApplesoftLite, {}, {},
         {
             // Positions / sizes match the shipped POM1 Fantasy screenshot
-            // so the first launch (no saved ini/imgui_preset_12.ini yet)
+            // so the first launch (no saved layout yet)
             // snaps straight to that layout.
             {"Apple 1 Screen",         {10,  61},  {843, 701}},
             {"Welcome",                {858, 61},  {338, 223}},

@@ -300,7 +300,7 @@ void MainWindow_ImGui::applyBootConfig(int presetIndex)
 {
     // Apply the chosen preset now that ImGui is ready, then layer the CLI
     // overrides on top. applyMachineConfig handles the GLFW OS-window resize
-    // itself (restoring ini/preset_NN.size or a layout-derived default).
+    // itself (restoring the layout's main-window line or a layout-derived default).
     // Called from the boot gate (explicit --preset) or the profile chooser.
     composingBootConfiguration = true;
     applyMachineConfig(presetIndex);

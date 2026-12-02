@@ -48,16 +48,7 @@ def run(pom1, work):
     with Ui(pom1, work, args) as ui:
         # The console docks, then the windows --show opens settle around it:
         # wait until its command row has stopped moving before aiming at it.
-        s = ui.state(settle=30)
-        deadline = time.time() + 20.0
-        while time.time() < deadline:
-            time.sleep(0.3)
-            again = ui.state(settle=10)
-            still = again.get("debugger.btn.RunStop") == s.get("debugger.btn.RunStop") and \
-                again.get("debugger.drawn") == again.get("ui.frame")
-            s = again
-            if still:
-                break
+        s = ui.wait_still("debugger.btn.RunStop")
         print("display %s, Run/Stop at %s" % (s.get("ui.display"), s.get("debugger.btn.RunStop")))
         # A console that does not fit this display cannot be clicked: say so
         # and skip, rather than report clicks that landed nowhere.

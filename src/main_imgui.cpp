@@ -1658,8 +1658,8 @@ int main(int argc, char* argv[])
     // Ancrage sans maintenir SHIFT (le défaut ImGui) : POM1 réserve SHIFT au
     // clavier Apple 1 émulé, et l'ancrage doit rester une action souris pure.
     io.ConfigDockingWithShift = false;
-    // Disable ImGui's automatic imgui.ini load/save. POM1 manages per-preset
-    // ini files under ini/imgui_preset_NN.ini manually via
+    // Disable ImGui's automatic imgui.ini load/save. POM1 keeps one layout
+    // file a machine under ini/layouts/ (UserLayouts.h), written via
     // MainWindow_ImGui::savePresetLayout / loadPresetLayout — called on
     // every applyMachineConfig and on clean shutdown.
     io.IniFilename = nullptr;
@@ -1677,7 +1677,7 @@ int main(int argc, char* argv[])
     // Pre-populate every preset's layout file with its curated defaults (from
     // the preloaded ini_defaults/, falling back to kMachinePresets[].layout).
     // Existing files are left alone, so user customisations persist. After this
-    // call, ini/imgui_preset_NN.ini exists for every preset, so each profile's
+    // call, a layout file exists for every preset, so each profile's
     // window positions are applied on first visit — including under WASM, where
     // this used to be skipped (the layouts then defaulted to garbage). The WASM
     // ini/ lives in MEMFS, so it survives preset switches within a session but

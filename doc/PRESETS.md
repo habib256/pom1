@@ -45,8 +45,14 @@ other. **Settings ▸ Layouts** is the one place:
   over while the pin holds.
 - **Machines** — each machine's own arrangement, applicable on the current
   one. The machine does not change; a window whose card is not plugged stays
-  away. Their files are still `ini/imgui_preset_NN.ini` + `preset_NN.size`
-  (below): nothing was converted.
+  away. Their files are in the same folder and the same format as yours,
+  under a reserved name: `ini/layouts/_machine-NN.pom1layout` (ImGui's text,
+  the open windows, and the main window's line `os=W H X Y maximized
+  fullscreen`). The two files earlier versions kept — `imgui_preset_NN.ini`
+  and `preset_NN.size` under `ini/` — are converted once at start and removed;
+  wherever this document still names them, read "the machine's layout file".
+  `ini_defaults/` ships the factory arrangements in that older two-file shape
+  and is read by the same converter.
 - **Factory** — this machine, every machine, or the dock only.
 
 A machine's arrangement says nothing about the TOOL windows (Memory Viewer,
