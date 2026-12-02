@@ -21,6 +21,12 @@
 //
 // Each of those REFUSES the step, with the reason. A refusal changes nothing.
 //
+// RUN BACK is the same replay, searched: from the newest frame backwards, each
+// stretch between two frames is re-executed once, noting the last instruction
+// a breakpoint would have stopped at; the first stretch that holds one is
+// replayed again and stopped there. It goes back as far as the timeline, the
+// remembered keys and the host cards allow, and says which of them ended it.
+//
 // [D] POM2 SessionDebugger @ v1.3.0 (same author) replays THROUGH host I/O by
 // recording it. Refusing the stretch that contains any is the smaller, safer
 // rule, and it never repeats a side effect.
@@ -55,6 +61,25 @@ inline const char* stepBackRefusal(const StepBackInputs& in)
                "Terminal Card, RTC or PR-40) since the last rewind frame: replaying it would repeat that";
     if (in.keysForgotten)   return "Too many keys were typed since the last rewind frame for Step Back to replay them";
     return nullptr;
+}
+
+/// Why a Run Back search ended without a breakpoint, as a sentence.
+enum class RunBackEnd { NoBreakpoint, TimelineStart, KeysForgotten, HostCardUsed, TooFar };
+inline const char* runBackNote(RunBackEnd end)
+{
+    switch (end) {
+    case RunBackEnd::NoBreakpoint:
+        return "Run Back needs an enabled breakpoint to run back to";
+    case RunBackEnd::TimelineStart:
+        return "Run Back: no breakpoint was reached in what the rewind timeline remembers - nothing was changed";
+    case RunBackEnd::KeysForgotten:
+        return "Run Back: no breakpoint before the keys typed earlier, and those are no longer remembered - nothing was changed";
+    case RunBackEnd::HostCardUsed:
+        return "Run Back: no breakpoint since the program last used a card that talks to the host - nothing was changed";
+    case RunBackEnd::TooFar:
+        return "Run Back: no breakpoint in the last minute of the timeline - nothing was changed";
+    }
+    return "";
 }
 
 } // namespace pom1::debug

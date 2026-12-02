@@ -58,6 +58,7 @@ const char* stopName(debug::Stop s)
         case debug::Stop::StepOut:    return "STEP OUT done";
         case debug::Stop::RunTo:      return "RUN TO reached";
         case debug::Stop::StepBack:   return "STEPPED BACK";
+        case debug::Stop::RunBack:    return "RAN BACK TO A BREAKPOINT";
         case debug::Stop::None:       break;
     }
     return "";
@@ -123,6 +124,16 @@ void DebuggerPanels_ImGui::renderStepButtons(const Host& host)
         ImGui::SetTooltip("One instruction backwards, by replaying from the rewind timeline.\n"
                           "Needs rewind recording on. Refused, with the reason, when the stretch to\n"
                           "replay used a card that talks to the host (microSD, Wi-Fi, RTC...).");
+    ImGui::SameLine();
+    if (ImGui::Button("Run Back")) {
+        host.go(Verb::RunBack, 0);
+        const debug::State after = host.emulation->debugState();
+        if (after.note && host.status) host.status(after.note);
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Backwards to the last instruction a breakpoint would have stopped at:\n"
+                          "\"how did I get here?\", answered by where the program last was.\n"
+                          "Same rules as Step Back; it searches up to a minute of the timeline.");
     ImGui::SameLine();
     if (ImGui::Button("Step Out")) host.go(Verb::StepOut, 0);
     if (ImGui::IsItemHovered())
