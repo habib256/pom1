@@ -2332,6 +2332,24 @@ if(Python3_FOUND)
                          TIMEOUT 120 SKIP_RETURN_CODE 77
                          FIXTURES_REQUIRED input_movies)
 
+    # ── ui_heatmap — the GUI driven like a user, checked like a test ────────
+    # Starts the real POM1 window with the Memory Heatmap open and performs
+    # every gesture it offers through --ui-script (tools/pom1_ui.py), asserting
+    # on the state the window publishes (src/UiProbe.h) and on the files it
+    # writes: 80 assertions, no pixel compared. Needs a display: with none the
+    # window never comes up and the test SKIPS (77) — it fails only on a wrong
+    # answer. Its work directory is two levels under the build tree, so POM1's
+    # resource search still reaches the repository and no ini of the
+    # developer's own is touched.
+    add_test(NAME ui_heatmap
+             COMMAND ${Python3_EXECUTABLE}
+                     "${CMAKE_SOURCE_DIR}/tools/test_ui_heatmap.py"
+                     "$<TARGET_FILE:pom1_imgui>"
+                     "${CMAKE_BINARY_DIR}/ui_test_work/heatmap"
+             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(ui_heatmap PROPERTIES
+                         TIMEOUT 240 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+
     # ── bbs_autodial — software/NET auto-dial against a local fake BBS ───────
     # Offline end to end: the shipped WOZMON dumps still load at $0280 and still
     # carry a NUL-terminated ATDT string, then the same program — with only its
@@ -2745,6 +2763,14 @@ add_test(NAME file_browser_decisions_smoke
          COMMAND test_file_browser_decisions
          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 set_tests_properties(file_browser_decisions_smoke PROPERTIES TIMEOUT 10)
+
+# screen_export -- File > Copy Screen Text and File > Save Screenshot: the text
+# a person pastes (ScreenText.h) and where a picture goes and what is in it
+# (ScreenshotExport.h, its pure half). Links nothing.
+add_executable(test_screen_export screen_export_test.cpp)
+target_include_directories(test_screen_export PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME screen_export COMMAND test_screen_export WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_tests_properties(screen_export PROPERTIES TIMEOUT 10)
 
 # heatmap_view -- the Memory Heatmap's two pure halves: AccessHeat.h (what is
 # recorded about each byte) and HeatmapView.h (the colour of a byte, the fade,

@@ -151,6 +151,8 @@ void MainWindow_ImGui::renderMenuBar()
             if (ImGui::MenuItem("Paste Code", nullptr)) {
                 pasteCode();
             }
+            if (ImGui::MenuItem("Copy Screen Text", "F8")) runShortcutCommand(pom1::shortcuts::Command::CopyScreenText);
+            if (ImGui::MenuItem("Save Screenshot", "F12")) runShortcutCommand(pom1::shortcuts::Command::SaveScreenshot);
 #if !POM1_IS_WASM
             ImGui::Separator();
             if (ImGui::MenuItem("Quit", nullptr)) {
@@ -1517,7 +1519,7 @@ void MainWindow_ImGui::renderToolbar()
             if (dbg) ImGui::PushStyleColor(ImGuiCol_Button, activeColor);
             if (ImGui::Button(ICON_FA_BUG, btnSize)) showDebugger = !showDebugger;
             if (dbg) ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Debug (F12)");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Debug (F3)");
         }
         ImGui::SameLine();
         {

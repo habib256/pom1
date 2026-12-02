@@ -1,5 +1,8 @@
 #include "Screen_ImGui.h"
 #include "ResourceLocator.h"
+#include "ScreenText.h"
+#include "ScreenshotExport.h"
+#include "UiProbe.h"
 #include "PomRenderer.h"
 #include "Pom1CrtEffects.h"
 #include "PomVersion.h"   // POM1_VERSION_STRING (generated from VERSION)
@@ -641,4 +644,29 @@ void Screen_ImGui::deserialize(pom1::SnapshotReader& r)
 {
     pom1::Apple1Terminal::deserialize(r);
     screenFbContentValid = false;     // force a fresh render of the restored grid
+}
+
+std::string Screen_ImGui::copyTextToClipboard() const
+{
+    const std::string copied = pom1::screentext::tidy(text());
+    ImGui::SetClipboardText(copied.c_str());
+    pom1::uiprobe::setf("screen.copied", "%d lines, %zu characters", pom1::screentext::lineCount(copied), copied.size());
+    if (copied.empty()) return "The screen is blank: nothing copied";
+    return "Copied " + std::to_string(pom1::screentext::lineCount(copied)) + " lines of screen text";
+}
+
+std::string Screen_ImGui::saveScreenshot() const
+{
+    constexpr int kScale = 3;
+    std::vector<uint32_t> raster(static_cast<std::size_t>(kRasterWidth) * static_cast<std::size_t>(kRasterHeight));
+    pom1::Apple1Terminal::render(raster.data(), false);
+    const std::vector<uint32_t> picture = pom1::screenshot::scaled(raster.data(), kRasterWidth, kRasterHeight, kScale);
+    std::string path, error;
+    if (pom1::screenshot::saveNumbered("screenshots", "pom1_screen_", picture.data(), kRasterWidth * kScale,
+                                       kRasterHeight * kScale, path, error)) {
+        pom1::uiprobe::set("screen.saved", path);
+        return "Saved " + path;
+    }
+    pom1::uiprobe::set("screen.saved", "ERROR " + error);
+    return "Screenshot: " + error;
 }

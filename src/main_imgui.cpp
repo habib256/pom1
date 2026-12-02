@@ -13,6 +13,7 @@
 #include "POM1Build.h"
 #include "Utf8Path.h"
 #include "AtomicFile.h"
+#include "UiProbe.h"
 #include "Utf8Args.h"
 #include "PomVersion.h"   // POM1_VERSION_STRING (generated from VERSION)
 #include "imgui.h"
@@ -128,6 +129,7 @@ double pom1_wasm_measured_cpu_hz()
 #include <atomic>
 #include <chrono>
 #include <algorithm>
+#include <fstream>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
@@ -593,6 +595,39 @@ static void saveLearnedAudioPeriod(uint32_t frames)
         pom1::log().warn("Audio", error);
 }
 
+/// --ui-script: a test rewrites this file with its next events. Each line is
+/// a --ui-event spec whose frame counts from NOW (0 = the next frame). The
+/// file is read the moment it appears and removed — that removal is the test's
+/// signal that its events were taken.
+[[maybe_unused]] static void pollUiScript(pom1::CliPlan& plan)
+{
+    if (plan.uiScriptPath.empty()) return;
+    std::error_code ec;
+    const std::filesystem::path path = pom1::fsPath(plan.uiScriptPath);
+    if (!std::filesystem::exists(path, ec)) return;
+    std::ifstream in(path);
+    // Three frames of lead: a gesture positions the pointer (and holds Shift)
+    // BEFORE its own frame.
+    const int base = ImGui::GetFrameCount() + 4;
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        pom1::CliUiEvent e;
+        if (line.empty() || !pom1::parseUiEvent(line, e)) continue;
+        e.frame += base;
+        plan.uiEvents.push_back(std::move(e));
+    }
+    in.close();
+    std::filesystem::remove(path, ec);
+    // Events that are over are dropped: a long test must not make each frame
+    // walk everything it ever did. `deaf` stays — it has no end.
+    const int now = ImGui::GetFrameCount();
+    plan.uiEvents.erase(std::remove_if(plan.uiEvents.begin(), plan.uiEvents.end(),
+                                       [now](const pom1::CliUiEvent& e) {
+                                           return e.kind != pom1::CliUiEvent::Kind::Deaf && e.frame + 16 < now;
+                                       }),
+                        plan.uiEvents.end());
+}
+
 /// --ui-event: feed the scheduled synthetic inputs of the frame about to start
 /// into ImGui's queue. No OS event, no cursor, no focus needed.
 [[maybe_unused]] static void injectUiEvents(const std::vector<pom1::CliUiEvent>& events,
@@ -635,12 +670,14 @@ static void saveLearnedAudioPeriod(uint32_t frames)
             if (e.kind == K::Wheel) io.AddMouseWheelEvent(0.0f, e.wheel);
             if (e.kind == K::Text) io.AddInputCharactersUTF8(e.text.c_str());
             if (e.kind == K::Enter) io.AddKeyEvent(ImGuiKey_Enter, true);
+            if (e.kind == K::Home) io.AddKeyEvent(ImGuiKey_Home, true);
             // A host key goes where GLFW would send it: POM1's own key handler.
             if (e.kind == K::Key)
                 window.handleGlfwKey(static_cast<int>(e.x), 0, GLFW_PRESS, static_cast<int>(e.y));
         } else if (e.frame + 2 == frame) {
             if (button) io.AddMouseButtonEvent(which, false);
             if (e.kind == K::Enter) io.AddKeyEvent(ImGuiKey_Enter, false);
+            if (e.kind == K::Home) io.AddKeyEvent(ImGuiKey_Home, false);
         }
     }
 }
@@ -1391,6 +1428,8 @@ int main(int argc, char* argv[])
     if (cliCleanExit) return 0;
     if (!parsedPlan) return 1;
     pom1::CliPlan plan = std::move(*parsedPlan);
+    pom1::uiprobe::enabled() = !plan.uiScriptPath.empty();       // windows publish their state for a test
+    for (const pom1::CliUiEvent& e : plan.uiEvents) pom1::uiprobe::enabled() |= e.kind == pom1::CliUiEvent::Kind::Dump;
 
     // --audio-latency is applied where the device is constructed: runHeadless()
     // below, or main()'s own AudioDevice further down. It used to be a static
@@ -1980,13 +2019,16 @@ int main(int argc, char* argv[])
             const bool uiActive =
                 now < kBootFullRateSec
                 || (now - g_lastActivityTime.load(std::memory_order_relaxed)) < kActiveAfterInputSec
-                || mainWindow.wantsContinuousRender();
+                || mainWindow.wantsContinuousRender()
+                || !plan.uiScriptPath.empty();          // a test is driving: every frame counts
             if (!uiActive && (now - lastUiRenderTime) < kIdleFramePeriodSec) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
                 continue;
             }
             lastUiRenderTime = now;
         }
+
+        pollUiScript(plan);         // --ui-script: the test's next events, if it wrote any
 
         // Start the Dear ImGui frame
         mainWindow.beforeFrame();   // the layout half of a preset switch lands between frames
@@ -2022,6 +2064,22 @@ int main(int argc, char* argv[])
             }
         }
 
+        // --ui-event F:dump:NAME — what the windows say about themselves
+        // (UiProbe.h), to screenshots/NAME.txt; F:quit — close the window.
+        for (const pom1::CliUiEvent& e : plan.uiEvents) {
+            if (e.frame != ImGui::GetFrameCount()) continue;
+            if (e.kind == pom1::CliUiEvent::Kind::Quit) glfwSetWindowShouldClose(window, GLFW_TRUE);
+            if (e.kind != pom1::CliUiEvent::Kind::Dump) continue;
+            const ImVec2 size = ImGui::GetIO().DisplaySize;
+            const std::string text = pom1::uiprobe::text() + "ui.frame=" + std::to_string(e.frame) +
+                                     "\nui.display=" + std::to_string(static_cast<int>(size.x)) + "," +
+                                     std::to_string(static_cast<int>(size.y)) + "\n";
+            std::error_code ec;
+            std::filesystem::create_directories(pom1::fsPath("screenshots"), ec);
+            std::string error;
+            if (!pom1::writeFileAtomic("screenshots/" + e.text + ".txt", text.data(), text.size(), error))
+                pom1::log().error("GFX", "--ui-event dump " + e.text + ": " + error);
+        }
         // --ui-event F:shot:NAME — the frame just drawn, to screenshots/NAME.png.
         for (const pom1::CliUiEvent& e : plan.uiEvents) {
             if (e.kind != pom1::CliUiEvent::Kind::Shot || e.frame != ImGui::GetFrameCount()) continue;

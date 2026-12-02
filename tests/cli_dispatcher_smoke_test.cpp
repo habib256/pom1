@@ -586,6 +586,40 @@ void testPresetFileCardVocabulary()
 
 } // namespace
 
+// --ui-event / --ui-script: the GUI test channel. The specs are read at the
+// command line AND from a script file a test rewrites, by one function.
+void testUiEvents()
+{
+    using K = pom1::CliUiEvent::Kind;
+    pom1::CliUiEvent e;
+    assert(pom1::parseUiEvent("120:click:10.5:20", e) && e.kind == K::Click && e.frame == 120 && e.x == 10.5f && e.y == 20.0f);
+    assert(pom1::parseUiEvent("5:rclick:1:2", e) && e.kind == K::RightClick);
+    assert(pom1::parseUiEvent("5:wheel:1:2:-3", e) && e.kind == K::Wheel && e.wheel == -3.0f);
+    assert(pom1::parseUiEvent("5:drag:1:2:30:40", e) && e.kind == K::Drag && e.x2 == 30.0f && e.y2 == 40.0f);
+    assert(pom1::parseUiEvent("5:sdrag:1:2:30:40", e) && e.kind == K::ShiftDrag);
+    assert(pom1::parseUiEvent("5:text:0300.03FF:R", e) && e.kind == K::Text && e.text == "0300.03FF:R" && "a text keeps its colons");
+    assert(pom1::parseUiEvent("5:enter", e) && e.kind == K::Enter);
+    assert(pom1::parseUiEvent("5:home", e) && e.kind == K::Home);
+    assert(pom1::parseUiEvent("5:key:301:0", e) && e.kind == K::Key && e.x == 301.0f);
+    assert(pom1::parseUiEvent("1:deaf", e) && e.kind == K::Deaf && e.frame == 1);
+    assert(pom1::parseUiEvent("0:quit", e) && e.kind == K::Quit && e.frame == 0);
+    assert(pom1::parseUiEvent("7:shot:t_zoom-2", e) && e.kind == K::Shot && e.text == "t_zoom-2");
+    assert(pom1::parseUiEvent("7:dump:state_0001", e) && e.kind == K::Dump && e.text == "state_0001");
+    // Refused: an unknown kind, a missing coordinate, half a drag, and a file
+    // name that is a PATH — a shot or a dump lands in screenshots/, nowhere else.
+    assert(!pom1::parseUiEvent("5:tap:1:2", e) && !pom1::parseUiEvent("5:click:1", e));
+    assert(!pom1::parseUiEvent("5:drag:1:2:30", e) && !pom1::parseUiEvent("5:wheel:1:2", e));
+    assert(!pom1::parseUiEvent(":click:1:2", e) && !pom1::parseUiEvent("", e) && !pom1::parseUiEvent("5:text", e));
+    assert(!pom1::parseUiEvent("5:shot:../escape", e) && !pom1::parseUiEvent("5:dump:a/b", e));
+    assert(!pom1::parseUiEvent("5:shot:", e) && !pom1::parseUiEvent("5:dump:C:\\x", e) && !pom1::parseUiEvent("5:shot:a.png", e));
+
+    auto plan = parse({"--ui-event", "10:click:1:2", "--ui-event", "20:dump:s", "--ui-script", "ui.script"});
+    assert(plan.has_value() && plan->uiEvents.size() == 2 && plan->uiEvents[1].kind == K::Dump);
+    assert(plan->uiScriptPath == "ui.script");
+    assert(!parse({"--ui-event", "10:nonsense"}).has_value() && !parse({"--ui-script"}).has_value());
+    assert(parse({})->uiEvents.empty() && parse({})->uiScriptPath.empty());
+}
+
 int main()
 {
     testPresetTable();
@@ -598,6 +632,7 @@ int main()
     testOverridesAndBounds();
     testSaveTapePath();
     testPrintAndExitFlags();
+    testUiEvents();
     std::printf("cli_dispatcher_smoke: OK\n");
     return 0;
 }

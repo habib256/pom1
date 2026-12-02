@@ -46,7 +46,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake g++ libglfw3-dev libxrandr-dev libgl1-mesa-dev cc65 \
-                                  libgles2-mesa-dev libegl1-mesa-dev
+                                  libgles2-mesa-dev libegl1-mesa-dev xvfb libgl1-mesa-dri
 
       - name: Fetch Dear ImGui (pin from IMGUI_VERSION)
         run: tools/ensure_imgui.sh imgui
@@ -108,11 +108,15 @@ jobs:
       - name: Every listed test is registered (tools/ctest_registered.txt)
         run: python3 tools/check_ctest_inventory.py build
 
+      # Under Xvfb: ui_heatmap drives the real window (tools/pom1_ui.py) and
+      # needs a display — llvmpipe gives it the GL 3 context. Without one it
+      # would skip, and a skip fails the step below.
       - name: Run ctest, emulator lane (release gate)
         shell: bash
         run: |
           set -o pipefail
-          ctest --test-dir build --output-on-failure -L emulator | tee ctest-emulator.log
+          xvfb-run -a -s "-screen 0 1600x1000x24" \
+            ctest --test-dir build --output-on-failure -L emulator | tee ctest-emulator.log
 
       - name: Run ctest, devtools lane (editors, DevBench, BASIC compilers)
         shell: bash

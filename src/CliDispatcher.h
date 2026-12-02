@@ -91,14 +91,18 @@ struct CliAction {
 /// channel — it lets a script (or a CI job with a display) press a button
 /// without owning the mouse, and without POM1 having the focus.
 struct CliUiEvent {
-    enum class Kind { Click, RightClick, Wheel, Text, Enter, Key, Drag, ShiftDrag, Deaf, Shot };
+    enum class Kind { Click, RightClick, Wheel, Text, Enter, Key, Drag, ShiftDrag, Deaf, Shot, Dump, Quit, Home };
     int         frame = 0;
     Kind        kind = Kind::Click;
     float       x = 0.0f, y = 0.0f;   // window points (Key: the GLFW key and mods)
     float       wheel = 0.0f;         // Wheel: lines, positive = up
     float       x2 = 0.0f, y2 = 0.0f; // Drag / ShiftDrag: where the button is let go
-    std::string text;                 // Text; Shot: the picture's name
+    std::string text;                 // Text; Shot / Dump: the file's name
 };
+
+/// One `--ui-event` spec ("F:kind:…") into `e`. False, with the reason logged,
+/// when it is not one. Also reads the lines of a `--ui-script` file.
+bool parseUiEvent(const std::string& spec, CliUiEvent& e);
 
 /// Card + enable/disable pair built from `--enable` / `--disable` lists.
 struct CliCardOverride {
@@ -195,6 +199,7 @@ struct CliPlan {
     /// --show: windows to open at start, by registry key (repeatable).
     std::vector<std::string>           showWindows;
     std::vector<CliUiEvent>            uiEvents;      // --ui-event (repeatable)
+    std::string                        uiScriptPath;  // --ui-script: a file of events a test rewrites
     /// --record-wav: what the machine plays, to a 16-bit mono WAV, published
     /// when POM1 exits.
     std::string                        recordWavPath;

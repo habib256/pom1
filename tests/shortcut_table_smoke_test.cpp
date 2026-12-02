@@ -42,7 +42,7 @@ int opaque(int v) { volatile int x = v; return x; }
 
 int main()
 {
-    assert(kBindingCount == 9);
+    assert(kBindingCount == 11);
 
     // -----------------------------------------------------------------
     // §1 Every row is usable.
@@ -172,6 +172,7 @@ int main()
             Command::StepCpu, Command::ToggleMemoryViewer,
             Command::ToggleMemoryMapGrid, Command::ToggleDebugger,
             Command::ToggleUiNav, Command::ToggleCommandPalette,
+            Command::CopyScreenText, Command::SaveScreenshot,
         };
         for (Command c : all) {
             int n = 0;

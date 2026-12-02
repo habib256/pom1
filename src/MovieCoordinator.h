@@ -58,7 +58,7 @@ public:
     /// and may only run as far as its next key, checkpoint or end.
     int beforeRun(int budget)
     {
-        if (changed_) noteChange();
+        if (changed_ || !edits_.empty()) noteChange();
         if (!playing()) return budget;
         if (!replayStep()) return budget;
         return static_cast<int>(std::min<uint64_t>(static_cast<uint64_t>(budget),
@@ -99,6 +99,24 @@ public:
             return;
         }
         publishStatus();
+    }
+
+    /// Memory is about to be edited by hand — the Memory Viewer, an editor's
+    /// brush (stateMutex held, BEFORE the writes). A recording carries the
+    /// BYTES: the replay deposits them again on the same cycle. They fall back
+    /// to a machine snapshot when one is owed on this cycle anyway (it holds
+    /// them), or when there are so many that a snapshot is the lighter of the two.
+    void memoryEdited(const std::vector<movie::Edit>& writes)
+    {
+        const uint64_t now = e_.emulatedCycles_;
+        if (!recording() || !session_.roomFor(1u << 20) || (changed_ && changedAt_ == now))
+            return machineChanged("a memory edit");
+        if (editsAt_ != now) edits_.clear();     // a rewind took the earlier ones away
+        if (edits_.empty()) editsKeys_ = session_.keys();
+        editsAt_ = now;
+        edits_.insert(edits_.end(), writes.begin(), writes.end());
+        // [F] 30 000 edits = 90 KB, about what a snapshot costs.
+        if (edits_.size() > 30000) machineChanged("a memory edit");
     }
 
     /// The RESET key is about to be pressed, through `vector` (stateMutex held,
@@ -170,6 +188,7 @@ public:
         cut_.clear();
         note_.clear();
         changed_ = false;
+        edits_.clear();
         publishStatus();
         return true;
     }
@@ -264,6 +283,18 @@ private:
                     e_.cpu->softReset();
                     return true;
                 }
+                if (movie::isEdits(r.machine)) {
+                    // Memory edits: the keys typed before them first, then the
+                    // same deposits the edit made.
+                    session_.deliverBefore(r, [this](uint8_t key) {
+                        e_.memory->setKeyPressed(static_cast<char>(key));
+                        ++e_.keysDelivered_;
+                    });
+                    std::vector<movie::Edit> edits;
+                    if (!movie::unpackEdits(r.machine, edits)) { why = "damaged memory edits"; return false; }
+                    e_.applyMemoryEdits(edits);
+                    return true;
+                }
                 // A changed machine: the one the recording carried on with.
                 // Keys from before it count on the timeline; the machine holds them.
                 session_.deliverBefore(r, [this](uint8_t) { ++e_.keysDelivered_; });
@@ -304,9 +335,17 @@ private:
     /// to an earlier frame since then took the change away with it.
     void noteChange()
     {
-        if (!changed_) return;
+        const bool onCycle = recording() && changedAt_ == e_.emulatedCycles_;
+        const bool snapshot = changed_ && onCycle;
+        // Edits alone are carried as bytes — unless a key reached the machine
+        // between them and now: bytes cannot say which came first, a snapshot can.
+        const bool editsHere = !edits_.empty() && recording() && editsAt_ == e_.emulatedCycles_;
+        if (editsHere && !snapshot && session_.keys() == editsKeys_)
+            session_.recordReset(e_.movieClock(), e_.preferredSoftResetVector, movie::packEdits(edits_));
+        const bool owed = snapshot || (editsHere && session_.keys() != editsKeys_);
+        edits_.clear();
         changed_ = false;
-        if (!recording() || changedAt_ != e_.emulatedCycles_) return;
+        if (!owed) return;
         session_.recordReset(e_.movieClock(), e_.preferredSoftResetVector,
                              e_.memory->saveSnapshotToBuffer(e_.cpu.get()));
         // A reset or a restore returned the RTC to the host clock: back on movie time.
@@ -316,6 +355,9 @@ private:
     EmulationController& e_;
     bool changed_ = false;       // recording: a change the movie still owes a snapshot for
     uint64_t changedAt_ = 0;     // the emulated cycle it happened on
+    std::vector<movie::Edit> edits_;   // recording: memory edits the movie still owes
+    uint64_t editsAt_ = 0;             // the emulated cycle they were made on
+    std::size_t editsKeys_ = 0;        // the keys the machine had received at the first of them
     Session session_;
     std::vector<uint8_t> cut_;   // a recording the machine closed, waiting to be collected
     std::string note_;           // the last thing worth telling the user

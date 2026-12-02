@@ -48,8 +48,10 @@ inline constexpr int kKeyF3  = 292;
 inline constexpr int kKeyF5  = 294;
 inline constexpr int kKeyF6  = 295;
 inline constexpr int kKeyF7  = 296;
+inline constexpr int kKeyF8  = 297;
 inline constexpr int kKeyF9  = 298;
 inline constexpr int kKeyF10 = 299;
+inline constexpr int kKeyF12 = 301;
 
 inline constexpr int kModShift   = 0x0001;
 inline constexpr int kModControl = 0x0002;
@@ -71,6 +73,8 @@ enum class Command {
     ToggleDebugger,
     ToggleUiNav,
     ToggleCommandPalette,
+    CopyScreenText,
+    SaveScreenshot,
 };
 
 struct Binding {
@@ -104,6 +108,8 @@ inline constexpr Binding kBindings[] = {
       "Start / stop the CPU", false },
     { kKeyF7,  0,           "F7",      Command::StepCpu, "Single-step one instruction",
       "Single-step one instruction (hold to repeat)", true },
+    { kKeyF8,  0,           "F8",      Command::CopyScreenText, "Copy screen text",
+      "Copy the Apple-1 screen to the clipboard as text (File > Copy Screen Text)", false },
     { kKeyF9,  0,           "F9",      Command::ToggleCommandPalette, "Command palette",
       "Command palette: type to search every window, machine action and profile. "
       "Derived from the same tables the menus are, so it always lists exactly what "
@@ -112,6 +118,9 @@ inline constexpr Binding kBindings[] = {
       "UI keyboard navigation mode on/off (accessibility): Tab / arrows / Space "
       "/ Enter drive the POM1 interface instead of typing into the Apple-1. The "
       "status bar shows \"UI NAV\" while active.", false },
+    { kKeyF12, 0,           "F12",     Command::SaveScreenshot, "Save a screenshot",
+      "Save the Apple-1 screen as a numbered PNG in screenshots/ - the emulated "
+      "picture, before the CRT effect", false },
 };
 
 inline constexpr int kBindingCount =
