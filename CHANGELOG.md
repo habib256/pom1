@@ -43,7 +43,7 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 - `ui_layouts` passe à 26 assertions : layout d'une autre machine appliqué
   ici, changement de machine par la palette puis Previous layout, épinglage à
   travers un changement de machine et un redémarrage sur une autre machine.
-  `user_layouts` §5 pour l'épingle. `mainwindow_lines` BAISSE de 17349 à 17326
+  `user_layouts` §5 pour l'épingle. `mainwindow_lines` BAISSE de 17349 à 17328
   (les deux entrées de menu retirées).
 
 ### Repris de POM2 — lot E : débogueur, layouts, movies
