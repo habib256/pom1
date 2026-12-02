@@ -26,6 +26,7 @@
 #ifndef POM1_ACCESS_HEAT_H
 #define POM1_ACCESS_HEAT_H
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
