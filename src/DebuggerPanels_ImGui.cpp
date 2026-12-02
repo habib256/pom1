@@ -169,6 +169,7 @@ void DebuggerPanels_ImGui::renderCommandRow(const Host& host)
         uiprobe::set("debugger.stop", !snap.cpuRunning && st.stop != debug::Stop::None ? stopName(st.stop) : "none");
         uiprobe::setf("debugger.drawn", "%d", ImGui::GetFrameCount());
         uiprobe::setf("debugger.breakpoints", "%d", st.count);
+        uiprobe::setf("debugger.sourceLines", "%zu", sourceMap_.at.size());
     }
     ImGui::Separator();
 }
