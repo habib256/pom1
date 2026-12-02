@@ -1,4 +1,5 @@
 #include "MemoryViewer_ImGui.h"
+#include <cstdio>
 #include "imgui.h"
 #include <sstream>
 #include <iomanip>
@@ -381,7 +382,10 @@ void MemoryViewer_ImGui::renderHexView()
 void MemoryViewer_ImGui::renderSearchDialog()
 {
     ImGui::SetNextWindowSize(ImVec2(450, 250), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Memory Search", &showSearch)) {
+    char searchTitle[40];                       // one Search window a viewer
+    if (instance_ > 1) std::snprintf(searchTitle, sizeof searchTitle, "Memory Search %d", instance_);
+    else std::snprintf(searchTitle, sizeof searchTitle, "Memory Search");
+    if (ImGui::Begin(searchTitle, &showSearch)) {
         ImGui::Checkbox("ASCII search (text)", &searchAscii);
         if (searchAscii) {
             ImGui::SameLine();
@@ -770,7 +774,7 @@ void MemoryViewer_ImGui::renderDisasmView()
     }
     ImGui::Separator();
 
-    const pom1::SymbolTable* symTab = showSymbols ? &symbols : nullptr;
+    const pom1::SymbolTable* symTab = showSymbols ? (sharedSymbols ? sharedSymbols : &symbols) : nullptr;
 
     int pc = startAddress;
     for (int i = 0; i < displayRows && pc <= 0xFFFF; ++i) {

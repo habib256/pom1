@@ -106,13 +106,7 @@ void MainWindow_ImGui::createPom1()
     screen->setCrtEffects(&crtEffects);   // opt-in shader CRT (inert until enabled)
     emulation = std::make_unique<EmulationController>(screen.get(), /*initializeAudioHardware=*/true,
                                                      injectedAudio_);
-    memoryViewer = std::make_unique<MemoryViewer_ImGui>();
-    memoryViewer->setWriteCallback([this](uint16_t address, uint8_t value) {
-        emulation->writeMemory(address, value);   // a deposit: on the bus (DebugEditDecisions.h)
-        emulation->copySnapshot(uiSnapshot);
-        const std::string note = pom1::debugedit::editMessage(address, value, uiSnapshot.memory[address]);
-        if (!note.empty()) setStatusMessage(note, 5.0f);
-    });
+    memoryViewer = makeMemoryViewer(1);
 #if POM1_DEVTOOLS
     // Portable HGR Paint editor (hgrpaint/) driven by its POM1 host: pokes →
     // EmulationController, canvas render → GEN2 GraphicsCard, files → controller +
@@ -687,41 +681,9 @@ void MainWindow_ImGui::render()
     // updateLiveMemory() is cheap, but skipping the whole block keeps the
     // hot frame path tighter (and matches the fast-path mindset of the
     // perf passes — no work for invisible widgets).
-    if (showMemoryViewer) {
-        memoryViewer->updateLiveMemory(uiSnapshot.memory);
-        memoryViewer->setCurrentPC(uiSnapshot.programCounter);
-        memoryViewer->setCurrentRegisters(uiSnapshot.accumulator,
-                                          uiSnapshot.xRegister,
-                                          uiSnapshot.yRegister,
-                                          uiSnapshot.statusRegister);
-        memoryViewer->setGraphicsCardEnabled(cardPlugged(pom1::CardId::Gen2));
-        memoryViewer->setTMS9918Enabled(cardPlugged(pom1::CardId::Tms9918));
-        memoryViewer->setSIDEnabled(cardPlugged(pom1::CardId::Sid));
-        memoryViewer->setMicroSDEnabled(cardPlugged(pom1::CardId::MicroSD));
-        memoryViewer->setWiFiModemEnabled(cardPlugged(pom1::CardId::WifiModem));
-        memoryViewer->setTerminalCardEnabled(cardPlugged(pom1::CardId::TerminalCard));
-        memoryViewer->setACIEnabled(cardPlugged(pom1::CardId::Aci));
-        memoryViewer->setExtendedACIEnabled(cardPlugged(pom1::CardId::ExtendedAci));
-        const bool jukeBoxPlugged = cardPlugged(pom1::CardId::JukeBox);
-        memoryViewer->setJukeBoxEnabled(jukeBoxPlugged);
-        if (jukeBoxPlugged) {
-            memoryViewer->setJukeBoxState(
-                uiSnapshot.jukeBox.currentPage,
-                uiSnapshot.jukeBox.currentSubPage,
-                uiSnapshot.jukeBox.pageCount,
-                uiSnapshot.jukeBox.jumper,
-                uiSnapshot.jukeBox.chipMode);
-        }
-        memoryViewer->setCodeTankEnabled(cardPlugged(pom1::CardId::CodeTank));
-        memoryViewer->setCodeTankJumper(uiSnapshot.codeTank.jumper);
-    }
-    if (showMemoryViewer) {
-        std::vector<MemoryViewer_ImGui::RomRegion> mvRoms;
-        mvRoms.reserve(loadedRoms.size());
-        for (const auto& r : loadedRoms)
-            mvRoms.push_back({r.start, r.end, r.name});
-        memoryViewer->setLoadedRoms(mvRoms);
-    }
+    if (showMemoryViewer) feedMemoryViewer(*memoryViewer);
+    for (std::size_t i = 0; i < moreViewers_.size(); ++i)        // Memory Viewer 2-4: built when first shown
+        if (this->*kMoreViewerShown[i]) feedMemoryViewer(*(moreViewers_[i] ? moreViewers_[i] : moreViewers_[i] = makeMemoryViewer(static_cast<int>(i) + 2)));
 
 #if POM1_IS_WASM
     // Sync fullscreen flag with browser state (user may exit via Escape)
@@ -1178,6 +1140,71 @@ pom1::DebuggerPanels_ImGui::Host MainWindow_ImGui::debugHost()
                                                      else { showMemoryViewer = true; memoryViewer->navigateToAddress(a); } };
     return host;
 }
+
+// One viewer's wiring: where its edits go. `instance` 1 is THE Memory Viewer
+// (F1, the symbol table every other window reads); 2-4 are the extra ones and
+// read its labels.
+std::unique_ptr<MemoryViewer_ImGui> MainWindow_ImGui::makeMemoryViewer(int instance)
+{
+    auto viewer = std::make_unique<MemoryViewer_ImGui>();
+    viewer->setWriteCallback([this](uint16_t address, uint8_t value) {
+        emulation->writeMemory(address, value);   // a deposit: on the bus (DebugEditDecisions.h)
+        emulation->copySnapshot(uiSnapshot);
+        const std::string note = pom1::debugedit::editMessage(address, value, uiSnapshot.memory[address]);
+        if (!note.empty()) setStatusMessage(note, 5.0f);
+    });
+    if (instance > 1) viewer->setSymbolSource(&memoryViewer->symbolTable(), instance);
+    return viewer;
+}
+
+// What a viewer is told each frame it is shown (its setters are only consumed
+// by render(): a closed viewer is told nothing).
+void MainWindow_ImGui::feedMemoryViewer(MemoryViewer_ImGui& viewer)
+{
+    viewer.updateLiveMemory(uiSnapshot.memory);
+    viewer.setCurrentPC(uiSnapshot.programCounter);
+    viewer.setCurrentRegisters(uiSnapshot.accumulator,
+                                      uiSnapshot.xRegister,
+                                      uiSnapshot.yRegister,
+                                      uiSnapshot.statusRegister);
+    viewer.setGraphicsCardEnabled(cardPlugged(pom1::CardId::Gen2));
+    viewer.setTMS9918Enabled(cardPlugged(pom1::CardId::Tms9918));
+    viewer.setSIDEnabled(cardPlugged(pom1::CardId::Sid));
+    viewer.setMicroSDEnabled(cardPlugged(pom1::CardId::MicroSD));
+    viewer.setWiFiModemEnabled(cardPlugged(pom1::CardId::WifiModem));
+    viewer.setTerminalCardEnabled(cardPlugged(pom1::CardId::TerminalCard));
+    viewer.setACIEnabled(cardPlugged(pom1::CardId::Aci));
+    viewer.setExtendedACIEnabled(cardPlugged(pom1::CardId::ExtendedAci));
+    const bool jukeBoxPlugged = cardPlugged(pom1::CardId::JukeBox);
+    viewer.setJukeBoxEnabled(jukeBoxPlugged);
+    if (jukeBoxPlugged) {
+        viewer.setJukeBoxState(
+            uiSnapshot.jukeBox.currentPage,
+            uiSnapshot.jukeBox.currentSubPage,
+            uiSnapshot.jukeBox.pageCount,
+            uiSnapshot.jukeBox.jumper,
+            uiSnapshot.jukeBox.chipMode);
+    }
+    viewer.setCodeTankEnabled(cardPlugged(pom1::CardId::CodeTank));
+    viewer.setCodeTankJumper(uiSnapshot.codeTank.jumper);
+    std::vector<MemoryViewer_ImGui::RomRegion> mvRoms;
+    mvRoms.reserve(loadedRoms.size());
+    for (const auto& r : loadedRoms)
+        mvRoms.push_back({r.start, r.end, r.name});
+    viewer.setLoadedRoms(mvRoms);
+}
+
+void MainWindow_ImGui::renderMemoryViewerN(std::size_t i)
+{
+    char title[32];
+    std::snprintf(title, sizeof title, "Memory Viewer %zu", i + 2);
+    ImGui::SetNextWindowSize(ImVec2(pom1::mainwindow::detail::uiPx(640.0f), pom1::mainwindow::detail::uiPx(420.0f)), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin(title, &(this->*kMoreViewerShown[i])) && moreViewers_[i]) moreViewers_[i]->render();
+    ImGui::End();
+}
+void MainWindow_ImGui::renderMemoryViewer2() { renderMemoryViewerN(0); }
+void MainWindow_ImGui::renderMemoryViewer3() { renderMemoryViewerN(1); }
+void MainWindow_ImGui::renderMemoryViewer4() { renderMemoryViewerN(2); }
 
 void MainWindow_ImGui::renderWatchWindow()
 {
