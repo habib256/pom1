@@ -1122,11 +1122,18 @@ bool DebuggerPanels_ImGui::Heatmap::toolbar(const Host& host)
         const bool kindChanged = ImGui::Combo("##hotkind", &hotKind, "read\0written\0executed\0");
         ImGui::SameLine();
         ImGui::TextDisabled("most, since Clear");
-        // The list is taken twice a second and NEVER while a button is down:
-        // two bytes with near-equal counts swap rows at every refresh, and a
-        // row that moves between the press and the release is a click lost.
+        // The list is taken twice a second and NEVER while a button is down,
+        // nor in the frame it comes up: two bytes with near-equal counts swap
+        // rows at every refresh, and a row that moves between the press and
+        // the release is a click lost. The release frame counts too — it is
+        // the one where Selectable() answers, and a list taken just before it
+        // puts another address under the pointer (ui_heatmap on the slow
+        // macOS runners: the click on the hottest row did nothing, twice).
         const double clock = ImGui::GetTime();
-        if (kindChanged || hot.empty() || (!ImGui::IsAnyMouseDown() && clock - hotAt > 0.5)) {
+        bool buttonUp = false;
+        for (const bool released : ImGui::GetIO().MouseReleased) buttonUp |= released;
+        const bool held = ImGui::IsAnyMouseDown() || buttonUp;
+        if (kindChanged || hot.empty() || (!held && clock - hotAt > 0.5)) {
             hot = heatview::hottest(data, hotKind, 16);
             hotAt = clock;
         }
