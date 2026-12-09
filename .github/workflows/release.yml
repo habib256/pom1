@@ -105,7 +105,8 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++ libglfw3-dev libxrandr-dev libgl1-mesa-dev cc65
+          sudo apt-get install -y cmake g++ libglfw3-dev libxrandr-dev libgl1-mesa-dev cc65 \
+                                  xvfb libgl1-mesa-dri
 
       - name: Fetch Dear ImGui (pin from IMGUI_VERSION)
         run: tools/ensure_imgui.sh imgui
@@ -118,11 +119,14 @@ jobs:
       - name: Every listed test is registered
         run: python3 tools/check_ctest_inventory.py build
 
+      # Under Xvfb, as in ci.yml: the ui_* tests drive the real window and
+      # skip without a display, and a skip fails the step below.
       - name: Run the full ctest suite
         shell: bash
         run: |
           set -o pipefail
-          ctest --test-dir build --output-on-failure | tee ctest-console.log
+          xvfb-run -a -s "-screen 0 1600x1000x24" \
+            ctest --test-dir build --output-on-failure | tee ctest-console.log
 
       - name: No test skipped
         run: python3 tools/check_ctest_skips.py ctest-console.log

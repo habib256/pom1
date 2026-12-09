@@ -1670,12 +1670,12 @@ void MainWindow_ImGui::pregenerateMissingPresetLayouts()
                 }
                 f << '\n';
             }
-            pom1::userlayouts::Snapshot generated;
-            generated.ini = f.str();
+            pom1::userlayouts::Snapshot layout;
+            layout.ini = f.str();
             // A machine with no window table still needs a layout to hang its
             // main-window line on: the screen, wherever ImGui puts it.
-            if (generated.ini.empty()) generated.ini = "[Window][Apple 1 Screen]\nCollapsed=0\n\n";
-            if (!writeMachine(idx, generated)) continue;
+            if (layout.ini.empty()) layout.ini = "[Window][Apple 1 Screen]\nCollapsed=0\n\n";
+            if (!writeMachine(idx, layout)) continue;
         }
 
         // Write the .size file with the bounding box of the layout, plus a

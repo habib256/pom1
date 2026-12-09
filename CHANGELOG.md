@@ -10,6 +10,23 @@ is `git log`; the user-facing feature tour is `README.md`; open work lives in
 
 ## [Unreleased]
 
+### CI : nightly et release dry run de nouveau verts (#49, #50)
+
+- **La trace des sauts du CPU appartient à chaque CPU.** L'anneau de 24
+  transferts de contrôle de `dumpPcTrace` était un global de fichier dans
+  `M6502.cpp` : deux machines dans un même processus (tests, frontaux
+  concurrents) écrivaient dedans en même temps. TSan le signalait dans
+  `input_movie_smoke` ; c'est maintenant un membre de `M6502`.
+- **Windows** : `MainWindow_Presets.cpp` déclarait un second `generated` qui
+  masquait le compteur (C4456, fatal sous `/WX`).
+- **Release dry run, job quality** : les trois tests `ui_*` sautaient faute
+  d'écran ; le job tourne maintenant sous Xvfb, comme `ci.yml`.
+- **DMG macOS** : l'image de travail restait montée (`detach -quiet … || true`)
+  et chaque `convert` échouait en « Resource temporarily unavailable ».
+  Détachement par le nœud du disque, réessayé puis forcé ; en dernier recours
+  le DMG est construit directement depuis le dossier de staging, sans l'icône
+  de volume.
+
 ### Presets et layouts : un seul menu, un seul chemin
 
 - **Un preset est une machine ; l'arrangement de ses fenêtres est un layout
