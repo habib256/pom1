@@ -369,6 +369,25 @@ hdiutil_retry() {
     return 1
 }
 
+# A scratch image left attached is what makes the later convert fail with
+# "Resource temporarily unavailable" on every retry (release dry run, Dec 2026:
+# an orphan diskimages-helper was still holding it at job cleanup). Detach by
+# device node, retry, then force; never swallow the failure silently.
+detach_image() {
+    local target="$1" attempt
+    for attempt in 1 2 3 4 5; do
+        if [[ $attempt -le 2 ]]; then
+            hdiutil detach "$target" && return 0
+        else
+            hdiutil detach -force "$target" && return 0
+        fi
+        echo "    hdiutil detach $target failed (attempt $attempt/5) — retrying…" >&2
+        sleep $((2 * attempt))
+    done
+    echo "    WARNING: could not detach $target" >&2
+    return 1
+}
+
 hdiutil_retry create create \
     -volname "POM1 v${VERSION}" \
     -srcfolder "$DMG_STAGE" \
@@ -389,18 +408,38 @@ ATTACH_LOG="dist/hdiutil-attach.log"
 if hdiutil_retry attach attach -nobrowse -readwrite -noverify \
                                -noautoopen "$SCRATCH" >"$ATTACH_LOG" 2>&1; then
     MOUNT="$(awk -F '\t' '$3 ~ /^\/Volumes\// {print $3}' "$ATTACH_LOG" | tail -1)"
+    # The whole-disk node (first /dev line) detaches every partition at once.
+    DEVNODE="$(awk '/^\/dev\// {print $1; exit}' "$ATTACH_LOG")"
     if [[ -n "$MOUNT" && -e "$MOUNT/.VolumeIcon.icns" ]]; then
         SetFile -a C "$MOUNT" 2>/dev/null || true
     fi
-    [[ -n "$MOUNT" ]] && hdiutil detach -quiet "$MOUNT" || true
+    # Flush the attribute write before the volume goes away.
+    sync
+    if [[ -n "$DEVNODE" ]]; then
+        detach_image "$DEVNODE" || true
+    elif [[ -n "$MOUNT" ]]; then
+        detach_image "$MOUNT" || true
+    fi
 else
     echo "    WARNING: could not mount the scratch image — DMG ships without" >&2
     echo "             the custom volume icon (cosmetic only)." >&2
 fi
 rm -f "$ATTACH_LOG"
 
-# Convert to the final compressed, read-only UDZO distributable.
-hdiutil_retry convert convert -format UDZO -o "$DMGPATH" "$SCRATCH"
+# Convert to the final compressed, read-only UDZO distributable. Should the
+# scratch image still be held, fall back to building the UDZO straight from the
+# staging folder: same content, only the custom volume icon is lost (cosmetic).
+if ! hdiutil_retry convert convert -format UDZO -o "$DMGPATH" "$SCRATCH"; then
+    echo "    WARNING: convert kept failing — building the DMG directly from" >&2
+    echo "             the staging folder, without the custom volume icon." >&2
+    rm -f "$DMGPATH"
+    hdiutil_retry create-udzo create \
+        -volname "POM1 v${VERSION}" \
+        -srcfolder "$DMG_STAGE" \
+        -format UDZO \
+        -ov \
+        "$DMGPATH"
+fi
 rm -f "$SCRATCH"
 
 # Staging is consumed — clean up so `dist/` only carries the final DMG

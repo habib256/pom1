@@ -225,6 +225,18 @@ private :
     int cycles;
     bool dummyAccess_ = false;     // see inDummyAccess()
     uint8_t lastFetchedOpcode = 0; // executeOpcode → Unoff* cycle lookup
+    // Control-flow-edge ring dumped by dumpPcTrace(). Per CPU, never global:
+    // two machines in one process (tests, concurrent frontends) would race on
+    // it and interleave each other's edges.
+    static constexpr int kPcTraceSize = 24;
+    struct PcEdge {
+        uint16_t from = 0;   // PC of the last instruction before the transfer
+        uint16_t to = 0;     // PC landed on after the transfer
+    };
+    PcEdge   pcTrace_[kPcTraceSize] = {};
+    int      pcTraceIdx_ = 0;
+    uint16_t prevPc_ = 0;
+    bool     prevPcValid_ = false;
     int pendingInterruptCycles_ = 0; // 7-cycle interrupt-entry cost, folded into
                                      // `cycles` by executeInstruction()
     // `run()` polls this every loop iteration; `stop()` clears it. It is

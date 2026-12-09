@@ -1302,17 +1302,6 @@ const M6502::OpcodeEntry M6502::opcodeTable[256] = {
 // transitions (JMP/JSR/RTS/branch/IRQ). Sequential walks are collapsed into a
 // single slot that records the *first* PC of the run, so the dump shows the
 // 24 most recent control-flow transfers leading up to a BRK.
-namespace {
-constexpr int kPcTraceSize = 24;
-struct PcEdge {
-    uint16_t from;   // PC of the last instruction before the transfer
-    uint16_t to;     // PC landed on after the transfer
-};
-PcEdge   g_pcTrace[kPcTraceSize] = {};
-int      g_pcTraceIdx = 0;
-uint16_t g_prevPc = 0;
-bool     g_prevValid = false;
-}
 void M6502::executeOpcode(void)
 {
     // Count the opcode fetch itself so per-instruction timing matches 6502 totals.
@@ -1321,15 +1310,15 @@ void M6502::executeOpcode(void)
     // few bytes of the previous instruction's start (covers 1..3 byte opcodes
     // plus taken short branches within the same page). Anything else is a
     // control-flow event worth recording.
-    if (g_prevValid) {
-        int delta = static_cast<int>(programCounter) - static_cast<int>(g_prevPc);
+    if (prevPcValid_) {
+        int delta = static_cast<int>(programCounter) - static_cast<int>(prevPc_);
         if (delta < 0 || delta > 3) {
-            g_pcTrace[g_pcTraceIdx] = {g_prevPc, programCounter};
-            g_pcTraceIdx = (g_pcTraceIdx + 1) % kPcTraceSize;
+            pcTrace_[pcTraceIdx_] = {prevPc_, programCounter};
+            pcTraceIdx_ = (pcTraceIdx_ + 1) % kPcTraceSize;
         }
     }
-    g_prevPc = programCounter;
-    g_prevValid = true;
+    prevPc_ = programCounter;
+    prevPcValid_ = true;
 
     unsigned char opcode = busRead(programCounter++);
     lastFetchedOpcode = opcode;
@@ -1345,8 +1334,8 @@ void M6502::dumpPcTrace(const char* tag)
     std::ostringstream oss;
     oss << std::hex << std::uppercase << std::setfill('0') << tag << " (from->to):";
     for (int i = 0; i < kPcTraceSize; ++i) {
-        int idx = (g_pcTraceIdx + i) % kPcTraceSize;
-        const PcEdge& e = g_pcTrace[idx];
+        int idx = (pcTraceIdx_ + i) % kPcTraceSize;
+        const PcEdge& e = pcTrace_[idx];
         if (e.from == 0 && e.to == 0) continue;
         oss << " $" << std::setw(4) << static_cast<int>(e.from)
             << "->$" << std::setw(4) << static_cast<int>(e.to);
